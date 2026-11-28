@@ -7,9 +7,9 @@
     <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl">
       <div class="px-6 pt-6 pb-4">
         <div class="flex items-center mb-2">
-          <div :class="variant === 'info' ? 'bg-status-info-soft' : 'bg-red-100 dark:bg-red-900/30'" class="rounded-full p-3 mr-4">
-            <IconInfo v-if="variant === 'info'" class="w-6 h-6 text-status-info" />
-            <IconWarning v-else class="w-6 h-6 text-status-danger" />
+          <div :class="variant === 'info' ? 'bg-status-info-soft dark:bg-blue-900/30' : 'bg-red-100 dark:bg-red-900/30'" class="rounded-full p-3 mr-4">
+            <IconInfo v-if="variant === 'info'" class="w-6 h-6 text-status-info dark:text-blue-400" />
+            <IconWarning v-else class="w-6 h-6 text-status-danger dark:text-red-400" />
           </div>
           <div>
             <h3 class="text-lg font-semibold text-theme-strong">
@@ -23,20 +23,16 @@
         <slot></slot>
       </div>
       <div class="px-6 pb-6 flex justify-end space-x-3">
-        <button
-          class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-          @click="onCancel"
-        >
+        <UiButton variant="secondary" @click="onCancel">
           {{ cancelText }}
-        </button>
-        <button
-          :class="variant === 'info' ? 'bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]' : 'bg-red-600 dark:bg-red-700 hover:bg-red-700 dark:hover:bg-red-600 text-white'"
-          class="px-4 py-2 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        </UiButton>
+        <UiButton
+          :variant="variant === 'info' ? 'primary' : 'danger'"
           :disabled="confirmDisabled"
           @click="onConfirm"
         >
           {{ confirmText }}
-        </button>
+        </UiButton>
       </div>
     </div>
   </Modal>
@@ -45,6 +41,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import Modal from './Modal.vue'
+import UiButton from '../ui/UiButton.vue'
 import { IconInfo, IconWarning } from '@/components/icons'
 
 const props = withDefaults(defineProps<{
