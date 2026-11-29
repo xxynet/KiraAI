@@ -617,9 +617,7 @@ class QQIMCapability(IMCapability["QQAdapter"]):
         user_id = msg.get("user_id")
         self_id = msg.get("self_id")
 
-        if group_id and not self.is_allowed(
-            group_id, permission="im.group.receive"
-        ):
+        if group_id and not self.is_allowed(group_id, permission="im.group.receive"):
             return
 
         timestamp = int(msg.get("time") or time.time())
@@ -631,9 +629,7 @@ class QQIMCapability(IMCapability["QQAdapter"]):
             # because of that; fall back to the group ID.
             group_name = str(group_id)
             try:
-                group_info = await self.adapter.bot.get_group_info(
-                    group_id=group_id
-                )
+                group_info = await self.adapter.bot.get_group_info(group_id=group_id)
                 group_name = ((group_info or {}).get("data") or {}).get(
                     "group_name"
                 ) or group_name
