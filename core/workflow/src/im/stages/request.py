@@ -1,6 +1,6 @@
 from core.logging_manager import get_logger
 from core.prompt_manager import Prompt
-from core.provider import LLMModelClient, LLMRequest, ProviderAPIError
+from core.provider import LLMModelClient, LLMRequest
 from core.tag import TagSet
 from core.workflow.base_stage import BaseStage
 
@@ -66,29 +66,18 @@ class BuildRequestStage(BaseStage[IMBatchContext]):
             model_group = [
                 m for m in event.model_group if isinstance(m, LLMModelClient)
             ]
-        session_model = session.data.get("llm_model")
-        if not model_group and session_model is not None:
-            try:
-                model_group = [services.provider_mgr.get_llm(session_model)]
-            except (ValueError, ProviderAPIError) as exc:
-                llm_logger.error(
-                    "Session %s LLM %s is unavailable: %s", sid, session_model, exc
-                )
-                return False
         if not model_group:
-            # Get default LLM model client
+            # Resolve the session selection with a global fallback.
             try:
-                default_llm = services.provider_mgr.get_default_llm()
+                default_llm = services.provider_mgr.get_default_llm(session=session)
                 if not default_llm:
                     llm_logger.error(
                         "Default LLM model not configured, please configure it in Configuration"
                     )
                     return False
                 model_group = [default_llm]
-            except Exception as _:
-                llm_logger.error(
-                    "Default LLM model not configured, please configure it in Configuration"
-                )
+            except Exception as exc:
+                llm_logger.error("Failed to resolve the default LLM model: %s", exc)
                 return False
 
         # Filter tools by scope

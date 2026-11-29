@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
@@ -392,6 +393,29 @@ class SessionManager:
         self, session: str, capabilities: dict | None
     ):
         await self.update_session(session, capabilities=capabilities)
+
+    async def clear_llm_model_references(
+        self, is_available: Callable[[str], bool]
+    ) -> int:
+        """Drop per-session LLM selections that no longer resolve; return how many were cleared."""
+        cleared = 0
+        for session in await self.get_sessions(include_content=False, kind="im"):
+            data = session.data if isinstance(session.data, dict) else {}
+            reference = data.get("llm_model")
+            if isinstance(reference, str) and not is_available(reference):
+                async with self._write_lock:
+                    current = await self.db.get_chat_session(
+                        session.sid, include_content=False
+                    )
+                    if current is None or not isinstance(current["data"], dict):
+                        continue
+                    data = copy.deepcopy(current["data"])
+                    if data.get("llm_model") != reference or is_available(reference):
+                        continue
+                    data.pop("llm_model")
+                    await self._save_session(session.sid, {"data": data})
+                    cleared += 1
+        return cleared
 
     async def update_memory(
         self,
