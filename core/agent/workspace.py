@@ -10,11 +10,16 @@ def get_workspace_root(sid: str, *, data_root: Path | None = None) -> Path:
     """Return a stable workspace derived from the complete permission session ID."""
     if not sid:
         raise ValueError("A session ID is required to resolve a workspace")
-    # Escape filesystem-unsafe characters without merging distinct path components.
-    name = re.sub(
-        r'[<>"/\\|?*%\x00-\x1f]|[ .]+$',
-        lambda match: "".join(f"%{byte:02X}" for byte in match.group().encode("utf-8")),
-        sid.replace(":", "_"),
+    # Reserve underscores for routing separators and escape each component separately.
+    name = "_".join(
+        re.sub(
+            r'[_:<>"/\\|?*%\x00-\x1f]|[ .]+$',
+            lambda match: "".join(
+                f"%{byte:02X}" for byte in match.group().encode("utf-8")
+            ),
+            part,
+        )
+        for part in sid.split(":", 2)
     )
     root = data_root if data_root is not None else get_data_path()
     # Keep the root lexical so containment checks detect redirected session roots.

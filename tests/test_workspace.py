@@ -60,6 +60,29 @@ async def test_workspace_session_isolation_and_authorization(workspace_plugin):
 
 
 @pytest.mark.anyio
+async def test_colon_and_underscore_sessions_have_separate_workspaces(workspace_plugin):
+    plugin = workspace_plugin
+    colon_sid, underscore_sid = "test:dm:a:b", "test:dm:a_b"
+    plugin.file_sessions.extend([colon_sid, underscore_sid])
+    colon_event = SimpleNamespace(sid=colon_sid)
+    underscore_event = SimpleNamespace(sid=underscore_sid)
+    colon_root = workspace.get_workspace_root(colon_sid)
+    underscore_root = workspace.get_workspace_root(underscore_sid)
+    assert colon_root.name == "test_dm_a%3Ab"
+    assert underscore_root.name == "test_dm_a%5Fb"
+    assert await plugin.write_file(colon_event, "report.txt", "colon session") == "File written successfully"
+    assert await plugin.write_file(underscore_event, "report.txt", "underscore session") == "File written successfully"
+    assert await plugin.read_file(colon_event, "report.txt") == "colon session"
+    assert await plugin.read_file(underscore_event, "report.txt") == "underscore session"
+    for event, other_root in ((colon_event, underscore_root), (underscore_event, colon_root)):
+        other_file = str(other_root / "report.txt")
+        assert (await plugin.read_file(event, other_file)).startswith("Permission denied")
+        assert (await plugin.write_file(event, other_file, "overwritten")).startswith("Permission denied")
+        assert file_policy.resolve_local_send_path(other_file, event.sid) is None
+    assert workspace.get_workspace_root("test:dm:a%3Ab") not in (colon_root, underscore_root)
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("use_rg", [False, True])
 async def test_workspace_search_and_file_send(workspace_plugin, monkeypatch, use_rg):
     plugin = workspace_plugin
