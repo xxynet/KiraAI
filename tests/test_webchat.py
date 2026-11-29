@@ -883,8 +883,7 @@ async def test_uploaded_file_is_readable_through_normal_pipeline_after_history_d
     ), {})
     await plugin.initialize()
     assert await plugin.read_file(SimpleNamespace(sid=adapter.SID), "data/temp/1.txt") == content
-    denied = await plugin.read_file(SimpleNamespace(sid="other:dm:user"), "data/temp/1.txt")
-    assert denied.startswith("Permission denied")
+    assert await plugin.read_file(SimpleNamespace(sid="other:dm:user"), "data/temp/1.txt") == content
 
     if not clear_before_processing:
         await service.clear_messages()
@@ -1031,19 +1030,18 @@ async def test_webchat_tool_permissions_use_adapter_config_only_for_builtin(
     ), cfg)
     await plugin.initialize()
 
-    expected = listed_allowed or adapter_kind == "builtin"
-    assert plugin._is_file_session_allowed(WebChatAdapter.SID) is expected
+    assert plugin._is_file_session_allowed(WebChatAdapter.SID)
     assert plugin._is_exec_session_allowed(WebChatAdapter.SID) is (False if adapter_kind == "builtin" else listed_allowed)
     if adapter_kind == "builtin":
         adapter.config.update(allow_file_tools=False, allow_exec=True)
         assert not plugin._is_file_session_allowed(WebChatAdapter.SID)
         assert plugin._is_exec_session_allowed(WebChatAdapter.SID)
-    assert plugin.file_sessions == sessions
+    assert plugin.full_access_sessions == []
     assert plugin.plugin_cfg == cfg
     if mode == "allow_list":
         lookup.assert_called_with(WebChatAdapter.NAME)
-        assert not plugin._is_file_session_allowed("webchat:dm:someone_else")
-        assert not plugin._is_file_session_allowed("other:dm:admin")
+        assert plugin._is_file_session_allowed("webchat:dm:someone_else")
+        assert plugin._is_file_session_allowed("other:dm:admin")
 
 
 @pytest.mark.anyio
@@ -1059,11 +1057,11 @@ async def test_webchat_default_file_tools_keep_path_restrictions(tmp_path, monke
     ), {})
     await plugin.initialize()
     event = SimpleNamespace(sid=adapter.SID)
-    assert await plugin.write_file(event, "data/files/note.txt", "hello") == "File written successfully"
-    assert await plugin.read_file(event, "data/files/note.txt") == "hello"
-    assert (await plugin.edit_file(event, "data/files/note.txt", "hello", "updated")).startswith("Successfully edited file")
-    assert await plugin.read_file(event, "data/files/note.txt") == "updated"
-    for path in ["../outside.txt", "data/webchat/private.txt", "data/files/secret.txt"]:
+    assert await plugin.write_file(event, "note.txt", "hello") == "File written successfully"
+    assert await plugin.read_file(event, "note.txt") == "hello"
+    assert (await plugin.edit_file(event, "note.txt", "hello", "updated")).startswith("Successfully edited file")
+    assert await plugin.read_file(event, "note.txt") == "updated"
+    for path in ["../outside.txt", "data/webchat/private.txt", "data/files/note.txt", "data/files/secret.txt"]:
         assert (await plugin.read_file(event, path)).startswith("Permission denied")
         assert (await plugin.write_file(event, path, "blocked")).startswith("Permission denied")
     assert (await plugin.exec(event, "echo blocked")).startswith("Permission denied")
@@ -1448,3 +1446,27 @@ async def test_single_delete_finishes_staging_before_releasing_lock_on_cancellat
     assert await store.get_message(message_id) is None
     assert all(not path.exists() for path in contents)
     assert not list(store.media_dir.glob(".delete-*"))
+
+
+@pytest.mark.anyio
+async def test_webchat_disable_blocks_even_full_file_access(tmp_path, monkeypatch):
+    from core.plugin.builtin_plugins.agent import main as agent_main
+    from core.utils import path_utils
+
+    monkeypatch.setattr(path_utils, "_data_dir", tmp_path / "data")
+    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
+    adapter = make_adapter(None)
+    plugin = agent_main.AgentPlugin(SimpleNamespace(
+        adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
+    ), {"file_access": {"full_access_sessions": [adapter.SID]}})
+    await plugin.initialize()
+    event = SimpleNamespace(sid=adapter.SID)
+    outside = tmp_path / "outside.txt"
+    assert await plugin.write_file(event, str(outside), "content") == "File written successfully"
+    adapter.config["allow_file_tools"] = False
+    assert (await plugin.read_file(event, str(outside))).startswith("Permission denied")
+    assert (await plugin.write_file(event, str(outside), "changed")).startswith("Permission denied")
+    assert (await plugin.list_files(event, ".")).startswith("Permission denied")
+    assert (await plugin.grep(event, "content", str(tmp_path))).startswith("Permission denied")
+    assert (await plugin.search_files(event, "*.txt", str(tmp_path))).startswith("Permission denied")
+    assert outside.read_text() == "content"

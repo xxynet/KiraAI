@@ -51,7 +51,7 @@ async def test_workspace_session_isolation_and_authorization(workspace_plugin):
     await plugin.write_file(SimpleNamespace(sid=SID), "note.txt", "private")
     target = workspace.get_workspace_root(SID) / "note.txt"
     assert (await plugin.read_file(SimpleNamespace(sid="test:dm:2"), str(target))).startswith("Permission denied")
-    assert (await plugin.write_file(SimpleNamespace(sid="test:dm:3"), "note.txt", "denied")).startswith("Permission denied")
+    assert await plugin.write_file(SimpleNamespace(sid="test:dm:3"), "note.txt", "allowed") == "File written successfully"
     assert (await plugin.read_file(SimpleNamespace(sid=SID), "../note.txt")).startswith("Permission denied")
     assert workspace.get_workspace_root(SID).name == "test_dm_1"
     assert workspace.get_workspace_root("test:dm:a/b").name == "test_dm_a%2Fb"
@@ -63,7 +63,6 @@ async def test_workspace_session_isolation_and_authorization(workspace_plugin):
 async def test_colon_and_underscore_sessions_have_separate_workspaces(workspace_plugin):
     plugin = workspace_plugin
     colon_sid, underscore_sid = "test:dm:a:b", "test:dm:a_b"
-    plugin.file_sessions.extend([colon_sid, underscore_sid])
     colon_event = SimpleNamespace(sid=colon_sid)
     underscore_event = SimpleNamespace(sid=underscore_sid)
     colon_root = workspace.get_workspace_root(colon_sid)
@@ -168,3 +167,98 @@ async def test_workspace_symlink_escape_is_denied(workspace_plugin, tmp_path):
     assert "outside" not in plugin._grep_with_python("outside", str(root), ".")
     assert "link.txt" not in await plugin.search_files(event, "*.txt")
     assert outside.read_text() == "outside"
+
+
+@pytest.mark.anyio
+async def test_full_access_grants_all_file_tools_and_subagents(workspace_plugin, tmp_path):
+    plugin = workspace_plugin
+    plugin.full_access_sessions = [SID]
+    parent = Session("test", "dm", "1")
+    child = SubAgentEvent(session=parent, agent_session=Session("subagent", "dm", "child"), content="")
+    outside = tmp_path / "outside"
+    target = outside / "api_token.txt"
+    assert await plugin.write_file(child, str(target), "first") == "File written successfully"
+    assert await plugin.read_file(child, str(target)) == "first"
+    assert (await plugin.edit_file(child, str(target), "first", "second")).startswith("Successfully edited file")
+    assert "api_token.txt" in await plugin.list_files(child, str(outside))
+    assert "api_token.txt" in await plugin.search_files(child, "*.txt", str(outside))
+    assert "second" in await plugin.grep(child, "second", str(outside), output_mode="content")
+    other = SimpleNamespace(sid="test:dm:2")
+    assert (await plugin.read_file(other, str(target))).startswith("Permission denied")
+    assert (await plugin.write_file(other, str(target), "changed")).startswith("Permission denied")
+    assert (await plugin.list_files(other, str(outside))).startswith("Permission denied")
+    assert (await plugin.search_files(other, "*.txt", str(outside))).startswith("Permission denied")
+    assert (await plugin.grep(other, "second", str(outside))).startswith("Permission denied")
+    assert (await plugin.exec(other, "echo blocked")).startswith("Permission denied")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["allow_list", "deny_list"])
+async def test_legacy_file_lists_do_not_grant_full_access(workspace_plugin, tmp_path, mode):
+    plugin = workspace_plugin
+    plugin.plugin_cfg["file_access"].update(
+        permission_mode=mode,
+        extra_read_paths=[str(tmp_path)],
+        extra_write_paths=[str(tmp_path)],
+    )
+    await plugin.initialize()
+    event = SimpleNamespace(sid=SID)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private")
+    assert (await plugin.read_file(event, str(outside))).startswith("Permission denied")
+    assert await plugin.write_file(event, "own.txt", "own") == "File written successfully"
+    assert await plugin.read_file(event, "own.txt") == "own"
+    other_sid = "test:dm:2"
+    await plugin.write_file(SimpleNamespace(sid=other_sid), "other.txt", "other")
+    other_path = workspace.get_workspace_root(other_sid) / "other.txt"
+    assert (await plugin.read_file(event, str(other_path))).startswith("Permission denied")
+    plugin.full_access_sessions = [SID]
+    assert await plugin.read_file(event, str(other_path)) == "other"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("value", [None, "test:dm:1", {"test:dm:1": True}, [None, True, {}, []]])
+async def test_malformed_full_access_list_does_not_open_host(workspace_plugin, value, tmp_path):
+    plugin = workspace_plugin
+    plugin.plugin_cfg["file_access"]["full_access_sessions"] = value
+    await plugin.initialize()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private")
+    event = SimpleNamespace(sid=SID)
+    assert (await plugin.read_file(event, str(outside))).startswith("Permission denied")
+    assert await plugin.write_file(event, "own.txt", "own") == "File written successfully"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode, listed, allowed", [
+    ("allow_list", True, True), ("allow_list", False, False),
+    ("deny_list", True, False), ("deny_list", False, True),
+])
+async def test_original_list_controls_shared_files_only(workspace_plugin, mode, listed, allowed):
+    plugin = workspace_plugin
+    plugin.plugin_cfg["file_access"].update(
+        permission_mode=mode, session_list=[SID] if listed else [],
+    )
+    await plugin.initialize()
+    target = agent_main.get_data_path() / "files" / "shared.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("shared")
+    child = SubAgentEvent(session=Session("test", "dm", "1"), agent_session=Session("subagent", "dm", "child"), content="")
+    for event in (SimpleNamespace(sid=SID), child):
+        for path in ("data/files/shared.txt", str(target)):
+            read = await plugin.read_file(event, path)
+            assert (read == "shared") is allowed
+            assert (await plugin.write_file(event, path, "shared") == "File written successfully") is allowed
+            edited = await plugin.edit_file(event, path, "shared", "shared")
+            assert (not edited.startswith("Permission denied")) is allowed
+        for result in (
+            await plugin.list_files(event, "data/files"),
+            await plugin.search_files(event, "*.txt", "data/files"),
+            await plugin.grep(event, "shared", "data/files"),
+        ):
+            assert (not result.startswith("Permission denied")) is allowed
+        assert await plugin.write_file(event, "own.txt", "own") == "File written successfully"
+        assert await plugin.write_file(event, "data/temp/temp.txt", "temp") == "File written successfully"
+    plugin.full_access_sessions = [SID]
+    assert await plugin.read_file(child, str(target)) == "shared"
+    assert await plugin.write_file(child, str(target), "full") == "File written successfully"

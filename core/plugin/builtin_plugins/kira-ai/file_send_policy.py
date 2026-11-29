@@ -1,11 +1,8 @@
-"""Send policy helpers for the <file> tag.
+"""Send policy for shared attachments, session workspaces and full file access.
 
-The tag is an egress channel for local files, so it applies path-safety rules
-aligned with the agent plugin's ``read_file`` tool: traversal and restricted
-keyword checks everywhere, an always-open base path set, the caller workspace, and the agent
-plugin's ``extra_read_paths`` gated by its file_access session list. The
-agent plugin config is read straight from ``plugins/agent.json`` to keep this
-plugin decoupled from the agent plugin instance.
+Only the new explicit full-access list grants access beyond the default roots.
+The agent config is read directly to keep attachment sending independent of the
+agent plugin instance.
 """
 
 import json
@@ -15,14 +12,20 @@ import posixpath
 import re
 from pathlib import Path
 
-from core.agent.workspace import get_workspace_root, resolve_workspace_path
+from core.agent.workspace import (
+    get_workspace_root,
+    resolve_workspace_path,
+)
 from core.logging_manager import get_logger
+from core.plugin.builtin_plugins.agent.file_access import (
+    get_full_access_sessions,
+    is_data_files_session_allowed,
+)
 from core.utils.path_utils import get_config_path, get_data_path
 
 message_logger = get_logger("message", "cyan")
 
-# Directories any session may send through the <file> tag. They mirror the
-# agent plugin's base write paths, where tool-produced attachments land.
+# Shared attachment directories. Access to data/files requires its session grant.
 FILE_TAG_BASE_PATHS = ("data/files", "data/temp")
 
 # Mirrors the restricted keyword list of the agent plugin's read_file tool
@@ -41,10 +44,6 @@ RESTRICTED_PATHS = [
     "credential",
 ]
 
-# Session permission modes, mirroring the agent plugin's file_access config.
-ALLOW_LIST = "allow_list"
-DENY_LIST = "deny_list"
-
 # Windows drive-letter and UNC forms, normalized with ntpath instead of
 # posixpath (see normalize_send_path).
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -55,7 +54,7 @@ def read_agent_file_access() -> dict:
 
     Reading ``plugins/agent.json`` keeps the <file> tag decoupled from the
     agent plugin instance. A missing or unreadable file yields an empty dict,
-    which only disables the extra send paths, never the base ones.
+    which disables full access and shared-files grants, but keeps temp and workspaces.
     """
     config_path = get_config_path() / "plugins" / "agent.json"
     try:
@@ -98,77 +97,26 @@ def path_matches_prefixes(path: str, prefixes: list[str]) -> bool:
     return False
 
 
-def is_session_allowed_for_extra_paths(sid: str, section: dict) -> bool:
-    """Apply the agent plugin's file_access allow_list/deny_list semantics.
-
-    An unknown session (empty sid) never qualifies, so a missing caller
-    context can not leak the extra paths through deny_list mode.
-    """
-    if not sid:
-        return False
-    mode = str(section.get("permission_mode", "allow_list")).strip().lower()
-    if mode not in (ALLOW_LIST, DENY_LIST):
-        mode = ALLOW_LIST
-    raw_list = section.get("session_list")
-    sessions = []
-    if isinstance(raw_list, list):
-        for entry in raw_list:
-            if isinstance(entry, bool) or not isinstance(entry, (str, int)):
-                continue
-            text = str(entry).strip()
-            if text:
-                sessions.append(text)
-    listed = sid in sessions
-    return listed if mode == ALLOW_LIST else not listed
-
-
-def collect_extra_send_prefixes(section: dict) -> list[str]:
-    """Resolve the agent plugin's extra_read_paths into absolute prefix strings."""
-    extra = section.get("extra_read_paths")
-    if not isinstance(extra, list):
-        return []
-    data_root = get_data_path()
-    prefixes = []
-    for entry in extra:
-        if not isinstance(entry, str) or not entry.strip():
-            continue
-        normalized = normalize_send_path(entry.strip())
-        if normalized is None:
-            continue
-        # A bare ``data`` entry authorizes the whole data root, matching how
-        # read_file's prefix check treats it; resolve it so absolute candidate
-        # paths are covered too.
-        if normalized == "data":
-            normalized = str(data_root)
-        elif normalized.startswith("data/"):
-            normalized = str(data_root / normalized.removeprefix("data/"))
-        prefixes.append(normalized)
-    return prefixes
-
-
 def resolve_local_send_path(value: str, sid: str = "") -> str | None:
-    """Resolve a <file> tag local path against the send policy.
+    """Return an authorized absolute path, without checking file existence.
 
-    Returns the absolute path when the file is sendable, else ``None``:
-    The caller workspace, ``data/files`` and ``data/temp`` are sendable, while the
-    agent plugin's ``extra_read_paths`` additionally require the session to
-    pass its file_access allow/deny list. Existence of the file is not
-    checked here; callers decide how to handle missing files.
-
-    The restricted keyword check also covers the base paths, mirroring
-    read_file: a file whose name matches (e.g. a user-uploaded
-    ``api_token.txt`` cached in data/temp) is intentionally not sendable,
-    even though the name alone says nothing about the content.
+    Temp attachments and the caller workspace are available by default. Only
+    explicit full-access sessions bypass root and restricted keyword checks.
     """
     normalized = normalize_send_path(value)
     if normalized is None:
         message_logger.warning(f"<file> tag rejected path traversal: {value}")
         return None
 
-    for rp in RESTRICTED_PATHS:
-        if rp in normalized:
-            message_logger.warning(f"<file> tag rejected restricted path: {normalized}")
-            return None
+    section = read_agent_file_access()
+    full_access = bool(sid) and sid in get_full_access_sessions(section)
+    if not full_access:
+        for rp in RESTRICTED_PATHS:
+            if rp in normalized:
+                message_logger.warning(
+                    f"<file> tag rejected restricted path: {normalized}"
+                )
+                return None
 
     data_root = get_data_path()
     if normalized.startswith("data/"):
@@ -180,6 +128,9 @@ def resolve_local_send_path(value: str, sid: str = "") -> str | None:
     else:
         return None
     abs_path = abs_path.replace("\\", "/")
+
+    if full_access:
+        return abs_path
 
     if sid:
         workspace = get_workspace_root(sid, data_root=data_root)
@@ -198,21 +149,26 @@ def resolve_local_send_path(value: str, sid: str = "") -> str | None:
             )
             return None
 
+    try:
+        in_shared_files = (
+            Path(abs_path).resolve().is_relative_to((data_root / "files").resolve())
+        )
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if in_shared_files and not is_data_files_session_allowed(sid, section):
+        message_logger.warning(
+            f"<file> tag rejected data/files access for session {sid or 'unknown'}"
+        )
+        return None
+
     base_prefixes = [
         str(data_root / base.removeprefix("data/")).replace("\\", "/")
         for base in FILE_TAG_BASE_PATHS
     ]
     if not path_matches_prefixes(abs_path, base_prefixes):
-        section = read_agent_file_access()
-        if not path_matches_prefixes(abs_path, collect_extra_send_prefixes(section)):
-            message_logger.warning(
-                f"<file> tag rejected path outside send policy: {normalized}"
-            )
-            return None
-        if not is_session_allowed_for_extra_paths(sid, section):
-            message_logger.warning(
-                f"<file> tag rejected extra path for session {sid or 'unknown'}"
-            )
-            return None
+        message_logger.warning(
+            f"<file> tag rejected path outside send policy: {normalized}"
+        )
+        return None
 
     return abs_path
