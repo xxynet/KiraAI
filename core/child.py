@@ -66,7 +66,16 @@ def run_child(args: argparse.Namespace) -> None:
 
     init_paths(data_dir=args.data_dir, webui_dir=args.webui_dir)
 
-    for folder in ["config", "memory", "plugins", "files", "temp", "sticker", "skills"]:
+    for folder in [
+        "config",
+        "memory",
+        "plugins",
+        "files",
+        "temp",
+        "sticker",
+        "skills",
+        "workspaces",
+    ]:
         os.makedirs(get_data_path() / folder, exist_ok=True)
 
     from core.logging_manager import get_logger

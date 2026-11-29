@@ -2,7 +2,7 @@
 
 The tag is an egress channel for local files, so it applies path-safety rules
 aligned with the agent plugin's ``read_file`` tool: traversal and restricted
-keyword checks everywhere, an always-open base path set, and the agent
+keyword checks everywhere, an always-open base path set, the caller workspace, and the agent
 plugin's ``extra_read_paths`` gated by its file_access session list. The
 agent plugin config is read straight from ``plugins/agent.json`` to keep this
 plugin decoupled from the agent plugin instance.
@@ -13,7 +13,9 @@ import ntpath
 import os
 import posixpath
 import re
+from pathlib import Path
 
+from core.agent.workspace import get_workspace_root, resolve_workspace_path
 from core.logging_manager import get_logger
 from core.utils.path_utils import get_config_path, get_data_path
 
@@ -148,7 +150,7 @@ def resolve_local_send_path(value: str, sid: str = "") -> str | None:
     """Resolve a <file> tag local path against the send policy.
 
     Returns the absolute path when the file is sendable, else ``None``:
-    ``data/files`` and ``data/temp`` are open to every session, while the
+    The caller workspace, ``data/files`` and ``data/temp`` are sendable, while the
     agent plugin's ``extra_read_paths`` additionally require the session to
     pass its file_access allow/deny list. Existence of the file is not
     checked here; callers decide how to handle missing files.
@@ -173,9 +175,28 @@ def resolve_local_send_path(value: str, sid: str = "") -> str | None:
         abs_path = str(data_root / normalized.removeprefix("data/"))
     elif os.path.isabs(normalized):
         abs_path = normalized
+    elif sid:
+        abs_path = str(resolve_workspace_path(sid, normalized, data_root=data_root))
     else:
         return None
     abs_path = abs_path.replace("\\", "/")
+
+    if sid:
+        workspace = get_workspace_root(sid, data_root=data_root)
+        candidate = Path(abs_path)
+        if candidate.is_relative_to(workspace):
+            try:
+                if (
+                    workspace.resolve() == workspace
+                    and candidate.resolve().is_relative_to(workspace)
+                ):
+                    return str(candidate.resolve())
+            except (OSError, RuntimeError, ValueError):
+                pass
+            message_logger.warning(
+                f"<file> tag rejected redirected workspace path: {normalized}"
+            )
+            return None
 
     base_prefixes = [
         str(data_root / base.removeprefix("data/")).replace("\\", "/")

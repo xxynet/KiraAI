@@ -23,6 +23,7 @@ from .im_tool_executor import IMToolExecutor
 from .message import OpenAIMessage
 from .skills_mgr import SkillsManager
 from .subagent_event import SubAgentEvent
+from .workspace import build_workspace_prompt
 
 if TYPE_CHECKING:
     from .base_agent_executor import _AgentRunState
@@ -82,7 +83,15 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
             )
             system = OpenAIMessage(role="system", content=content)
 
-        # The Skills listing belongs to the current model request only.
+        instruction = system.content if system is not None else ""
+        system = OpenAIMessage(
+            role="system",
+            content="\n\n".join(
+                filter(None, (instruction, build_workspace_prompt(ctx.event.sid)))
+            ),
+        )
+
+        # Skills and workspace instructions belong to the current request only.
         if request.messages and (
             request.messages[0] is original
             or request.messages[0] is self._request_system_message
