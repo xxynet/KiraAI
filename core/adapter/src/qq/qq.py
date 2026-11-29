@@ -69,6 +69,10 @@ class QQAdapter(BaseAdapter):
         async def on_notice_message(msg: dict) -> None:
             await self._handle_im_event(client, self.im._on_notice_message, msg)
 
+        @client.request_event()
+        async def on_request_message(msg: dict) -> None:
+            await self._handle_im_event(client, self.im._on_request_message, msg)
+
         return client
 
     async def _handle_im_event(
