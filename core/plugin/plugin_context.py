@@ -259,10 +259,10 @@ class PluginContext:
         return result.llm_response
 
     def get_default_llm_client(self, session: Session | None = None) -> LLMModelClient:
-        """Get the session's selected LLM or the global default when unset.
+        """Get the session's selected LLM or the global default if unavailable.
 
         Pass a session loaded from session_mgr; incoming event sessions may
-        contain routing information only. Unavailable selections raise.
+        contain routing information only.
         """
         return self.provider_mgr.get_default_llm(session=session)
 

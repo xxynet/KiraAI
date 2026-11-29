@@ -336,7 +336,7 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
 
     instance.im_workflow.ctx.session_manager = history.session_manager
     instance.im_workflow.ctx.config = SimpleNamespace(get_config=lambda key, default=None: {"bot_config.agent.max_tool_loop": 2, "bot_config.bot.min_message_delay": 0, "bot_config.bot.max_message_delay": 0}.get(key, default))
-    instance.im_workflow.ctx.provider_mgr = SimpleNamespace(get_default_llm=lambda: model)
+    instance.im_workflow.ctx.provider_mgr = SimpleNamespace(get_default_llm=lambda session=None: model)
     instance.im_workflow.ctx.prompt_manager = SimpleNamespace(get_agent_prompt=AsyncMock(return_value=[]))
     instance.im_workflow.ctx.skills_manager = SimpleNamespace(skills_info=[])
     instance.im_workflow.ctx.mcp_manager = SimpleNamespace(get_tool_server_map=dict)
