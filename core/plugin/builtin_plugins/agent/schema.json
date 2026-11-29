@@ -41,11 +41,11 @@
   "file_access": {
     "type": "section",
     "name": "File Access",
-    "hint": "Who may use the file tools, and which extra paths they may reach",
+    "hint": "Who may use file tools in their session workspace and shared data directories, and which extra paths they may reach",
     "locales": {
       "zh": {
         "name": "文件访问",
-        "hint": "谁可以使用文件工具，以及可以访问哪些额外路径"
+        "hint": "谁可以使用会话工作区和共享数据目录中的文件工具，以及可以访问哪些额外路径"
       }
     },
     "fields": {

@@ -24,6 +24,7 @@ def isolated_plugin_config_dir(tmp_path, monkeypatch):
     """Keep plugin config reads/writes away from the real data directory."""
     config_root = tmp_path / "config"
     monkeypatch.setattr(agent_main, "get_config_path", lambda: config_root)
+    monkeypatch.setattr(agent_main, "get_data_path", lambda: tmp_path / "data")
     return config_root
 
 
@@ -301,9 +302,9 @@ async def test_exec_is_denied_by_deny_list_session_permission(agent_plugin):
 async def test_filter_tools_enables_background_manager_with_exec(agent_plugin):
     agent_plugin.plugin_cfg = {"tools": {"enabled_tools": ["exec"]}}
     tool_set = SimpleNamespace(remove=Mock())
-    request = SimpleNamespace(tool_set=tool_set)
+    request = SimpleNamespace(tool_set=tool_set, system_prompt=[])
 
-    await agent_plugin.filter_tools(SimpleNamespace(), request)
+    await agent_plugin.filter_tools(SimpleNamespace(sid="test:dm:1"), request)
 
     disabled_tools = set(tool_set.remove.call_args.args)
     assert "exec" not in disabled_tools
@@ -314,9 +315,9 @@ async def test_filter_tools_enables_background_manager_with_exec(agent_plugin):
 async def test_filter_tools_disables_background_manager_without_exec(agent_plugin):
     agent_plugin.plugin_cfg = {"tools": {"enabled_tools": ["read_file"]}}
     tool_set = SimpleNamespace(remove=Mock())
-    request = SimpleNamespace(tool_set=tool_set)
+    request = SimpleNamespace(tool_set=tool_set, system_prompt=[])
 
-    await agent_plugin.filter_tools(SimpleNamespace(), request)
+    await agent_plugin.filter_tools(SimpleNamespace(sid="test:dm:1"), request)
 
     disabled_tools = set(tool_set.remove.call_args.args)
     assert {"exec", "manage_background_exec"} <= disabled_tools
@@ -512,10 +513,11 @@ async def test_cancelled_background_exec_cleans_up_task(agent_plugin):
         new=AsyncMock(side_effect=terminate_process),
     ):
         exec_call = asyncio.create_task(agent_plugin.exec(event, "echo test", background=True))
-        for _ in range(10):
-            if agent_plugin._background_exec_tasks:
-                break
-            await asyncio.sleep(0)
+        async def wait_for_process():
+            while process is not next((task.process for task in agent_plugin._background_exec_tasks.values()), None):
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(wait_for_process(), timeout=2)
         exec_call.cancel()
         with pytest.raises(asyncio.CancelledError):
             await exec_call

@@ -227,7 +227,16 @@ def run_supervisor(args: argparse.Namespace, script_dir: str):
 
     init_paths(data_dir=args.data_dir, webui_dir=args.webui_dir)
 
-    for folder in ["config", "memory", "plugins", "files", "temp", "sticker", "skills"]:
+    for folder in [
+        "config",
+        "memory",
+        "plugins",
+        "files",
+        "temp",
+        "sticker",
+        "skills",
+        "workspaces",
+    ]:
         os.makedirs(get_data_path() / folder, exist_ok=True)
 
     _recover_bak_files(Path(script_dir))
