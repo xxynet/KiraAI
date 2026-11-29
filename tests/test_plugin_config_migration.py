@@ -1,9 +1,9 @@
 """Tests for the agent plugin migrating config written in older layouts.
 
 The plugin used to be ``file`` and its settings were flat top-level keys. They now
-live in sections (``tools``, ``file_access``, ``exec_access``) and the session
-permissions gained allow_list / deny_list modes. ``AgentPlugin`` folds every older
-layout into the current one on its own, without any registry-side support, and
+live in sections (``tools``, ``file_access``, ``exec_access``). Execution permissions
+retain allow_list / deny_list modes. Original file grants now apply to data/files only.
+``AgentPlugin`` folds older layouts into the current one on its own and
 deletes the legacy ``file.json`` after a successful migration, which is what makes
 the migration run exactly once.
 """
@@ -37,8 +37,7 @@ SCHEMA_DEFAULTS = {
     "file_access": {
         "permission_mode": "allow_list",
         "session_list": [],
-        "extra_read_paths": [],
-        "extra_write_paths": [],
+        "full_access_sessions": [],
     },
     "exec_access": {
         "permission_mode": "allow_list",
@@ -99,14 +98,13 @@ def test_legacy_settings_land_in_their_section(config_dir):
     assert "extra_paths" not in cfg
 
 
-def test_legacy_permissions_keep_their_allow_list_meaning(config_dir):
+def test_legacy_file_grants_do_not_become_full_access(config_dir):
     _write_legacy(config_dir, LEGACY_CONFIG)
     plugin = _plugin()
 
     plugin._migrate_legacy_config()
 
-    # The old lists were allow lists, and an absent mode must not turn them around
-    assert plugin.plugin_cfg["file_access"]["permission_mode"] == "allow_list"
+    assert plugin.plugin_cfg["file_access"]["full_access_sessions"] == []
     assert plugin.plugin_cfg["exec_access"]["permission_mode"] == "allow_list"
 
 
@@ -223,14 +221,13 @@ async def test_initialize_persists_migration_and_applies_it(config_dir):
     persisted = _read_config(config_dir)
     assert persisted["file_access"]["session_list"] == ["dc:dm:42"]
     assert persisted["exec_access"]["timeout"] == 5
-    # The migrated values are in effect for this run, not just on disk
-    assert plugin.file_sessions == ["dc:dm:42"]
+    # Command settings apply immediately; shared-files grants do not grant host access.
+    assert plugin.full_access_sessions == []
     assert plugin.exec_sessions == ["tg:dm:7"]
-    assert plugin.file_permission_mode == "allow_list"
     assert plugin.exec_permission_mode == "allow_list"
     assert plugin._exec_timeout == 5
-    assert "E:/Oriha_MCP" in plugin.allowed_read_paths
-    assert "E:/Oriha_MCP" in plugin.allowed_write_paths
+    assert "E:/Oriha_MCP" not in plugin.allowed_read_paths
+    assert "E:/Oriha_MCP" not in plugin.allowed_write_paths
 
 
 @pytest.mark.anyio
@@ -240,7 +237,7 @@ async def test_initialize_without_legacy_file_writes_nothing(config_dir):
     await plugin.initialize()
 
     assert not (config_dir / "agent.json").exists()
-    assert plugin.file_sessions == []
+    assert plugin.full_access_sessions == []
 
 
 @pytest.mark.anyio
@@ -254,5 +251,5 @@ async def test_initialize_does_not_rewrite_after_migration(config_dir):
     plugin.plugin_cfg["file_access"]["session_list"] = ["dc:dm:99"]
     await plugin.initialize()
 
-    assert plugin.file_sessions == ["dc:dm:99"]
+    assert plugin.full_access_sessions == []
     assert _read_config(config_dir) == migrated_on_disk

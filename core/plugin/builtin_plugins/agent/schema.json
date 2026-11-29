@@ -41,62 +41,55 @@
   "file_access": {
     "type": "section",
     "name": "File Access",
-    "hint": "Who may use file tools in their session workspace and shared data directories, and which extra paths they may reach",
+    "hint": "Every session can use its workspace and data/temp, and read data/skills. The original list controls data/files; the full-access list allows all local paths. Command execution is configured separately.",
     "locales": {
       "zh": {
         "name": "文件访问",
-        "hint": "谁可以使用会话工作区和共享数据目录中的文件工具，以及可以访问哪些额外路径"
+        "hint": "所有会话均可使用自己的工作区和 data/temp，并读取 data/skills。原名单控制 data/files；全文件访问名单允许访问全部本地路径。命令执行权限单独配置。"
       }
     },
     "fields": {
       "permission_mode": {
-        "name": "Session Permission Mode",
+        "name": "Shared Files Permission Mode",
         "type": "string",
-        "options": ["allow_list", "deny_list"],
+        "options": [
+          "allow_list",
+          "deny_list"
+        ],
         "default": "allow_list",
-        "hint": "allow_list: only the sessions in the list may use the file tools. deny_list: every session except the listed ones may.",
+        "hint": "Controls data/files only. allow_list: only listed sessions may read, write and send shared files; deny_list: all except listed sessions. Full file access overrides this restriction.",
         "locales": {
           "zh": {
-            "name": "会话权限模式",
-            "hint": "allow_list：仅名单内的会话可以使用文件工具；deny_list：除名单内的会话外都可以使用"
+            "name": "共享文件权限模式",
+            "hint": "仅控制 data/files。allow_list：仅名单内会话可读取、写入和发送共享文件；deny_list：除名单内会话外均可。全文件访问权限优先。"
           }
         }
       },
       "session_list": {
-        "name": "Sessions",
+        "name": "Shared Files Sessions",
         "type": "multi_select",
         "source": "session",
         "allow_custom": true,
         "default": [],
-        "hint": "Pick sessions from the list, or type one as <adapter_name>:<gm/dm>:<session_id>. The permission mode decides whether this list allows or denies.",
+        "hint": "Original file session list, now used only for data/files. It does not restrict the current workspace or grant full file access.",
         "locales": {
           "zh": {
-            "name": "会话名单",
-            "hint": "从列表中一键选择会话，或手动输入 `<adapter_name>:<gm/dm>:<session_id>`；该名单是白名单还是黑名单由会话权限模式决定"
+            "name": "共享文件会话名单",
+            "hint": "沿用原文件会话名单，现在仅用于 data/files；不限制当前工作区，也不授予全文件访问权限。"
           }
         }
       },
-      "extra_read_paths": {
-        "name": "Extra Read Paths",
-        "type": "list",
+      "full_access_sessions": {
+        "name": "Full File Access Sessions",
+        "type": "multi_select",
+        "source": "session",
+        "allow_custom": true,
         "default": [],
-        "hint": "Additional allowed path prefixes for read_file, list_files, grep and search_files",
+        "hint": "Sessions allowed to read, write and send files from any local path accessible to the application, regardless of the shared files list. Extra path settings do not grant this access.",
         "locales": {
           "zh": {
-            "name": "额外允许读取的路径",
-            "hint": "read_file、list_files、grep 和 search_files 额外允许的路径前缀"
-          }
-        }
-      },
-      "extra_write_paths": {
-        "name": "Extra Write Paths",
-        "type": "list",
-        "default": [],
-        "hint": "Additional allowed path prefixes for write_file and edit_file",
-        "locales": {
-          "zh": {
-            "name": "额外允许写入的路径",
-            "hint": "write_file 和 edit_file 额外允许的路径前缀"
+            "name": "全文件访问会话名单",
+            "hint": "允许读取、写入和发送程序运行账户可访问的任意本地路径中的文件，不受共享文件名单限制。额外路径配置不赋予此权限。"
           }
         }
       }

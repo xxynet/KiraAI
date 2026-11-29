@@ -29,6 +29,7 @@ from core.utils.image_compression import compress_image_file
 from core.utils.media_refs import store_session_media
 from core.utils.path_utils import get_config_path, get_data_path
 
+from .file_access import get_full_access_sessions, is_data_files_session_allowed
 from .windows_shell import run_windows_shell_command
 
 PLUGIN_ID = "agent"
@@ -172,8 +173,8 @@ class AgentPlugin(BasePlugin):
 
     def __init__(self, ctx, cfg: dict) -> None:
         super().__init__(ctx, cfg)
-        self.file_permission_mode = ALLOW_LIST
-        self.file_sessions = []
+        self.full_access_sessions = []
+        self._file_access = {}
         self.exec_permission_mode = ALLOW_LIST
         self.exec_sessions = []
         self.exec_command_deny_list = []
@@ -192,8 +193,8 @@ class AgentPlugin(BasePlugin):
         file_access = self._config_section("file_access")
         exec_access = self._config_section("exec_access")
 
-        self.file_permission_mode = self._permission_mode(file_access, "file_access")
-        self.file_sessions = self._session_list(file_access)
+        self.full_access_sessions = get_full_access_sessions(file_access)
+        self._file_access = file_access
         self.exec_permission_mode = self._permission_mode(exec_access, "exec_access")
         self.exec_sessions = self._session_list(exec_access)
         self.exec_command_deny_list = list(exec_access.get("command_deny_list") or [])
@@ -205,12 +206,8 @@ class AgentPlugin(BasePlugin):
         self._background_exec_wait_seconds = self._get_positive_int_config(
             "exec_access.background_wait_seconds", 2
         )
-        base_read = ["data/files", "data/temp", "data/skills"]
-        base_write = ["data/files", "data/temp"]
-        extra_read = file_access.get("extra_read_paths") or []
-        extra_write = file_access.get("extra_write_paths") or []
-        self.allowed_read_paths = tuple(base_read + list(extra_read))
-        self.allowed_write_paths = tuple(base_write + list(extra_write))
+        self.allowed_read_paths = ("data/files", "data/temp", "data/skills")
+        self.allowed_write_paths = ("data/files", "data/temp")
 
     def _config_section(self, key: str) -> dict:
         """Return a config section, empty when it is missing or malformed."""
@@ -286,9 +283,10 @@ class AgentPlugin(BasePlugin):
         config = self._webchat_config(session_id)
         if config is not None:
             return config["allow_file_tools"] is True
-        return self._session_allowed(
-            session_id, self.file_permission_mode, self.file_sessions
-        )
+        return bool(session_id)
+
+    def _has_full_file_access(self, session_id: str) -> bool:
+        return bool(session_id) and session_id in self.full_access_sessions
 
     def _is_exec_session_allowed(self, session_id: str) -> bool:
         config = self._webchat_config(session_id)
@@ -715,6 +713,15 @@ class AgentPlugin(BasePlugin):
         except (OSError, RuntimeError, ValueError):
             return False
 
+    def _is_file_path_allowed(
+        self, sid: str, path: str, allowed_prefixes: tuple
+    ) -> bool:
+        if self._is_path_allowed(
+            path, ("data/files",)
+        ) and not is_data_files_session_allowed(sid, self._file_access):
+            return False
+        return self._is_path_allowed(path, allowed_prefixes)
+
     def _is_path_allowed(self, path: str, allowed_prefixes: tuple) -> bool:
         """Check a normalized path against the allowed roots with symlinks resolved.
 
@@ -818,15 +825,18 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
         path = resolve_workspace_path(
             event.sid, path, data_root=get_data_path()
         ).as_posix()
-        if not self._is_workspace_path(event.sid, path) and not self._is_path_allowed(
-            path, self.allowed_read_paths
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(event.sid, path, self.allowed_read_paths)
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}"
 
@@ -1036,15 +1046,20 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
         path = resolve_workspace_path(
             event.sid, path, data_root=get_data_path()
         ).as_posix()
-        if not self._is_workspace_path(event.sid, path) and not self._is_path_allowed(
-            path, self.allowed_write_paths
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(
+                event.sid, path, self.allowed_write_paths
+            )
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
 
@@ -1093,15 +1108,20 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
         path = resolve_workspace_path(
             event.sid, path, data_root=get_data_path()
         ).as_posix()
-        if not self._is_workspace_path(event.sid, path) and not self._is_path_allowed(
-            path, self.allowed_write_paths
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(
+                event.sid, path, self.allowed_write_paths
+            )
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
 
@@ -1164,15 +1184,18 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
         path = resolve_workspace_path(
             event.sid, path, data_root=get_data_path()
         ).as_posix()
-        if not self._is_workspace_path(event.sid, path) and not self._is_path_allowed(
-            path, self.allowed_read_paths
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(event.sid, path, self.allowed_read_paths)
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}"
 
@@ -1226,16 +1249,21 @@ class AgentPlugin(BasePlugin):
         if normalized is None:
             return None, "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in normalized:
-                return None, "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in normalized:
+                    return None, "Permission denied: Path contains restricted keywords"
 
         normalized = resolve_workspace_path(
             event.sid, normalized, data_root=get_data_path()
         ).as_posix()
-        if not self._is_workspace_path(
-            event.sid, normalized
-        ) and not self._is_path_allowed(normalized, self.allowed_read_paths):
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, normalized)
+            and not self._is_file_path_allowed(
+                event.sid, normalized, self.allowed_read_paths
+            )
+        ):
             return (
                 None,
                 f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}",
@@ -1581,15 +1609,18 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
         path = resolve_workspace_path(
             event.sid, path, data_root=get_data_path()
         ).as_posix()
-        if not self._is_workspace_path(event.sid, path) and not self._is_path_allowed(
-            path, self.allowed_read_paths
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(event.sid, path, self.allowed_read_paths)
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}"
 

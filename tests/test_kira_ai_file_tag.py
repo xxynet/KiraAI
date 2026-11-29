@@ -53,11 +53,12 @@ async def test_data_temp_relative_send_allowed(sandbox):
 
 @pytest.mark.anyio
 async def test_absolute_under_data_files_allowed(sandbox):
-    data_root, _ = sandbox
+    data_root, config_root = sandbox
+    write_agent_config(config_root, {"session_list": ["test:dm:1"]})
     target = data_root / "files" / "a.txt"
     target.write_text("content", encoding="utf-8")
 
-    result = await build_tag().handle(str(target))
+    result = await build_tag(sid="test:dm:1").handle(str(target))
 
     assert len(result) == 1
     assert isinstance(result[0], File)
@@ -100,7 +101,7 @@ async def test_restricted_keyword_rejected(sandbox):
 
 
 @pytest.mark.anyio
-async def test_extra_path_allowed_for_whitelisted_session(sandbox):
+async def test_external_path_allowed_for_full_access_session(sandbox):
     data_root, config_root = sandbox
     extra_dir = data_root.parent / "extra"
     extra_dir.mkdir()
@@ -108,7 +109,7 @@ async def test_extra_path_allowed_for_whitelisted_session(sandbox):
     target.write_text("doc", encoding="utf-8")
     write_agent_config(config_root, {
         "permission_mode": "allow_list",
-        "session_list": ["test:dm:1"],
+        "full_access_sessions": ["test:dm:1"],
         "extra_read_paths": [str(extra_dir)],
     })
 
@@ -119,7 +120,7 @@ async def test_extra_path_allowed_for_whitelisted_session(sandbox):
 
 
 @pytest.mark.anyio
-async def test_extra_path_denied_for_other_session(sandbox):
+async def test_external_path_denied_for_other_session(sandbox):
     data_root, config_root = sandbox
     extra_dir = data_root.parent / "extra"
     extra_dir.mkdir()
@@ -127,7 +128,7 @@ async def test_extra_path_denied_for_other_session(sandbox):
     target.write_text("doc", encoding="utf-8")
     write_agent_config(config_root, {
         "permission_mode": "allow_list",
-        "session_list": ["test:dm:1"],
+        "full_access_sessions": ["test:dm:1"],
         "extra_read_paths": [str(extra_dir)],
     })
 
@@ -137,31 +138,30 @@ async def test_extra_path_denied_for_other_session(sandbox):
 
 
 @pytest.mark.anyio
-async def test_deny_list_mode_gates_extra_paths(sandbox):
+async def test_legacy_lists_and_extra_paths_do_not_grant_access(sandbox):
     data_root, config_root = sandbox
-    extra_dir = data_root.parent / "extra"
-    extra_dir.mkdir()
-    target = extra_dir / "doc.txt"
-    target.write_text("doc", encoding="utf-8")
-    write_agent_config(config_root, {
-        "permission_mode": "deny_list",
-        "session_list": ["test:dm:2"],
-        "extra_read_paths": [str(extra_dir)],
-    })
-
-    # Sessions outside the deny list may use extra paths...
-    assert len(await build_tag(sid="test:dm:1").handle(str(target))) == 1
-    # ...while listed ones may not.
-    assert await build_tag(sid="test:dm:2").handle(str(target)) == []
+    outside = data_root.parent / "outside.txt"
+    outside.write_text("private", encoding="utf-8")
+    for mode in ("allow_list", "deny_list"):
+        write_agent_config(config_root, {
+            "permission_mode": mode,
+            "session_list": ["test:dm:1"],
+            "extra_read_paths": [str(outside.parent)],
+        })
+        assert await build_tag(sid="test:dm:1").handle(str(outside)) == []
+        assert await build_tag(sid="test:dm:2").handle(str(outside)) == []
 
 
 @pytest.mark.anyio
-async def test_missing_agent_config_keeps_base_paths(sandbox):
+async def test_missing_agent_config_keeps_temp_but_denies_shared_files(sandbox):
     data_root, _config_root = sandbox
     target = data_root / "files" / "a.txt"
     target.write_text("content", encoding="utf-8")
 
-    assert len(await build_tag(sid="test:dm:1").handle("data/files/a.txt")) == 1
+    assert await build_tag(sid="test:dm:1").handle("data/files/a.txt") == []
+    temp = data_root / "temp" / "a.txt"
+    temp.write_text("temporary")
+    assert len(await build_tag(sid="test:dm:1").handle("data/temp/a.txt")) == 1
 
     outside = data_root.parent / "doc.txt"
     outside.write_text("doc", encoding="utf-8")
@@ -181,10 +181,10 @@ async def test_url_bypasses_path_checks(sandbox):
 @pytest.mark.anyio
 async def test_type_image_returns_image_element(sandbox):
     data_root, _ = sandbox
-    target = data_root / "files" / "pic.png"
+    target = data_root / "temp" / "pic.png"
     target.write_bytes(b"\x89PNG")
 
-    result = await build_tag().handle("data/files/pic.png", type="image")
+    result = await build_tag().handle("data/temp/pic.png", type="image")
 
     assert len(result) == 1
     assert isinstance(result[0], Image)
@@ -219,17 +219,54 @@ async def test_drive_relative_dotdot_not_aliased_into_data_root(sandbox):
 
 
 @pytest.mark.anyio
-async def test_extra_data_entry_covers_whole_data_root(sandbox):
+async def test_full_access_covers_whole_data_root(sandbox):
     data_root, config_root = sandbox
     target = data_root / "memory" / "note.txt"
     target.parent.mkdir(parents=True)
     target.write_text("note", encoding="utf-8")
     write_agent_config(config_root, {
         "permission_mode": "allow_list",
-        "session_list": ["test:dm:1"],
+        "full_access_sessions": ["test:dm:1"],
         "extra_read_paths": ["data"],
     })
 
-    # A bare ``data`` entry authorizes the whole data root for listed sessions.
+    # Full-access sessions can send from any directory in the data root.
     assert len(await build_tag(sid="test:dm:1").handle(str(target))) == 1
     assert await build_tag(sid="test:dm:2").handle(str(target)) == []
+
+
+@pytest.mark.anyio
+async def test_full_access_sends_outside_paths_without_extra_prefixes(sandbox):
+    data_root, config_root = sandbox
+    target = data_root.parent / "api_token.txt"
+    target.write_text("content", encoding="utf-8")
+    write_agent_config(config_root, {"full_access_sessions": ["test:dm:1"]})
+    result = await build_tag(sid="test:dm:1").handle(str(target))
+    assert len(result) == 1 and Path(result[0].file) == target
+    assert await build_tag(sid="test:dm:2").handle(str(target)) == []
+    assert await build_tag().handle(str(target)) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode, listed, allowed", [
+    ("allow_list", True, True), ("allow_list", False, False),
+    ("deny_list", True, False), ("deny_list", False, True),
+    ("invalid", False, False),
+])
+async def test_shared_files_send_uses_original_session_list(sandbox, mode, listed, allowed):
+    data_root, config_root = sandbox
+    target = data_root / "files" / "shared.txt"
+    target.write_text("shared", encoding="utf-8")
+    write_agent_config(config_root, {
+        "permission_mode": mode,
+        "session_list": ["test:dm:1"] if listed else [],
+    })
+    for value in ("data/files/shared.txt", str(target)):
+        result = await build_tag(sid="test:dm:1").handle(value)
+        assert bool(result) is allowed
+        assert await build_tag().handle(value) == []
+    write_agent_config(config_root, {
+        "permission_mode": "deny_list", "session_list": ["test:dm:1"],
+        "full_access_sessions": ["test:dm:1"],
+    })
+    assert len(await build_tag(sid="test:dm:1").handle(str(target))) == 1
