@@ -394,7 +394,9 @@ class SessionManager:
     ):
         await self.update_session(session, capabilities=capabilities)
 
-    async def clear_llm_model_references(self, is_available: Callable[[str], bool]) -> int:
+    async def clear_llm_model_references(
+        self, is_available: Callable[[str], bool]
+    ) -> int:
         """Drop per-session LLM selections that no longer resolve; return how many were cleared."""
         cleared = 0
         for session in await self.get_sessions(include_content=False, kind="im"):
@@ -402,7 +404,9 @@ class SessionManager:
             reference = data.get("llm_model")
             if isinstance(reference, str) and not is_available(reference):
                 async with self._write_lock:
-                    current = await self.db.get_chat_session(session.sid, include_content=False)
+                    current = await self.db.get_chat_session(
+                        session.sid, include_content=False
+                    )
                     if current is None or not isinstance(current["data"], dict):
                         continue
                     data = copy.deepcopy(current["data"])

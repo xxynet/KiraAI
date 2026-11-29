@@ -469,7 +469,10 @@ class ProvidersRoutes(Routes):
             provider_id, separator, model_id = reference.partition(":")
             if not separator or not provider_id or not model_id:
                 return False
-            return provider_manager.get_model_info(provider_id, model_id, ModelType.LLM) is not None
+            return (
+                provider_manager.get_model_info(provider_id, model_id, ModelType.LLM)
+                is not None
+            )
 
         try:
             cleared = await session_manager.clear_llm_model_references(is_available)
@@ -477,7 +480,9 @@ class ProvidersRoutes(Routes):
             logger.error(f"Failed to clear dangling session LLM model references: {e}")
             return
         if cleared:
-            logger.info(f"Cleared {cleared} dangling per-session LLM model reference(s)")
+            logger.info(
+                f"Cleared {cleared} dangling per-session LLM model reference(s)"
+            )
 
     async def add_model(self, provider_id: str, payload: ModelCreateRequest):
         if not self.lifecycle or not self.lifecycle.provider_manager:
