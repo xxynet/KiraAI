@@ -601,6 +601,75 @@ class QQIMCapability(IMCapability["QQAdapter"]):
         )
         self.publish(message_obj)
 
+    async def _on_request_message(self, msg: dict) -> None:
+        """Convert OneBot request events into plugin-visible notices.
+
+        Request events (friend requests, group join requests, group invites)
+        carry no message chain. Plugins read ``request_type``, ``user_id``,
+        ``group_id``, ``comment`` and ``flag`` from ``raw_message``.
+
+        Friend requests are not filtered by the direct-message allow list:
+        the sender is not a friend yet, and filtering would make such
+        requests unreachable. Group requests are filtered by the group
+        allow list, consistent with notice events.
+        """
+        group_id = msg.get("group_id")
+        user_id = msg.get("user_id")
+        self_id = msg.get("self_id")
+
+        if group_id and not self.is_allowed(
+            group_id, permission="im.group.receive"
+        ):
+            return
+
+        timestamp = int(msg.get("time") or time.time())
+
+        group_obj = None
+        if group_id:
+            # The bot may not be in the target group yet (invite case), so
+            # get_group_info can fail. Never drop the whole request event
+            # because of that; fall back to the group ID.
+            group_name = str(group_id)
+            try:
+                group_info = await self.adapter.bot.get_group_info(
+                    group_id=group_id
+                )
+                group_name = ((group_info or {}).get("data") or {}).get(
+                    "group_name"
+                ) or group_name
+            except Exception:
+                pass
+            group_obj = Group(group_id=str(group_id), group_name=group_name)
+
+        user_nickname = "None"
+        if user_id:
+            try:
+                user_info = await self.adapter.bot.get_user_info(user_id=user_id)
+                user_nickname = user_info.get("data", {}).get("nickname") or "None"
+            except Exception:
+                pass
+
+        message_obj = KiraMessageEvent(
+            adapter=self.adapter.info,
+            supported_elements=list(
+                (await self.get_message_metadata()).supported_elements
+            ),
+            message=KiraIMMessage(
+                timestamp=timestamp,
+                message_id="None",
+                group=group_obj,
+                sender=User(user_id=str(user_id), nickname=user_nickname),
+                is_notice=True,
+                is_mentioned=False,
+                self_id=str(self_id),
+                bot=User(str(self_id), self.adapter.bot.self_nickname),
+                chain=MessageChain(),
+                raw_message=msg,
+            ),
+            timestamp=timestamp,
+        )
+        self.publish(message_obj)
+
     async def _on_group_message(self, msg) -> None:
         group_id = str(msg.get("group_id"))
         user_id = str(msg.get("user_id"))

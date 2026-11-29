@@ -78,6 +78,7 @@ class NapCatWebSocketClient:
             "group": [],
             "private": [],
             "notice": [],
+            "request": [],
             "napcat": [],
             "meta": [],
         }
@@ -247,6 +248,13 @@ class NapCatWebSocketClient:
 
         return wrapper
 
+    def request_event(self) -> Callable[..., Any]:
+        def wrapper(func):
+            self.event_callbacks["request"].append(func)
+            return func
+
+        return wrapper
+
     def napcat_event(self) -> Callable[..., Any]:
         def wrapper(func):
             self.event_callbacks["napcat"].append(func)
@@ -370,6 +378,14 @@ class NapCatWebSocketClient:
             elif post_type == "notice":
                 if self.event_callbacks["notice"]:
                     for func in self.event_callbacks["notice"]:
+                        self._dispatch_event(func, data)
+            elif post_type == "request":
+                # OneBot 11 friend requests, group join requests and group
+                # invites. NapCat, LLOneBot and SnowLuma all push these in
+                # real time, but KiraAI used to drop them, forcing plugins
+                # to poll. Dispatch them through the request callback slot.
+                if self.event_callbacks["request"]:
+                    for func in self.event_callbacks["request"]:
                         self._dispatch_event(func, data)
             elif post_type == "meta_event":
                 if self.event_callbacks["meta"]:
