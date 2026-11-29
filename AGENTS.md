@@ -26,9 +26,10 @@ python -m pytest tests/test_config_loader.py -v  # Run a single test file
 
 ```bash
 cd webui/frontend
-npm install
+npm install --registry=https://registry.npmjs.org/
 npm run dev      # Dev server on :3000, proxies /api → :5267
 npm run build    # Type-check (vue-tsc) + build → webui/static/dist/
+npm test         # Unit tests incl. i18n parity, only when webui/frontend changed
 ```
 
 ### Docker
@@ -39,7 +40,8 @@ docker-compose up
 
 ## Rules
 
-- WebUI changes must include corresponding i18n updates (sync both CN and EN translation files under `webui/frontend/src/i18n/`).
+- Always use the full project name `KiraAI` when referring to this project, including in documentation, comments, etc. Do not shorten it to `Kira`.
+- WebUI changes involving new or modified localizable text must include corresponding i18n updates (sync both CN and EN translation files under `webui/frontend/src/i18n/`).
 - PR body **must** strictly follow `.github/PULL_REQUEST_TEMPLATE.md` — read it before every `gh pr create`, fill every required section, and never freestyle the body.
 - Always check `core/utils/` for existing reusable interfaces before writing new ones.
 - Use `core/logging_manager.py` for project logging; obtain loggers through `get_logger(name, color)` to keep console, file, and WebUI log output consistent. Plugins should reuse the existing logger via `from core.plugin import logger` for plugin logging.
@@ -47,6 +49,7 @@ docker-compose up
 - When developing plugins, expose user-invoked capabilities through LLM-native extension points, such as `@register.tool` and `@register.tag` (XML tags), instead of command syntax for better digital life experience. 
 - Plugins must store their runtime data through `ctx.get_plugin_data_dir()` (which resolves to a per-plugin directory under `data/plugin_data/`) instead of writing into the plugin's own source directory.
 - JavaScript in a plugin's own WebUI (the plugin's webui assets, e.g. `web/js/*.js`) must be split into separate files; do not pile all of it into a single file.
+- Use the official npm registry (`https://registry.npmjs.org/`) for npm dependencies. Do not use npmmirror or other third-party registry mirrors in dependency installation commands, registry configuration, CI workflows, or committed lockfile `resolved` URLs.
 
 ## Architecture
 

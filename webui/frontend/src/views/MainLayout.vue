@@ -10,8 +10,8 @@
       class="route-loading-bar"
       :class="routePhase"
     ></div>
-    <AppSidebar :open="sidebarOpen" />
-    <div class="flex-1 flex flex-col overflow-hidden">
+    <AppSidebar :open="sidebarOpen" :mobile="isMobile" />
+    <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
       <main class="flex-1 flex flex-col" :class="route.meta.pluginPage || route.name === 'WebChat' ? 'min-h-0 overflow-hidden' : 'overflow-auto'">
         <AppHeader :class="{ 'shrink-0': route.name === 'WebChat' }"
           :title="pageTitle"
@@ -27,6 +27,7 @@
         </PageContainer>
       </main>
     </div>
+    <QuickNavPalette />
     <ChangeTokenModal />
   </div>
 </template>
@@ -34,11 +35,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useQuickNavShortcut } from '@/composables/useQuickNav'
 import { useRouteLoading } from '@/composables/useRouteLoading'
 import { useI18n } from 'vue-i18n'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
+import QuickNavPalette from '@/components/layout/QuickNavPalette.vue'
 import PageContainer from '@/components/layout/PageContainer.vue'
 import ChangeTokenModal from '@/components/common/ChangeTokenModal.vue'
 
@@ -49,7 +52,10 @@ const pluginMenuStore = usePluginMenuStore()
 
 const { phase: routePhase } = useRouteLoading()
 
-const sidebarOpen = ref(window.innerWidth > 1024)
+useQuickNavShortcut()
+
+const isMobile = ref(window.innerWidth <= 1024)
+const sidebarOpen = ref(!isMobile.value)
 
 function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
@@ -60,7 +66,8 @@ function closeSidebar() {
 }
 
 function handleResize() {
-  if (window.innerWidth <= 1024) closeSidebar()
+  isMobile.value = window.innerWidth <= 1024
+  if (isMobile.value) closeSidebar()
 }
 
 onMounted(() => window.addEventListener('resize', handleResize))
@@ -68,7 +75,7 @@ onUnmounted(() => window.removeEventListener('resize', handleResize))
 
 // Auto-close sidebar on navigation for mobile
 watch(() => route.path, () => {
-  if (window.innerWidth <= 1024) {
+  if (isMobile.value) {
     sidebarOpen.value = false
   }
 })

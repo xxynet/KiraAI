@@ -240,18 +240,12 @@
                 {{ server.type }}
               </div>
             </div>
-            <button
-              type="button"
-              class="ml-2 relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-in-out focus:outline-none"
-              :class="server.enabled ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500' : 'bg-gray-200 border-gray-300 dark:bg-gray-700 dark:border-gray-600'"
-              :aria-pressed="server.enabled ? 'true' : 'false'"
+            <ToggleSwitch
+              class="ml-2"
+              :model-value="server.enabled"
+              :aria-label="server.name"
               @click.stop="toggleMcp(server)"
-            >
-              <span
-                class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-                :class="server.enabled ? 'translate-x-4' : 'translate-x-0'"
-              />
-            </button>
+            />
           </div>
           <p v-if="server.description" class="text-sm text-theme-supporting line-clamp-3 mb-3">
             {{ server.description }}
@@ -318,24 +312,24 @@
         <div
           v-for="skill in skills"
           :key="skill.id"
-          class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col"
+          class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+          role="button"
+          tabindex="0"
+          :aria-label="$t('plugin.skills_preview_label', { name: skill.name })"
+          @click="openSkillDetails(skill)"
+          @keydown.enter.self.prevent="openSkillDetails(skill)"
+          @keydown.space.self.prevent="openSkillDetails(skill)"
         >
           <div class="flex items-start justify-between mb-3">
             <div>
               <div class="text-base font-semibold text-theme-high">{{ skill.name || skill.id }}</div>
             </div>
-            <button
-              type="button"
-              class="ml-2 relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-in-out focus:outline-none"
-              :class="skill.enabled ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500' : 'bg-gray-200 border-gray-300 dark:bg-gray-700 dark:border-gray-600'"
-              :aria-pressed="skill.enabled ? 'true' : 'false'"
-              @click="toggleSkillItem(skill)"
-            >
-              <span
-                class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-                :class="skill.enabled ? 'translate-x-4' : 'translate-x-0'"
-              />
-            </button>
+            <ToggleSwitch
+              class="ml-2"
+              :model-value="skill.enabled"
+              :aria-label="skill.name || skill.id"
+              @click.stop="toggleSkillItem(skill)"
+            />
           </div>
           <p v-if="skill.description" class="text-sm text-theme-supporting line-clamp-3 mb-3">
             {{ skill.description }}
@@ -349,7 +343,7 @@
                 type="button"
                 class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
                 :title="$t('plugin.skills_export')"
-                @click="handleExportSkill(skill)"
+                @click.stop="handleExportSkill(skill)"
               >
                 <IconDownload class="w-3.5 h-3.5 inline-block mr-1" />{{ $t('plugin.skills_export') }}
               </button>
@@ -357,7 +351,7 @@
                 type="button"
                 class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
                 :title="$t('plugin.skills_delete')"
-                @click="handleDeleteSkill(skill)"
+                @click.stop="handleDeleteSkill(skill)"
               >
                 <IconTrash class="w-3.5 h-3.5 inline-block mr-1" />{{ $t('plugin.skills_delete') }}
               </button>
@@ -423,19 +417,14 @@
                 <div v-if="scopeSessions.length" class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
                   <div v-for="s in scopeSessions" :key="s.id" class="flex items-center justify-between py-0.5">
                     <span class="text-xs text-theme-supporting truncate mr-2">{{ s.title ? `${s.title} | ${s.id}` : s.id }}</span>
-                    <button
-                      type="button"
+                    <ToggleSwitch
+                      class="ml-2"
+                      :model-value="resource.sessions.has(s.id)"
+                      :width="28"
+                      :height="16"
                       :aria-label="s.title ? `${s.title} | ${s.id}` : s.id"
-                      :aria-pressed="resource.sessions.has(s.id)"
-                      class="ml-2 relative inline-flex h-4 w-7 flex-shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-                      :class="resource.sessions.has(s.id) ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500' : 'bg-gray-200 border-gray-300 dark:bg-gray-700 dark:border-gray-600'"
-                      @click="onScopeSessionToggle(resource, s.id)"
-                    >
-                      <span
-                        class="pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-                        :class="resource.sessions.has(s.id) ? 'translate-x-3.5' : 'translate-x-0'"
-                      />
-                    </button>
+                      @update:model-value="onScopeSessionToggle(resource, s.id)"
+                    />
                   </div>
                 </div>
                 <p v-else class="text-xs text-theme-supporting">{{ $t('plugin.scope_no_sessions') }}</p>
@@ -970,7 +959,7 @@
               </button>
             </div>
             <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="pt-4">
-              <PluginReadme v-if="pluginReadmeLoading || pluginReadme" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
+              <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
               <p v-else class="text-sm text-theme-subtle">{{ $t(selectedPluginInstalled ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
             </div>
             <div v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4">
@@ -1016,6 +1005,8 @@
         </div>
       </div>
     </Modal>
+
+    <SkillDetails v-model="skillDetailsVisible" :skill="selectedSkill" @saved="loadSkills" />
 
     <!-- Skills Upload Dialog -->
     <Modal v-model="skillsUploadVisible" content-class="max-w-md">
@@ -1113,19 +1104,11 @@
                   <code class="text-sm font-medium text-theme-high">{{ tool.name }}</code>
                   <p v-if="tool.description" class="mt-1 text-sm text-theme-supporting whitespace-pre-wrap">{{ tool.description }}</p>
                 </div>
-                <button
-                  type="button"
-                  class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-in-out focus:outline-none"
-                  :class="tool.enabled ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500' : 'bg-gray-200 border-gray-300 dark:bg-gray-700 dark:border-gray-600'"
-                  :aria-pressed="tool.enabled ? 'true' : 'false'"
+                <ToggleSwitch
+                  :model-value="tool.enabled"
                   :aria-label="$t('plugin.mcp_tool_toggle_label', { name: tool.name })"
-                  @click="toggleMcpToolItem(tool)"
-                >
-                  <span
-                    class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-                    :class="tool.enabled ? 'translate-x-4' : 'translate-x-0'"
-                  />
-                </button>
+                  @update:model-value="toggleMcpToolItem(tool)"
+                />
               </div>
             </div>
           </div>
@@ -1169,7 +1152,8 @@ import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
 import AlertHint from '@/components/common/AlertHint.vue'
-import PluginReadme from '@/components/common/PluginReadme.vue'
+import MarkdownPreview from '@/components/common/MarkdownPreview.vue'
+import SkillDetails from '@/components/common/SkillDetails.vue'
 import { fetchStoreReadme, getStoreReadmeRef } from '@/utils/pluginReadme'
 import PluginComponents from '@/components/common/PluginComponents.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -1189,11 +1173,13 @@ import {
 import {
   getSkills, toggleSkill as apiToggleSkill, refreshSkills as apiRefreshSkills, uploadSkill as apiUploadSkill,
   exportSkill as apiExportSkill, deleteSkill as apiDeleteSkill,
+  type SkillItem,
 } from '@/api/skills'
 import { getScope, updateScope } from '@/api/scope'
 import MonacoEditor from '@/components/common/MonacoEditor.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
 import {
@@ -1352,7 +1338,9 @@ const mcpTemplateOptions = computed(() => [
 const savingMcp = ref(false)
 
 // Skills
-const skills = ref<any[]>([])
+const skills = ref<SkillItem[]>([])
+const selectedSkill = ref<SkillItem | null>(null)
+const skillDetailsVisible = ref(false)
 const skillsError = ref<string | null>(null)
 const skillsUploadVisible = ref(false)
 const skillUploadFile = ref<File | null>(null)
@@ -2105,6 +2093,11 @@ async function loadSkills() {
     skillsError.value = e?.message || t('plugin.skills_load_failed')
     notify(skillsError.value!, 'error')
   }
+}
+
+function openSkillDetails(skill: SkillItem) {
+  selectedSkill.value = skill
+  skillDetailsVisible.value = true
 }
 
 function formatBytes(bytes: number): string {

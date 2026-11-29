@@ -18,6 +18,7 @@ from core.agent.subagent_manager import (
     SubAgentManager,
 )
 from core.agent.tool import ToolSet
+from core.agent.workspace import build_workspace_prompt
 from core.chat.message_elements import Image, Text
 from core.chat.message_history import MessageHistoryService
 from core.chat.message_router import MessageRouter
@@ -89,6 +90,128 @@ def _source_batch(session, supported_elements):
             timestamp=1,
         )],
     )
+
+
+@pytest.mark.anyio
+async def test_workspace_inheritance_survives_followup_and_restoration(agents, tmp_path, monkeypatch):
+    from core.agent import workspace
+    from core.plugin.builtin_plugins.agent import main as agent_main
+
+    manager, sessions, parent, model = agents
+    monkeypatch.setattr(workspace, "get_data_path", lambda: tmp_path / "data")
+    monkeypatch.setattr(agent_main, "get_data_path", lambda: tmp_path / "data")
+    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
+    plugin = agent_main.AgentPlugin(None, {"file_access": {"session_list": [parent.sid]}})
+    await plugin.initialize()
+    await plugin.write_file(SimpleNamespace(sid=parent.sid), "shared.txt", "from parent")
+    info = await manager.spawn("first", parent_id=parent.internal_id)
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    for restored in (False, True):
+        if restored:
+            manager._agents.clear()
+        await manager.followup(info["id"], "continue", caller_id=parent.internal_id)
+        assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+        event = manager._agents[info["id"]].executor.context.event
+        assert await plugin.read_file(event, "shared.txt") == "from parent"
+        prompt = model.chat.await_args.args[0].messages[0].content
+        assert "Current workspace: data/workspaces/platform_dm_parent\n" in prompt
+        assert prompt.count("Current workspace:") == 1
+        saved = await sessions.resolve_session(info["id"])
+        assert all("Current workspace:" not in str(message) for message in saved.flatten_content())
+
+
+@pytest.mark.anyio
+async def test_private_preset_tools_respect_selection_and_do_not_leak_between_presets(agents, tmp_path):
+    from core.agent.subagent_presets import SubAgentPresetStore
+    from core.plugin import PluginManager, SubAgentPreset
+
+    manager, _, _, _ = agents
+    manager.presets = SubAgentPresetStore(tmp_path / "presets.json")
+    tool, other, global_tool = RecordingTool(), RecordingTool(), RecordingTool()
+    plugin_manager = PluginManager(ctx=SimpleNamespace(subagent_mgr=manager))
+    first = await plugin_manager.register_plugin_subagent("first", SubAgentPreset(name="First", tools=[tool]))
+    second = await plugin_manager.register_plugin_subagent("second", SubAgentPreset(name="Second", tools=[other]))
+    pool = ToolSet([global_tool])
+    custom = SubAgentConfig(tool_mode="custom", tool_names=("record",))
+    assert manager._tools(custom, pool, pool, first["id"]).tools == [tool]
+    assert manager._tools(custom, pool, pool, second["id"]).tools == [other]
+    assert manager._tools(custom, pool, pool).tools == [global_tool]
+    assert pool.tools == [global_tool]
+    assert not manager._tools(SubAgentConfig(tool_mode="custom"), pool, pool, first["id"]).tools
+    assert not manager._tools(
+        SubAgentConfig(tool_mode="exclude", excluded_tools=("record",)), pool, pool, first["id"],
+    ).tools
+    await plugin_manager.unregister_plugin_subagent("first", first["id"])
+    assert not manager.presets.get_plugin_tools(first["id"])
+    assert manager.presets.get_plugin_tools(second["id"]) == [other]
+    await plugin_manager.unregister_plugin_subagent("second", second["id"])
+    assert not manager.presets.get_plugin_tools(second["id"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["custom", "inherit"])
+async def test_plugin_preset_private_tools_execute_and_rebind_on_restored_followup(agents, tmp_path, mode):
+    from core.agent.subagent_presets import SubAgentPresetStore
+    from core.config import KiraConfig
+    from core.plugin import PluginContext, PluginManager, SubAgentPreset
+    from core.plugin.builtin_plugins.subagents.tools import SpawnAgentTool
+
+    manager, sessions, parent, model = agents
+    manager.presets = SubAgentPresetStore(tmp_path / "presets.json")
+    context = object.__new__(PluginContext)
+    context.plugin_mgr = Mock(wraps=PluginManager(ctx=context))
+    context.plugin_mgr.get_plugin_id_for_module.return_value = "plugin"
+    context.subagent_mgr = manager
+    tool = RecordingTool()
+    defaults = SubAgentPreset(name="Private", instruction_source="custom", tool_mode=mode, tools=[tool])
+    item = await context.register_subagent(defaults)
+    other_tool = RecordingTool()
+    await context.register_subagent(SubAgentPreset(name="Other", tools=[other_tool]))
+    assert manager.presets.get_plugin_tools(item["id"]) == [tool]
+    config = dict.__new__(KiraConfig)
+    config.update({"bot_config": {"agent": {"max_tool_loop": 3}}})
+    ctx = SimpleNamespace(
+        session_mgr=sessions, subagent_mgr=manager, config=config,
+        tool_mgr=Mock(build_tool_set=Mock(return_value=ToolSet())), mcp_mgr=None,
+        get_plugin_inst=lambda _: None,
+    )
+    spawn = SpawnAgentTool(ctx=ctx, source=parent, parent_tools=ToolSet())
+
+    def responses():
+        model.chat.side_effect = [
+            LLMResponse("", tool_calls=[{"id": "call", "function": {"name": "record", "arguments": "{}"}}]),
+            LLMResponse("done"),
+        ]
+
+    responses()
+    info = agent_fields(await spawn.execute(None, task="run private tool", preset_name="Private"))
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    assert len(tool.events) == 1
+    assert not other_tool.events
+    assert not ctx.tool_mgr.build_tool_set().tools
+    assert tool.events[0].session.sid == parent.sid
+
+    # Recreate runtime state and bind a fresh instance, as on process restart.
+    manager._agents.clear()
+    manager.presets = SubAgentPresetStore(manager.presets.path)
+    await manager.presets.initialize()
+    replacement = RecordingTool()
+    defaults.tools = [replacement]
+    await context.register_subagent(defaults)
+    responses()
+    await spawn._followup(None, info["id"], "run again", steer=False)
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    assert len(replacement.events) == 1
+    assert len(tool.events) == 1
+
+    plugin_manager = PluginManager(ctx=SimpleNamespace(subagent_mgr=manager))
+    await plugin_manager._cleanup_plugin_runtime_components("plugin")
+    assert manager.presets.get_plugin_tools(item["id"]) == []
+    with pytest.raises(KeyError):
+        manager.presets.get(item["id"])
+    assert not manager._tools(
+        manager._agents[info["id"]].config, ToolSet(), ToolSet(), item["id"],
+    ).tools
 
 
 @pytest.mark.anyio
@@ -266,7 +389,7 @@ async def test_subagent_skill_selection_uses_tool_mode_and_parent_scope(
         manager.skills_manager.set_skill_enabled("first", False)
         await manager.followup(info["id"], "continue again", caller_id=parent.internal_id, tools=tools)
         assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
-        assert model.chat.await_args.args[0].messages[0].content == "Keep this instruction"
+        assert model.chat.await_args.args[0].messages[0].content == "Keep this instruction" + "\n\n" + build_workspace_prompt(parent.sid)
         child = await sessions.resolve_session(info["id"])
         assert all("## Skills" not in str(message["content"]) for message in child.flatten_content())
 
@@ -308,7 +431,7 @@ async def test_followup_reads_replaced_history_and_keeps_instruction(agents):
 
     request = model.chat.await_args.args[0]
     assert [message.content for message in request.messages[:3]] == [
-        "Keep this instruction", "replacement input", "next input",
+        "Keep this instruction" + "\n\n" + build_workspace_prompt(parent.sid), "replacement input", "next input",
     ]
     assert all(message.content != "old input" for message in request.messages)
 
@@ -903,6 +1026,7 @@ async def test_native_custom_tools_can_select_outside_the_parent_tool_list(agent
         subagent_mgr=manager,
         tool_mgr=SimpleNamespace(build_tool_set=lambda: ToolSet([tool])),
         mcp_mgr=None,
+        get_plugin_inst=lambda _: None,
         config=config,
     )
     request = LLMRequest(tool_set=ToolSet())
@@ -968,6 +1092,7 @@ async def test_custom_preset_skips_unavailable_tools_and_restores_them_when_regi
         subagent_mgr=manager,
         tool_mgr=registry,
         mcp_mgr=None,
+        get_plugin_inst=lambda _: None,
     )
     plugin = SubAgentsPlugin(ctx, {})
     event = SimpleNamespace(session=parent)
@@ -1010,6 +1135,57 @@ async def test_custom_preset_skips_unavailable_tools_and_restores_them_when_regi
 
 
 @pytest.mark.anyio
+async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path):
+    from core.agent.func_tool_manager import FuncToolManager
+    from core.agent.subagent_presets import SubAgentPreset, SubAgentPresetStore
+    from core.config import KiraConfig
+    from core.plugin.builtin_plugins.agent.main import AgentPlugin
+    from core.plugin.builtin_plugins.subagents.main import SubAgentsPlugin
+    from core.provider import LLMRequest
+
+    def make_tool(name):
+        return type(f"Tool_{name}", (RecordingTool,), {"name": name})()
+    manager, sessions, parent, model = agents
+    registry = FuncToolManager()
+    agent_names = ("exec", "manage_background_exec", "read_file")
+    registry.tool_set.add(*(make_tool(n) for n in agent_names), RecordingTool())
+    manager.presets = SubAgentPresetStore(tmp_path / "presets.json")
+    preset = await manager.presets.save(SubAgentPreset(
+        name="CustomAgent", instruction_source="custom", tool_mode="custom", tools=[*agent_names, "record"],
+    ))
+    agent_plugin = AgentPlugin(SimpleNamespace(), {"tools": {"enabled_tools": ["read_file"]}})
+    agent_plugin.exec_sessions = [parent.sid]
+    assert agent_plugin._is_exec_session_allowed(parent.sid)
+    ctx = SimpleNamespace(
+        config=dict.__new__(KiraConfig), session_mgr=sessions, subagent_mgr=manager, tool_mgr=registry,
+        mcp_mgr=None, get_plugin_inst=Mock(return_value=agent_plugin),
+    )
+    plugin, event = SubAgentsPlugin(ctx, {}), SimpleNamespace(session=parent, sid=parent.sid)
+
+    async def run_turn(control, **kwargs):
+        req = LLMRequest(tool_set=ToolSet([make_tool(n) for n in agent_names]))
+        await agent_plugin.filter_tools(event, req)
+        await plugin.inject_tools(event, req)
+        info = agent_fields(await req.tool_set.get(control).execute(event, **kwargs))
+        assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+        return info, {t["function"]["name"] for t in model.chat.await_args.args[0].tools}
+
+    info, tools = await run_turn("spawn_agent", task="run", preset_name=preset["name"])
+    assert tools == {"read_file", "record"}
+    agent_plugin.plugin_cfg["tools"]["enabled_tools"] = ["read_file", "exec"]
+    manager._agents.clear()
+    _, tools = await run_turn("followup_task", agent_id=info["id"], message="enabled")
+    assert tools == {*agent_names, "record"}
+    agent_plugin.plugin_cfg["tools"]["enabled_tools"] = ["read_file"]
+    _, tools = await run_turn("send_message", agent_id=info["id"], message="disabled")
+    assert tools == {"read_file", "record"}
+    req = LLMRequest(tool_set=registry.build_tool_set())
+    await plugin.inject_tools(event, req)
+    assert [t.name for t in req.tool_set.get("spawn_agent")._custom_tools(["exec", "read_file"]).tools] == ["read_file"]
+    ctx.get_plugin_inst.assert_called_with("agent")
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("persona_id", [None, "reviewer"])
 @pytest.mark.parametrize("instruction_source", ["persona", "mixed"])
 async def test_preset_persona_follows_edits_for_existing_and_restored_agents(
@@ -1029,7 +1205,7 @@ async def test_preset_persona_follows_edits_for_existing_and_restored_agents(
     manager.presets = SubAgentPresetStore(tmp_path / "presets.json")
     instruction = "Focus on regressions"
     expected_instruction = instruction if instruction_source == "mixed" else ""
-    suffix = f"\n\n{expected_instruction}" if expected_instruction else ""
+    suffix = (f"\n\n{expected_instruction}" if expected_instruction else "") + "\n\n" + build_workspace_prompt(parent.sid)
     preset = await manager.presets.save(SubAgentPreset(
         name="Persona agent",
         instruction_source=instruction_source,
@@ -1160,7 +1336,7 @@ async def test_persona_refreshes_between_calls_without_mutating_inflight_message
     )
     result = await manager.wait(info["id"], timeout=2)
     assert result["status"] == "done"
-    assert [message.content for message in seen] == ["Original persona", "Changed persona"]
+    assert [message.content for message in seen] == [text + "\n\n" + build_workspace_prompt(parent.sid) for text in ("Original persona", "Changed persona")]
     assert seen[0] is not seen[1]
     context = manager._agents[info["id"]].executor.context
     assert sum(message.role == "system" for message in context.messages) == 1
@@ -1228,7 +1404,7 @@ async def test_native_preset_discovery_and_spawn_use_saved_settings(agents, tmp_
     assert info["title"] == "Reviewer"
     assert manager._agents[info["id"]].executor.context.event.supported_elements == ["text"]
     used_request = model.chat.await_args.args[0]
-    assert used_request.messages[0].content == "Focus only on performance"
+    assert used_request.messages[0].content == "Focus only on performance" + "\n\n" + build_workspace_prompt(parent.sid)
     assert not used_request.tool_set.tools
     saved = await sessions.resolve_session(info["id"])
     assert saved.data["subagent"]["settings"]["max_steps"] == 2
@@ -1252,7 +1428,7 @@ async def test_native_preset_discovery_and_spawn_use_saved_settings(agents, tmp_
     )
     assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
     assert manager._agents[info["id"]].executor.context.event.supported_elements == ["text", "image"]
-    assert model.chat.await_args.args[0].messages[0].content == "Focus only on performance"
+    assert model.chat.await_args.args[0].messages[0].content == "Focus only on performance" + "\n\n" + build_workspace_prompt(parent.sid)
     await manager.presets.delete(preset["id"])
     await manager.followup(info["id"], "after deletion", caller_id=parent.internal_id)
     result = await manager.wait(info["id"], timeout=2)
@@ -1326,6 +1502,7 @@ async def test_excluding_preset_tools_keeps_them_available_on_spawn_and_followup
         subagent_mgr=manager,
         tool_mgr=SimpleNamespace(build_tool_set=ToolSet),
         mcp_mgr=None,
+        get_plugin_inst=lambda _: None,
     ), {})
 
     async def build_main_request():
@@ -1369,6 +1546,7 @@ async def test_native_preset_cannot_bypass_disabled_state_or_custom_tool_permiss
         session_mgr=sessions,
         subagent_mgr=manager,
         tool_mgr=SimpleNamespace(build_tool_set=lambda: ToolSet([RecordingTool()])),
+        get_plugin_inst=lambda _: None,
         mcp_mgr=SimpleNamespace(
             get_tool_server_map=lambda: {"record": "blocked"},
             is_server_allowed=lambda *_: False,

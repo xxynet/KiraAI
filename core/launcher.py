@@ -1,13 +1,12 @@
 import asyncio
-import json
 import socket
 import sys
 
 import psutil
 
 from core.logging_manager import get_logger
-from core.utils.path_utils import get_data_path
 from webui.app import KiraWebUI
+from webui.utils import _load_webui_config
 
 from .lifecycle import KiraLifecycle
 from .statistics import Statistics
@@ -15,7 +14,10 @@ from .statistics import Statistics
 
 class KiraLauncher:
     """KiraAI Launcher"""
-    def __init__(self, ignore_webui_version_check: bool = False, disable_webui_auth: bool = False):
+
+    def __init__(
+        self, ignore_webui_version_check: bool = False, disable_webui_auth: bool = False
+    ) -> None:
         self.lifecycle: KiraLifecycle | None = None
         self.stats: Statistics | None = None
         self.webui = None
@@ -23,7 +25,7 @@ class KiraLauncher:
         self.disable_webui_auth = disable_webui_auth
         self.logger = get_logger("launcher", "blue")
 
-    async def start(self):
+    async def start(self) -> None:
         # Silence harmless "ConnectionResetError [WinError 10054]" noise from the
         # Windows ProactorEventLoop when clients drop the TCP connection before
         # the server finishes draining the socket. The transport is already
@@ -39,7 +41,7 @@ class KiraLauncher:
             and isinstance(loop, proactor_cls)
         )
 
-        def _suppress_proactor_reset(lp, context):
+        def _suppress_proactor_reset(lp, context) -> None:
             exc = context.get("exception")
             if is_proactor and isinstance(exc, ConnectionResetError):
                 self.logger.debug("Suppressed Proactor ConnectionResetError: %s", exc)
@@ -55,28 +57,39 @@ class KiraLauncher:
 
         self.lifecycle = KiraLifecycle(stats=self.stats)
 
-        # ====== init WebUI ======
-        webui_config = self._load_webui_config()
-
         # ====== ensure frontend dist ======
         from core.utils.dist_checker import ensure_dist
+
         await ensure_dist(ignore_webui_version_check=self.ignore_webui_version_check)
 
-        self.webui = KiraWebUI(lifecycle=self.lifecycle, disable_auth=self.disable_webui_auth)
+        self.webui = KiraWebUI(
+            lifecycle=self.lifecycle, disable_auth=self.disable_webui_auth
+        )
+        if self.webui.access_token is None:
+            self.logger.warning(
+                "WebUI access token unavailable. Reset it in data/webui.json and restart KiraAI."
+            )
+
+        try:
+            webui_config = _load_webui_config()
+        except (OSError, ValueError, RecursionError):
+            webui_config = {}
 
         try:
             host = webui_config.get("host", "0.0.0.0")
             port = webui_config.get("port", 5267)
 
             if self.disable_webui_auth and host not in ("localhost", "127.0.0.1"):
-                self.logger.warning("Auth disabled — forcing host to 127.0.0.1 for security")
+                self.logger.warning(
+                    "Auth disabled — forcing host to 127.0.0.1 for security"
+                )
                 host = "127.0.0.1"
 
             tasks = asyncio.gather(
                 self.lifecycle.init_and_run_system(
                     on_initialized=lambda: self._log_webui_info(host, port),
                 ),
-                self.webui.run(host, port)
+                self.webui.run(host, port),
             )
             await tasks
         except (asyncio.CancelledError, KeyboardInterrupt):
@@ -88,15 +101,18 @@ class KiraLauncher:
         self.logger.info(f"WebUI server started at http://{host}:{port}")
         if host not in ("localhost", "127.0.0.1"):
             try:
-                addresses = sorted(self._get_ip_addresses(), key=lambda item: item[0] != "Local")
+                addresses = sorted(
+                    self._get_ip_addresses(), key=lambda item: item[0] != "Local"
+                )
                 self.logger.info("KiraAI WebUI started at:")
                 for interface, address in addresses:
                     self.logger.info(f"{interface}: http://{address}:{port}")
             except Exception as e:
                 self.logger.warning(f"Failed to get ip addresses: {e}")
 
-        if not self.disable_webui_auth:
+        if self.webui.access_token_generated:
             self.logger.info(f"Access Token: {self.webui.access_token}")
+            self.webui.access_token_generated = False
 
     @staticmethod
     def _get_ip_addresses():
@@ -110,18 +126,3 @@ class KiraLauncher:
                     continue
                 ip_addresses.append((interface, address.address))
         return ip_addresses
-
-    @staticmethod
-    def _load_webui_config() -> dict:
-        """Load WebUI configuration from data/webui.json"""
-        config_path = get_data_path() / "webui.json"
-        if config_path.exists():
-            with open(config_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        else:
-            with open(config_path, 'w', encoding='utf-8') as f:
-                f.write(json.dumps({
-                    "host": "0.0.0.0",
-                    "port": 5267
-                }))
-            return {"host": "0.0.0.0", "port": 5267}

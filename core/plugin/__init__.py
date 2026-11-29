@@ -9,23 +9,25 @@ from .metadata import PluginInfo
 from .pages import PageMenu, PluginPage
 from .plugin_agent_executor import PluginAgentExecutor
 from .plugin_context import PluginContext
+from .subagent import SubAgentPreset
 
 logger = get_logger("plugin", "orange")
 
 
 __all__ = [
-    'BasePlugin',
+    "BasePlugin",
     "EventType",
-    'PageMenu',
-    'PluginAgentExecutor',
-    'PluginContext',
-    'PluginInfo',
-    'PluginManager',
-    'PluginPage',
+    "PageMenu",
+    "PluginAgentExecutor",
+    "PluginContext",
+    "PluginInfo",
+    "PluginManager",
+    "PluginPage",
     "Priority",
+    "SubAgentPreset",
     "ToolCallContext",
-    'logger',
+    "logger",
     "on",
     "register",
-    "register_tool"
+    "register_tool",
 ]
