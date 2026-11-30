@@ -1,4 +1,5 @@
 import json
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +53,10 @@ async def test_search_anchor_neighbors_and_continuation(session_plugin, history,
 
 
 @pytest.mark.anyio
-async def test_search_filters_and_cursor(history):
+async def test_search_filters_and_cursor(history, monkeypatch):
+    # Keep archive ordering deterministic even when inserts share a wall-clock millisecond.
+    archive_clock = count(1_000_000_000, 1_000_000)
+    monkeypatch.setattr("core.db.mixins.messages.time.time_ns", lambda: next(archive_clock))
     for i in range(5):
         message = incoming(str(i))
         message.timestamp = 100 + i
