@@ -138,6 +138,34 @@ class PluginContext:
         inst = self.plugin_mgr.get_plugin_inst(plugin_id)
         return inst
 
+    def set_webui_theme(
+        self,
+        tokens: dict[str, str] | None = None,
+        *,
+        light: dict[str, str] | None = None,
+        dark: dict[str, str] | None = None,
+    ) -> None:
+        """Replace this plugin's WebUI CSS custom properties in all clients.
+
+        Call from the plugin event loop, typically during initialize(). Common
+        tokens apply to both modes; light/dark override them for that mode.
+        Later plugin registrations win conflicts. Runtime-only: termination,
+        disable, reload and uninstall remove the theme; initialize must restore
+        it. Connected WebUIs synchronize within their next polling interval.
+        Overrides belong to PluginComponents and are cleaned up automatically.
+        Pass an empty dict without light/dark overrides to reset this plugin's
+        entire theme at runtime; terminate() needs no explicit cleanup.
+        """
+        frame = inspect.currentframe().f_back
+        plugin_id = None
+        if frame and self.plugin_mgr:
+            plugin_id = self.plugin_mgr.get_plugin_id_for_module(
+                frame.f_globals.get("__name__", ""),
+            )
+        if not plugin_id:
+            raise RuntimeError("Plugin context is not associated with a loaded plugin")
+        self.plugin_mgr.set_plugin_webui_theme(plugin_id, tokens, light=light, dark=dark)
+
     def get_buffer(self, sid: str) -> SessionBuffer:
         buffer = self.session_buffer_mgr.get_buffer(sid)
         return buffer

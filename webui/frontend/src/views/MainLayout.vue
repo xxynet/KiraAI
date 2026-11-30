@@ -37,6 +37,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuickNavShortcut } from '@/composables/useQuickNav'
 import { useRouteLoading } from '@/composables/useRouteLoading'
+import { usePluginTheme } from '@/composables/usePluginTheme'
 import { useI18n } from 'vue-i18n'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
@@ -53,6 +54,7 @@ const pluginMenuStore = usePluginMenuStore()
 const { phase: routePhase } = useRouteLoading()
 
 useQuickNavShortcut()
+usePluginTheme()
 
 const isMobile = ref(window.innerWidth <= 1024)
 const sidebarOpen = ref(!isMobile.value)
