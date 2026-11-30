@@ -2,7 +2,7 @@
   <div class="glass-card rounded-lg shadow p-6">
     <div class="flex justify-between items-center mb-6">
       <h3 class="text-lg font-semibold text-theme-strong">{{ $t('sessions.title') }}</h3>
-      <button class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center" @click="handleNewSession">
+      <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center" @click="handleNewSession">
         <IconPlus class="w-5 h-5 mr-2" />
         <span>{{ $t('sessions.new') }}</span>
       </button>
@@ -137,8 +137,8 @@
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('sessions.capabilities') }}</label>
           <div class="flex gap-2">
-            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'global' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'global'">{{ $t('sessions.capabilities_global') }}</button>
-            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'custom' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'custom'">{{ $t('sessions.capabilities_custom') }}</button>
+            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'global' ? 'bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'global'">{{ $t('sessions.capabilities_global') }}</button>
+            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'custom' ? 'bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'custom'">{{ $t('sessions.capabilities_custom') }}</button>
           </div>
           <p class="text-xs text-theme-subtle mt-2">{{ capabilityMode === 'global' ? $t('sessions.capabilities_global_hint') : $t('sessions.capabilities_custom_hint') }}</p>
           <div v-if="capabilityMode === 'custom'" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -181,7 +181,7 @@
         </div>
         <div class="flex space-x-3">
           <button class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="editorVisible = false">{{ $t('sessions.modal_cancel') }}</button>
-          <button class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="saving" @click="handleSave">
+          <button class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="saving" @click="handleSave">
             <span v-if="saving">{{ $t('sessions.save') }}...</span>
             <span v-else>{{ $t('sessions.modal_save') }}</span>
           </button>

@@ -71,7 +71,7 @@
       <div class="px-6 py-4 flex shrink-0 justify-end gap-3 border-t border-gray-200 dark:border-gray-700">
         <template v-if="editing">
           <button type="button" class="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-theme-body enabled:hover:bg-gray-50 dark:enabled:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="saving" @click="cancelEdit">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 rounded-lg bg-blue-600 dark:bg-blue-700 text-white enabled:hover:bg-blue-700 dark:enabled:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="saving || !dirty" @click="saveContent">
+          <button type="button" class="px-4 py-2 rounded-lg bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] enabled:hover:bg-[var(--color-button-primary-hover-bg)] dark:enabled:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="saving || !dirty" @click="saveContent">
             <IconSpinner v-if="saving" class="inline-block w-4 h-4 mr-1 animate-spin" />{{ $t('plugin.save') }}
           </button>
         </template>

@@ -113,6 +113,38 @@ class PluginManager:
             self._web_bindings = PluginWebBindings(self, self._web_app)
         return self._web_bindings
 
+    def set_plugin_webui_theme(
+        self,
+        plugin_id: str,
+        tokens: dict[str, str] | None = None,
+        *,
+        light: dict[str, str] | None = None,
+        dark: dict[str, str] | None = None,
+    ) -> None:
+        registry._ensure_components(plugin_id).set_webui_theme(
+            tokens, light=light, dark=dark
+        )
+
+    def clear_plugin_webui_theme(self, plugin_id: str) -> None:
+        comp = registry._plugin_components.get(plugin_id)
+        if comp is not None:
+            comp.clear_webui_theme()
+
+    def get_webui_theme(self) -> dict[str, dict[str, str]]:
+        result = {"light": {}, "dark": {}}
+        components = sorted(
+            registry._plugin_components.items(),
+            key=lambda item: item[1].webui_theme_order,
+        )
+        for plugin_id, comp in components:
+            if not comp.webui_theme or not self.is_plugin_enabled(plugin_id):
+                continue
+            theme = comp.webui_theme
+            for mode in result:
+                result[mode].update(theme["tokens"])
+                result[mode].update(theme[mode])
+        return result
+
     def set_web_app(self, app) -> None:
         """Provide the FastAPI app instance so plugin API routes can be registered.
         Also registers routes for any plugins that were already initialized before this call.
@@ -756,6 +788,7 @@ class PluginManager:
         return True
 
     async def _cleanup_plugin_runtime_components(self, plugin_id: str) -> None:
+        self.clear_plugin_webui_theme(plugin_id)
         extensions = self._adapter_capability_registry()
         capabilities_cleaned = self._block_plugin_capability_registrations(plugin_id)
         if extensions is not None and capabilities_cleaned:
@@ -823,6 +856,7 @@ class PluginManager:
                 )
 
     def _cleanup_plugin_registration(self, plugin_id: str) -> None:
+        self.clear_plugin_webui_theme(plugin_id)
         comp = registry._plugin_components.get(plugin_id)
         if not comp:
             return
@@ -1029,6 +1063,7 @@ class PluginManager:
             instance = plugin_cls(self.ctx, cfg)
         except Exception as e:
             logger.error(f"Failed to instantiate plugin {plugin_id}: {e}")
+            self.clear_plugin_webui_theme(plugin_id)
             return
         self.plugin_instances[plugin_id] = instance
         initialized = False

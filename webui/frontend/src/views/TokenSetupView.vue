@@ -62,7 +62,7 @@
             <p class="mt-2 text-xs text-theme-subtle">{{ t('tokenSetup.hint') }}</p>
           </div>
 
-          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#2563eb] transition-all duration-200 active:scale-[0.98] disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-500" :disabled="loading">
+          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--color-button-primary-focus-ring)] transition-all duration-200 active:scale-[0.98] disabled:opacity-50 dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)] dark:focus:ring-[var(--color-button-primary-focus-ring)]" :disabled="loading">
             <span>{{ loading ? t('tokenSetup.saving') : t('tokenSetup.save') }}</span>
             <IconSpinner v-if="loading" class="animate-spin ml-2 h-5 w-5 text-white" />
           </button>

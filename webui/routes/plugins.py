@@ -54,6 +54,13 @@ class PluginsRoutes(Routes):
     def get_routes(self):
         return [
             RouteDefinition(
+                path="/api/plugins/webui/theme",
+                methods=["GET"],
+                endpoint=self.get_webui_theme,
+                tags=["plugins"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
                 path="/api/plugins/tasks/install/github",
                 methods=["POST"],
                 endpoint=self.enqueue_github_install,
@@ -278,6 +285,10 @@ class PluginsRoutes(Routes):
                 dependencies=[Depends(require_auth)],
             ),
         ]
+
+    async def get_webui_theme(self):
+        manager = getattr(self.lifecycle, "plugin_manager", None)
+        return manager.get_webui_theme() if manager else {"light": {}, "dark": {}}
 
     async def list_plugins(self):
         if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):

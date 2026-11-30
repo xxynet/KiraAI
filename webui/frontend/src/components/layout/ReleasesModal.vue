@@ -57,7 +57,7 @@
         <div v-else-if="error" class="p-6 text-center">
           <p class="text-theme-subtle mb-3">{{ t('header.fetch_error') }}</p>
           <button
-            class="px-4 py-1.5 text-sm rounded-lg bg-blue-500 hover:bg-blue-600 text-white transition-colors"
+            class="px-4 py-1.5 text-sm rounded-lg bg-[var(--color-button-primary-bright-bg)] hover:bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] transition-colors"
             @click="emit('retry')"
           >
             {{ t('header.retry') }}
@@ -220,8 +220,8 @@ function actionButtonClass(release: ReleaseItem): string {
   const isDownloading = downloadingTag.value !== null
   if (isNewer(release.tag_name)) {
     return isDownloading
-      ? 'bg-blue-300 dark:bg-blue-800 text-white/70 cursor-not-allowed'
-      : 'bg-blue-500 hover:bg-blue-600 text-white'
+      ? 'bg-[var(--color-button-primary-disabled-bg)] dark:bg-[var(--color-button-primary-disabled-bg)] text-[var(--color-button-primary-disabled-text)] cursor-not-allowed'
+      : 'bg-[var(--color-button-primary-bright-bg)] hover:bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]'
   }
   return isDownloading
     ? 'bg-gray-200 dark:bg-gray-700 text-theme-faint cursor-not-allowed'
