@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import count
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
 if TYPE_CHECKING:
@@ -9,6 +10,9 @@ if TYPE_CHECKING:
 
 from .handlers import EventHandler, EventType, Priority
 from .pages import PageMenu, PluginPage
+from .webui_theme import validate_theme_tokens
+
+_webui_theme_orders = count(1)
 
 
 @dataclass
@@ -34,6 +38,8 @@ class PluginComponents:
     adapters: dict[str, dict] = field(default_factory=dict)
     adapter_capabilities: set[tuple[str, type]] = field(default_factory=set)
     subagents: dict[str, "PluginSubAgentRegistration"] = field(default_factory=dict)
+    webui_theme: dict[str, dict[str, str]] = field(default_factory=dict)
+    webui_theme_order: int = 0
 
     def has_any(self) -> bool:
         return bool(
@@ -49,7 +55,27 @@ class PluginComponents:
             or self.adapters
             or self.adapter_capabilities
             or self.subagents
+            or self.webui_theme
         )
+
+    def set_webui_theme(
+        self,
+        tokens: dict[str, str] | None = None,
+        *,
+        light: dict[str, str] | None = None,
+        dark: dict[str, str] | None = None,
+    ) -> None:
+        theme = {
+            "tokens": validate_theme_tokens(tokens),
+            "light": validate_theme_tokens(light),
+            "dark": validate_theme_tokens(dark),
+        }
+        self.webui_theme = theme if any(theme.values()) else {}
+        self.webui_theme_order = next(_webui_theme_orders)
+
+    def clear_webui_theme(self) -> None:
+        self.webui_theme.clear()
+        self.webui_theme_order = 0
 
     def register_subagent(
         self, identity: str, registration: "PluginSubAgentRegistration"

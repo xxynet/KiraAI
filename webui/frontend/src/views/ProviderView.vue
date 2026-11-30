@@ -6,7 +6,7 @@
         <h3 class="text-lg font-semibold text-theme-strong">
           {{ $t('pages.provider.title') }}
         </h3>
-        <button class="bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center" @click="openCreateDialog">
+        <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center" @click="openCreateDialog">
           <IconPlus class="w-5 h-5" />
           <span class="ml-1">{{ $t('provider.add_short') }}</span>
         </button>
@@ -40,7 +40,7 @@
               <div class="text-sm font-medium text-theme-high truncate">{{ provider.name }}</div>
               <div class="text-xs text-theme-subtle">{{ localizeProviderType(provider) }}</div>
             </div>
-            <span class="px-2 py-1 text-xs rounded-full" :class="provider.status === 'active' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' : 'bg-gray-100 text-theme-strong dark:bg-gray-700'">
+            <span class="px-2 py-1 text-xs rounded-full" :class="provider.status === 'active' ? 'bg-status-success-soft text-green-800 dark:text-green-200' : 'bg-gray-100 text-theme-strong dark:bg-gray-700'">
               {{ $t(`provider.${provider.status}`) }}
             </span>
           </div>
@@ -54,7 +54,7 @@
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
           <p class="text-theme-subtle">{{ $t('provider.select_provider') }}</p>
           <button
-            class="mt-4 text-sm text-blue-600 dark:text-blue-400 hover:underline"
+            class="mt-4 text-sm text-status-info hover:underline"
             @click="goToModelConfig"
           >
             {{ $t('provider.go_to_model_config') }}
@@ -85,7 +85,7 @@
           <div v-else-if="schemaLoading" class="text-center text-theme-subtle py-4">{{ $t('provider.schema_loading') }}</div>
           <div v-else class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
           <div class="flex justify-end space-x-3 pt-2">
-            <button class="bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center disabled:opacity-50" :disabled="saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
+            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
               {{ $t('provider.save') }}
             </button>
             <button
@@ -121,10 +121,10 @@
                 <span class="font-medium text-theme-body">{{ $t(`provider.model_group_${modelType}`) }}</span>
               </div>
               <div class="flex items-center gap-1">
-                <button class="p-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors" @click.stop="openAddModelDialog(modelType)">
+                <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors" @click.stop="openAddModelDialog(modelType)">
                   <IconPlus class="w-5 h-5" />
                 </button>
-                <button class="p-1 text-green-600 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 transition-colors disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" :title="$t('provider.fetch_remote_models')" @click.stop="openFetchRemoteModels(modelType)">
+                <button class="p-1 text-status-success hover:text-green-800 dark:hover:text-status-success transition-colors disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" :title="$t('provider.fetch_remote_models')" @click.stop="openFetchRemoteModels(modelType)">
                   <IconRefresh class="w-5 h-5" />
                 </button>
               </div>
@@ -147,10 +147,10 @@
                       <IconSpinner v-if="healthCheckingKey === `${modelType}:${String(modelId)}`" class="w-5 h-5 animate-spin" />
                       <IconPulse v-else class="w-5 h-5" />
                     </button>
-                    <button class="p-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
+                    <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
                       <IconSliders class="w-5 h-5" />
                     </button>
-                    <button class="p-1 text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="removeModel(modelType, String(modelId))">
+                    <button class="p-1 text-status-danger hover:text-red-800 dark:hover:text-status-danger transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="removeModel(modelType, String(modelId))">
                       <IconClose class="w-5 h-5" />
                     </button>
                   </div>
@@ -208,7 +208,7 @@
         </div>
         <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
           <button class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</button>
-          <button class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="creating" @click="handleCreate">{{ $t('provider.save') }}</button>
+          <button class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="creating" @click="handleCreate">{{ $t('provider.save') }}</button>
         </div>
       </div>
     </Modal>
@@ -248,7 +248,7 @@
         </div>
         <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
           <button class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="modelDialogVisible = false">{{ $t('provider.cancel') }}</button>
-          <button class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="addingModel" @click="handleAddModel">{{ $t('provider.save') }}</button>
+          <button class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="addingModel" @click="handleAddModel">{{ $t('provider.save') }}</button>
         </div>
       </div>
     </Modal>
@@ -284,7 +284,7 @@
         <div class="px-6 py-4 flex-1 overflow-hidden flex flex-col">
           <!-- Loading -->
           <div v-if="remoteModelsLoading" class="flex justify-center items-center py-12">
-            <IconSpinner class="animate-spin h-8 w-8 text-blue-600" />
+            <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
             <span class="ml-3 text-theme-supporting">{{ $t('provider.fetch_remote_loading') }}</span>
           </div>
           <!-- Empty -->
@@ -349,7 +349,7 @@
             @click="remoteModelDialogVisible = false"
           >{{ $t('provider.cancel') }}</button>
           <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+            class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50"
             :disabled="remoteModelsLoading || !hasRemoteModelChanges"
             @click="handleSyncRemoteModels"
           >{{ $t('provider.sync_models') }}</button>

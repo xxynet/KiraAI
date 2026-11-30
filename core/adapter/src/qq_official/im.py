@@ -83,6 +83,7 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
         ] = OrderedDict()
         self._reply_received_at: dict[tuple[bool, str, str], float] = {}
         self._message_references: dict[tuple[bool, str, str], str] = {}
+        self._reference_message_ids: dict[tuple[bool, str, str], str] = {}
         self._sent_message_ids: set[tuple[bool, str, str]] = set()
         self._proactive_enabled = bool(adapter.config.get("proactive_enabled", True))
         self._group_reply_ids: dict[str, str] = {}
@@ -98,6 +99,16 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
         reference = scene_value(message, "msg_idx")
         if message_id and reference:
             self._message_references[(is_group, target_id, message_id)] = reference
+            self._reference_message_ids[(is_group, target_id, reference)] = message_id
+
+    def _message_id_for_reference(
+        self, is_group: bool, target_id: str, reference: object
+    ) -> str:
+        """Resolve a platform ref index (msg_idx / ref_msg_idx) to a message ID."""
+        value = str(reference or "").strip()
+        if not value:
+            return ""
+        return self._reference_message_ids.get((is_group, target_id, value), "")
 
     def _quoted_message(
         self, message, is_group: bool, target_id: str
@@ -112,17 +123,15 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 quoted_id = quoted_id or str(
                     field(quoted, "id") or field(quoted, "message_id", "") or ""
                 )
-        quoted_reference = scene_value(message, "ref_msg_idx")
-        if not quoted_id and quoted_reference:
-            aliases = self._reply_alias_lrus.get((is_group, target_id), {})
-            quoted_id = next(
-                (
-                    raw_id
-                    for raw_id in aliases.values()
-                    if self._message_references.get((is_group, target_id, raw_id))
-                    == quoted_reference
-                ),
-                "",
+                # For quote messages the platform puts the authoritative ref index
+                # of the quoted message in msg_elements[0].msg_idx; it takes
+                # precedence over message_scene.ext.ref_msg_idx.
+                quoted_id = quoted_id or self._message_id_for_reference(
+                    is_group, target_id, field(quoted, "msg_idx")
+                )
+        if not quoted_id:
+            quoted_id = self._message_id_for_reference(
+                is_group, target_id, scene_value(message, "ref_msg_idx")
             )
         return quoted_id, quoted
 
@@ -386,7 +395,9 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
         self._reply_msg_seqs.pop(key, None)
         self._send_locks.pop(key, None)
         self._reply_received_at.pop(key, None)
-        self._message_references.pop(key, None)
+        reference = self._message_references.pop(key, None)
+        if reference:
+            self._reference_message_ids.pop((is_group, target_id, reference), None)
         self._sent_message_ids.discard(key)
         reply_ids = self._group_reply_ids if is_group else self._direct_reply_ids
         if reply_ids.get(target_id) == message_id:
@@ -602,6 +613,9 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                     self._message_references[(is_group, target_id, message_id)] = (
                         sent_reference
                     )
+                    self._reference_message_ids[
+                        (is_group, target_id, sent_reference)
+                    ] = message_id
                 return KiraIMSentResult(message_id=display_id)
             except Exception as exc:
                 error = self._send_error_code(exc) or type(exc).__name__

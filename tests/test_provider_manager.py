@@ -9,7 +9,6 @@ from core.provider import (
     ImageModelClient,
     LLMModelClient,
     ModelType,
-    ProviderAPIError,
     ProviderManager,
 )
 
@@ -138,18 +137,28 @@ def test_default_llm_prefers_session_without_requiring_global_default(default_ll
 
 
 @pytest.mark.parametrize("reference", ["", "invalid", "unknown:model", "provider:missing"])
-def test_default_llm_does_not_hide_unavailable_session_selection(default_llm_lookup, reference):
+def test_default_llm_falls_back_for_unavailable_session_selection(default_llm_lookup, reference):
     _, getter = default_llm_lookup
     session = Session("adapter", "dm", "user", data={"llm_model": reference})
 
-    with pytest.raises(ValueError):
-        getter(session)
+    client = getter(session)
+
+    assert client.model.model_id == "duplicate-model"
+    assert session.data == {"llm_model": reference}
 
 
-def test_default_llm_rejects_disabled_session_provider(default_llm_lookup):
+def test_default_llm_falls_back_for_disabled_session_provider(default_llm_lookup):
     manager, getter = default_llm_lookup
     manager.kira_config["providers"]["disabled"] = {"status": "inactive"}
     session = Session("adapter", "dm", "user", data={"llm_model": "disabled:model"})
 
-    with pytest.raises(ProviderAPIError, match="disabled"):
+    assert getter(session).model.model_id == "duplicate-model"
+
+
+def test_default_llm_fallback_propagates_global_failure(default_llm_lookup):
+    manager, getter = default_llm_lookup
+    manager.kira_config["models"]["default_llm"] = "provider:missing-global"
+    session = Session("adapter", "dm", "user", data={"llm_model": "provider:missing"})
+
+    with pytest.raises(ValueError, match="default_llm model not found"):
         getter(session)

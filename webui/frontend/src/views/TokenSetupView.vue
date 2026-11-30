@@ -62,7 +62,7 @@
             <p class="mt-2 text-xs text-theme-subtle">{{ t('tokenSetup.hint') }}</p>
           </div>
 
-          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#2563eb] transition-all duration-200 active:scale-[0.98] disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-500" :disabled="loading">
+          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--color-button-primary-focus-ring)] transition-all duration-200 active:scale-[0.98] disabled:opacity-50 dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)] dark:focus:ring-[var(--color-button-primary-focus-ring)]" :disabled="loading">
             <span>{{ loading ? t('tokenSetup.saving') : t('tokenSetup.save') }}</span>
             <IconSpinner v-if="loading" class="animate-spin ml-2 h-5 w-5 text-white" />
           </button>
@@ -72,7 +72,7 @@
         </form>
 
         <div v-if="errorMessage" class="mt-4 p-4 bg-red-50 border border-red-200 rounded-xl dark:bg-red-900/20 dark:border-red-800/30">
-          <div class="flex items-center"><IconInfo class="w-5 h-5 text-red-600 mr-2 dark:text-red-400" /><span class="text-sm text-red-700 dark:text-red-300">{{ errorMessage }}</span></div>
+          <div class="flex items-center"><IconInfo class="w-5 h-5 text-status-danger mr-2" /><span class="text-sm text-red-700 dark:text-red-300">{{ errorMessage }}</span></div>
         </div>
         <div class="mt-8 text-center"><p class="text-xs text-theme-subtle">KiraAI WebUI</p></div>
       </div>

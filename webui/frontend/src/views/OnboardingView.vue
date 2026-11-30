@@ -35,7 +35,7 @@
             <UiInput id="timezone" v-model="timezone" class="w-full h-10 rounded-lg px-3 py-2 transition-colors" :placeholder="t('onboarding.timezone_placeholder')" />
             <p class="mt-2 text-xs text-theme-subtle">{{ t('onboarding.timezone_hint') }}</p>
           </div>
-          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#2563eb] transition-all duration-200 active:scale-[0.98] dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-500">
+          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--color-button-primary-focus-ring)] transition-all duration-200 active:scale-[0.98] dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)] dark:focus:ring-[var(--color-button-primary-focus-ring)]">
             {{ t('onboarding.next') }}
           </button>
         </form>
@@ -43,13 +43,13 @@
         <div v-else class="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-1">
           <p class="text-sm text-theme-supporting">{{ t('onboarding.configuration_hint') }}</p>
           <button v-for="item in configurationItems" :key="item.key" type="button" class="w-full flex items-center gap-4 p-4 text-left rounded-xl border border-gray-200 bg-white/70 hover:border-blue-400 hover:bg-blue-50/70 transition-colors dark:border-gray-700 dark:bg-gray-800/70 dark:hover:border-blue-500 dark:hover:bg-gray-700" @click="openConfiguration(item.key)">
-            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 text-sm font-semibold text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">{{ item.order }}</span>
+            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-status-info-soft text-sm font-semibold text-blue-700 dark:text-blue-300">{{ item.order }}</span>
             <span class="flex-1"><span class="block font-medium text-theme-high">{{ t(item.titleKey) }}</span><span class="block mt-1 text-xs text-theme-subtle">{{ t(item.descriptionKey) }}</span></span>
-            <span class="text-blue-600 dark:text-blue-400" aria-hidden="true">→</span>
+            <span class="text-status-info" aria-hidden="true">→</span>
           </button>
           <div class="flex gap-3 pt-2">
             <button type="button" class="flex-1 py-3 px-4 border border-gray-300 rounded-xl text-sm font-medium text-theme-body hover:bg-gray-50 transition-colors dark:border-gray-600 dark:hover:bg-gray-700" @click="step = 1">{{ t('onboarding.back') }}</button>
-            <button type="button" class="flex-1 flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] transition-all duration-200 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700" :disabled="loading" @click="handleSubmit">
+            <button type="button" class="flex-1 flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] transition-all duration-200 disabled:opacity-50 dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)]" :disabled="loading" @click="handleSubmit">
               <span>{{ loading ? t('onboarding.saving') : t('onboarding.finish') }}</span>
               <IconSpinner v-if="loading" class="animate-spin ml-2 h-5 w-5 text-white" />
             </button>
@@ -57,7 +57,7 @@
         </div>
 
         <div v-if="errorMessage" class="mt-4 p-4 bg-red-50 border border-red-200 rounded-xl dark:bg-red-900/20 dark:border-red-800/30">
-          <div class="flex items-center"><IconInfo class="w-5 h-5 text-red-600 mr-2 dark:text-red-400" /><span class="text-sm text-red-700 dark:text-red-300">{{ errorMessage }}</span></div>
+          <div class="flex items-center"><IconInfo class="w-5 h-5 text-status-danger mr-2" /><span class="text-sm text-red-700 dark:text-red-300">{{ errorMessage }}</span></div>
         </div>
         <div class="mt-8 text-center"><p class="text-xs text-theme-subtle">KiraAI WebUI</p></div>
       </div>

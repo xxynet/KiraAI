@@ -14,15 +14,22 @@ from uuid import uuid4
 
 from core.adapter.builtin.webchat.webchat import WebChatAdapter
 from core.agent.tool import ToolResult
+from core.agent.workspace import (
+    build_workspace_prompt,
+    get_workspace_root,
+    resolve_workspace_path,
+)
 from core.chat import KiraMessageBatchEvent, MessageChain
 from core.chat.message_elements import Image, Record, Text
 from core.plugin import BasePlugin, Priority, logger, on, register
+from core.prompt_manager import Prompt
 from core.provider import LLMRequest
 from core.utils.common_utils import desc_img, speech_to_text
 from core.utils.image_compression import compress_image_file
 from core.utils.media_refs import store_session_media
-from core.utils.path_utils import get_config_path, get_data_path, get_root_path
+from core.utils.path_utils import get_config_path, get_data_path
 
+from .file_access import get_full_access_sessions, is_data_files_session_allowed
 from .windows_shell import run_windows_shell_command
 
 PLUGIN_ID = "agent"
@@ -166,8 +173,8 @@ class AgentPlugin(BasePlugin):
 
     def __init__(self, ctx, cfg: dict) -> None:
         super().__init__(ctx, cfg)
-        self.file_permission_mode = ALLOW_LIST
-        self.file_sessions = []
+        self.full_access_sessions = []
+        self._file_access = {}
         self.exec_permission_mode = ALLOW_LIST
         self.exec_sessions = []
         self.exec_command_deny_list = []
@@ -186,8 +193,8 @@ class AgentPlugin(BasePlugin):
         file_access = self._config_section("file_access")
         exec_access = self._config_section("exec_access")
 
-        self.file_permission_mode = self._permission_mode(file_access, "file_access")
-        self.file_sessions = self._session_list(file_access)
+        self.full_access_sessions = get_full_access_sessions(file_access)
+        self._file_access = file_access
         self.exec_permission_mode = self._permission_mode(exec_access, "exec_access")
         self.exec_sessions = self._session_list(exec_access)
         self.exec_command_deny_list = list(exec_access.get("command_deny_list") or [])
@@ -199,12 +206,8 @@ class AgentPlugin(BasePlugin):
         self._background_exec_wait_seconds = self._get_positive_int_config(
             "exec_access.background_wait_seconds", 2
         )
-        base_read = ["data/files", "data/temp", "data/skills"]
-        base_write = ["data/files", "data/temp"]
-        extra_read = file_access.get("extra_read_paths") or []
-        extra_write = file_access.get("extra_write_paths") or []
-        self.allowed_read_paths = tuple(base_read + list(extra_read))
-        self.allowed_write_paths = tuple(base_write + list(extra_write))
+        self.allowed_read_paths = ("data/files", "data/temp", "data/skills")
+        self.allowed_write_paths = ("data/files", "data/temp")
 
     def _config_section(self, key: str) -> dict:
         """Return a config section, empty when it is missing or malformed."""
@@ -280,9 +283,10 @@ class AgentPlugin(BasePlugin):
         config = self._webchat_config(session_id)
         if config is not None:
             return config["allow_file_tools"] is True
-        return self._session_allowed(
-            session_id, self.file_permission_mode, self.file_sessions
-        )
+        return bool(session_id)
+
+    def _has_full_file_access(self, session_id: str) -> bool:
+        return bool(session_id) and session_id in self.full_access_sessions
 
     def _is_exec_session_allowed(self, session_id: str) -> bool:
         config = self._webchat_config(session_id)
@@ -447,6 +451,15 @@ class AgentPlugin(BasePlugin):
         disabled = self.get_disabled_tool_names()
         if disabled:
             req.tool_set.remove(*disabled)
+        req.system_prompt = [p for p in req.system_prompt if p.name != "workspace"]
+        req.system_prompt.append(
+            Prompt(
+                name="workspace",
+                source="system",
+                persist=False,
+                content=build_workspace_prompt(event.sid),
+            )
+        )
 
     async def terminate(self):
         background_tasks = list(self._background_exec_tasks.values())
@@ -692,6 +705,23 @@ class AgentPlugin(BasePlugin):
         self._background_notice_tasks.add(notice_task)
         notice_task.add_done_callback(self._background_notice_tasks.discard)
 
+    @staticmethod
+    def _is_workspace_path(sid: str, path: str) -> bool:
+        try:
+            root = get_workspace_root(sid, data_root=get_data_path())
+            return root.resolve() == root and Path(path).resolve().is_relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def _is_file_path_allowed(
+        self, sid: str, path: str, allowed_prefixes: tuple
+    ) -> bool:
+        if self._is_path_allowed(
+            path, ("data/files",)
+        ) and not is_data_files_session_allowed(sid, self._file_access):
+            return False
+        return self._is_path_allowed(path, allowed_prefixes)
+
     def _is_path_allowed(self, path: str, allowed_prefixes: tuple) -> bool:
         """Check a normalized path against the allowed roots with symlinks resolved.
 
@@ -752,7 +782,11 @@ class AgentPlugin(BasePlugin):
     def _find_files(path: Path, pattern: str) -> list[Path]:
         matches = path.glob(pattern)
         return sorted(
-            (match for match in matches if match.is_file()),
+            (
+                match
+                for match in matches
+                if match.is_file() and match.resolve().is_relative_to(path.resolve())
+            ),
             key=lambda match: match.stat().st_mtime,
             reverse=True,
         )
@@ -765,7 +799,7 @@ class AgentPlugin(BasePlugin):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "File path, must start with an allowed path prefix",
+                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
                 },
                 "offset": {
                     "type": "integer",
@@ -791,11 +825,19 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
-        if not self._is_path_allowed(path, self.allowed_read_paths):
+        path = resolve_workspace_path(
+            event.sid, path, data_root=get_data_path()
+        ).as_posix()
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(event.sid, path, self.allowed_read_paths)
+        ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}"
 
         ext = Path(path).suffix.lower()
@@ -982,7 +1024,7 @@ class AgentPlugin(BasePlugin):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "File path, must start with an allowed path prefix",
+                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
                 },
                 "content": {
                     "type": "string",
@@ -1004,11 +1046,21 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
-        if not self._is_path_allowed(path, self.allowed_write_paths):
+        path = resolve_workspace_path(
+            event.sid, path, data_root=get_data_path()
+        ).as_posix()
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(
+                event.sid, path, self.allowed_write_paths
+            )
+        ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
 
         ext = Path(path).suffix.lower()
@@ -1030,7 +1082,7 @@ class AgentPlugin(BasePlugin):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "File path, must start with an allowed path prefix",
+                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
                 },
                 "old_text": {
                     "type": "string",
@@ -1056,11 +1108,21 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
-        if not self._is_path_allowed(path, self.allowed_write_paths):
+        path = resolve_workspace_path(
+            event.sid, path, data_root=get_data_path()
+        ).as_posix()
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(
+                event.sid, path, self.allowed_write_paths
+            )
+        ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
 
         ext = Path(path).suffix.lower()
@@ -1096,7 +1158,7 @@ class AgentPlugin(BasePlugin):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Directory path, must start with an allowed path prefix",
+                    "description": "Directory path relative to the current workspace, or an absolute/explicit data path within allowed roots",
                 },
                 "offset": {
                     "type": "integer",
@@ -1122,16 +1184,28 @@ class AgentPlugin(BasePlugin):
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
-        if not self._is_path_allowed(path, self.allowed_read_paths):
+        path = resolve_workspace_path(
+            event.sid, path, data_root=get_data_path()
+        ).as_posix()
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(event.sid, path, self.allowed_read_paths)
+        ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}"
 
         try:
             abs_path = self._resolve_path(path)
+            if abs_path == get_workspace_root(event.sid, data_root=get_data_path()):
+                await asyncio.to_thread(abs_path.mkdir, parents=True, exist_ok=True)
             files = await asyncio.to_thread(self._list_directory, abs_path)
+            if not files:
+                return "No files found."
 
             if offset < 1 or offset > len(files):
                 return "offset out of range"
@@ -1175,11 +1249,21 @@ class AgentPlugin(BasePlugin):
         if normalized is None:
             return None, "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in normalized:
-                return None, "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in normalized:
+                    return None, "Permission denied: Path contains restricted keywords"
 
-        if not self._is_path_allowed(normalized, self.allowed_read_paths):
+        normalized = resolve_workspace_path(
+            event.sid, normalized, data_root=get_data_path()
+        ).as_posix()
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, normalized)
+            and not self._is_file_path_allowed(
+                event.sid, normalized, self.allowed_read_paths
+            )
+        ):
             return (
                 None,
                 f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}",
@@ -1291,7 +1375,7 @@ class AgentPlugin(BasePlugin):
 
         def _scan_file(fp: Path):
             """Scan a single file, returning (allowed_path, match_indices, total_matches) or None."""
-            if not fp.is_file():
+            if not fp.is_file() or not fp.resolve().is_relative_to(root.resolve()):
                 return None
             if fp.suffix.lower() in blocked_extensions:
                 return None
@@ -1394,7 +1478,7 @@ class AgentPlugin(BasePlugin):
                 },
                 "path": {
                     "type": "string",
-                    "description": "File or directory path to search in. Must start with an allowed path prefix.",
+                    "description": "File or directory to search, relative to the current workspace or within allowed roots.",
                 },
                 "output_mode": {
                     "type": "string",
@@ -1493,7 +1577,7 @@ class AgentPlugin(BasePlugin):
                 },
                 "path": {
                     "type": "string",
-                    "description": "Directory path to search in. Must start with an allowed path prefix. Defaults to the first allowed read path.",
+                    "description": "Directory to search, relative to the current workspace or within allowed roots. Defaults to the workspace.",
                 },
                 "limit": {
                     "type": "integer",
@@ -1518,26 +1602,32 @@ class AgentPlugin(BasePlugin):
         if ".." in pattern:
             return "Error: glob pattern must not contain '..'"
 
-        # Default to first allowed read path
         if path is None:
-            if self.allowed_read_paths:
-                path = self.allowed_read_paths[0]
-            else:
-                return "No allowed read paths configured"
+            path = "."
 
         path = self._normalize_path(path)
         if path is None:
             return "Permission denied: Path traversal detected"
 
-        for rp in restricted_paths:
-            if rp in path:
-                return "Permission denied: Path contains restricted keywords"
+        if not self._has_full_file_access(event.sid):
+            for rp in restricted_paths:
+                if rp in path:
+                    return "Permission denied: Path contains restricted keywords"
 
-        if not self._is_path_allowed(path, self.allowed_read_paths):
+        path = resolve_workspace_path(
+            event.sid, path, data_root=get_data_path()
+        ).as_posix()
+        if (
+            not self._has_full_file_access(event.sid)
+            and not self._is_workspace_path(event.sid, path)
+            and not self._is_file_path_allowed(event.sid, path, self.allowed_read_paths)
+        ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_read_paths)}"
 
         try:
             abs_path = self._resolve_path(path)
+            if abs_path == get_workspace_root(event.sid, data_root=get_data_path()):
+                await asyncio.to_thread(abs_path.mkdir, parents=True, exist_ok=True)
             if not abs_path.is_dir():
                 return f"Not a directory: {path}"
 
@@ -1575,7 +1665,7 @@ class AgentPlugin(BasePlugin):
                 "cmd": {"type": "string", "description": "Command to execute"},
                 "work_dir": {
                     "type": "string",
-                    "description": "Optional existing working directory. Relative paths are resolved from the application root.",
+                    "description": "Optional existing working directory. Relative paths are resolved from the current workspace. Defaults to the workspace.",
                 },
                 "background": {
                     "type": "boolean",
@@ -1597,14 +1687,23 @@ class AgentPlugin(BasePlugin):
 
         shell_command = cmd.strip()
 
-        exec_work_dir = get_root_path()
+        exec_work_dir = get_workspace_root(event.sid, data_root=get_data_path())
+        try:
+            if exec_work_dir.resolve() != exec_work_dir:
+                return "Permission denied: Workspace directory is redirected"
+            await asyncio.to_thread(exec_work_dir.mkdir, parents=True, exist_ok=True)
+        except (OSError, RuntimeError, ValueError) as e:
+            return f"Failed to create workspace: {e}"
         if work_dir is not None:
             if not isinstance(work_dir, str) or not work_dir.strip():
                 return "Working directory must be a non-empty string"
             try:
                 exec_work_dir = Path(work_dir).expanduser()
                 if not exec_work_dir.is_absolute():
-                    exec_work_dir = get_root_path() / exec_work_dir
+                    exec_work_dir = (
+                        get_workspace_root(event.sid, data_root=get_data_path())
+                        / exec_work_dir
+                    )
                 exec_work_dir = exec_work_dir.resolve(strict=True)
             except (OSError, RuntimeError, ValueError):
                 return f"Working directory not found: {work_dir}"

@@ -232,15 +232,19 @@ class ProviderManager:
         return model_client
 
     def get_default_llm(self, session: "Session | None" = None) -> LLMModelClient:
-        """Use the supplied session's LLM override, otherwise the global default.
-
-        The session must contain its stored metadata. An unavailable override
-        raises instead of silently selecting the global default.
-        """
+        """Use the stored session's LLM, falling back to the global default if unavailable."""
         if session is not None:
             reference = session.data.get("llm_model")
             if reference is not None:
-                return self.get_llm(reference)
+                try:
+                    return self.get_llm(reference)
+                except (ValueError, ProviderAPIError) as exc:
+                    logger.warning(
+                        "Session %s LLM %s is unavailable; using the global default: %s",
+                        session.sid,
+                        reference,
+                        exc,
+                    )
         model_info = self.get_default_model_info("default_llm")
         model_client = self.get_model_client(
             model_info.provider_id, model_info.model_id, model_info.model_type

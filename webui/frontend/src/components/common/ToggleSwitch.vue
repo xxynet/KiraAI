@@ -28,6 +28,7 @@
 import { computed } from 'vue'
 
 const colors = {
+  theme: { active: 'bg-[var(--color-switch-active)]', focus: 'focus-visible:ring-[var(--color-switch-focus-ring)]' },
   blue: { active: 'bg-blue-600 dark:bg-blue-500', focus: 'focus-visible:ring-blue-500' },
   green: { active: 'bg-green-600 dark:bg-green-500', focus: 'focus-visible:ring-green-500' },
   red: { active: 'bg-red-600 dark:bg-red-500', focus: 'focus-visible:ring-red-500' },
@@ -45,7 +46,7 @@ const props = withDefaults(defineProps<{
   showState?: boolean
 }>(), {
   size: 'sm',
-  color: 'blue',
+  color: 'theme',
   showState: false,
 })
 
