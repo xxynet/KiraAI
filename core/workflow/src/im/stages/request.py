@@ -77,7 +77,10 @@ class BuildRequestStage(BaseStage[IMBatchContext]):
                     return False
                 model_group = [default_llm]
             except Exception as exc:
-                llm_logger.error("Failed to resolve the default LLM model: %s", exc)
+                llm_logger.exception(
+                    "Failed to resolve default LLM model (please verify Configuration): %s",
+                    exc,
+                )
                 return False
 
         # Filter tools by scope
