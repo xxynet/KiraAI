@@ -311,7 +311,7 @@
             class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
             :class="sidebarGroupStyle === option.value
               ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-              : 'border-control hover:border-blue-400'"
+              : 'border-control hover:border-blue-400 dark:hover:border-control'"
           >
             <input
               v-model="sidebarGroupStyle"

@@ -93,7 +93,7 @@
             <p class="mt-2 text-sm text-theme-supporting">{{ $t('persona.create_with_ai_hint') }}</p>
           </button>
           <button
-            class="text-left rounded-lg border border-divider p-5 hover:border-blue-500 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+            class="text-left rounded-lg border border-divider p-5 hover:border-blue-500 dark:hover:border-divider hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
             @click="openManualCreateDialog"
           >
             <h4 class="font-semibold text-theme-high">{{ $t('persona.create_manually') }}</h4>
@@ -211,7 +211,7 @@
               <button
                 id="persona-reference-image"
                 type="button"
-                class="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden rounded-lg border border-dashed border-control bg-gray-50 transition-colors duration-300 hover:border-gray-400 hover:bg-gray-100 dark:bg-gray-800 dark:hover:!border-gray-500 dark:hover:bg-gray-700 disabled:opacity-50"
+                class="absolute inset-0 flex h-full w-full items-center justify-center overflow-hidden rounded-lg border border-dashed border-control bg-gray-50 transition-colors duration-300 hover:border-gray-400 hover:bg-gray-100 dark:bg-gray-800 dark:hover:border-gray-500 dark:hover:bg-gray-700 disabled:opacity-50"
                 :aria-label="t('persona.select_reference_image')"
                 :disabled="saving || referenceImageLoading"
                 @click="referenceImageInput?.click()"

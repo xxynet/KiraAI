@@ -42,7 +42,7 @@
 
         <div v-else class="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-1">
           <p class="text-sm text-theme-supporting">{{ t('onboarding.configuration_hint') }}</p>
-          <button v-for="item in configurationItems" :key="item.key" type="button" class="w-full flex items-center gap-4 p-4 text-left rounded-xl border border-divider bg-white/70 hover:border-blue-400 hover:bg-blue-50/70 transition-colors dark:bg-gray-800/70 dark:hover:border-blue-500 dark:hover:bg-gray-700" @click="openConfiguration(item.key)">
+          <button v-for="item in configurationItems" :key="item.key" type="button" class="w-full flex items-center gap-4 p-4 text-left rounded-xl border border-divider bg-white/70 hover:border-blue-400 hover:bg-blue-50/70 transition-colors dark:bg-gray-800/70 dark:hover:border-divider dark:hover:bg-gray-700" @click="openConfiguration(item.key)">
             <span class="flex items-center justify-center w-8 h-8 rounded-full bg-status-info-soft text-sm font-semibold text-blue-700 dark:text-blue-300">{{ item.order }}</span>
             <span class="flex-1"><span class="block font-medium text-theme-high">{{ t(item.titleKey) }}</span><span class="block mt-1 text-xs text-theme-subtle">{{ t(item.descriptionKey) }}</span></span>
             <span class="text-status-info" aria-hidden="true">→</span>

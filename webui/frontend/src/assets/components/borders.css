@@ -1,12 +1,14 @@
-/* Border colors replacing the global dark-mode border overrides. */
-.border-divider {
-  border-color: var(--color-border-divider);
-}
+/* Semantic border colors preserve the previous palette in both themes. */
+@layer utilities {
+  .border-divider {
+    border-color: var(--color-border-divider);
+  }
 
-.border-divider-soft {
-  border-color: var(--color-border-divider-soft);
-}
+  .border-divider-soft {
+    border-color: var(--color-border-divider-soft);
+  }
 
-.border-control {
-  border-color: var(--color-border-control);
+  .border-control {
+    border-color: var(--color-border-control);
+  }
 }
