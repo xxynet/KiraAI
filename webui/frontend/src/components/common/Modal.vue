@@ -79,7 +79,7 @@ const { t } = useI18n()
 
 // Existing callers pass their whole dialog as the default slot. The shell is
 // only enabled once a caller opts in with a title, footer or header-actions slot.
-const hasShell = computed(() => props.title !== undefined || !!slots.headerActions || !!slots.footer)
+const hasShell = computed(() => props.title !== undefined || !!slots['header-actions'] || !!slots.footer)
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
