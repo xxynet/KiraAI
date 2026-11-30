@@ -6,7 +6,7 @@
         {{ $t('pages.sticker.title') }}
       </h3>
       <button
-        class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center"
+        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
         @click="openCreateDialog"
       >
         <IconPlus class="w-5 h-5 mr-2" />
@@ -63,7 +63,7 @@
               {{ $t('sticker.edit') }}
             </button>
             <button
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
               @click="handleDelete(sticker.id)"
             >
               {{ $t('common.delete') }}
@@ -141,7 +141,7 @@
             {{ $t('sticker.modal_cancel') }}
           </button>
           <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+            class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50"
             :disabled="saving"
             @click="handleSave"
           >

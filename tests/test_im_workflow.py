@@ -63,7 +63,7 @@ def processor(monkeypatch):
             get_effective_capabilities=AsyncMock(side_effect=lambda sid, default: default),
             update_memory=AsyncMock(),
         ),
-        provider_mgr=SimpleNamespace(get_default_llm=lambda: model),
+        provider_mgr=SimpleNamespace(get_default_llm=lambda session=None: model),
         prompt_manager=SimpleNamespace(get_agent_prompt=AsyncMock(return_value=[])),
         skills_manager=SimpleNamespace(skills_info=[]),
         mcp_manager=SimpleNamespace(get_tool_server_map=dict),
@@ -331,7 +331,7 @@ async def test_request_stop_does_not_persist_native_media(processor, monkeypatch
 @pytest.mark.anyio
 async def test_missing_model_stops_before_request_hooks_and_memory(processor, monkeypatch):
     instance, _ = processor
-    instance.im_workflow.ctx.provider_mgr.get_default_llm = lambda: None
+    instance.im_workflow.ctx.provider_mgr.get_default_llm = lambda session=None: None
     request_hook = AsyncMock()
     monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
         [SimpleNamespace(exec_handler=request_hook)] if event_type == EventType.ON_LLM_REQUEST else []
@@ -917,13 +917,14 @@ async def test_stopped_response_does_not_overwrite_previous_assistant(processor,
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("selection", ["global", "session", "event", "unavailable"])
+@pytest.mark.parametrize("selection", ["global", "session", "event", "unavailable", "disabled", "no-fallback"])
 async def test_build_request_selects_llm_for_session(processor, selection):
-    from core.provider import LLMModelClient
+    from core.provider import LLMModelClient, ProviderAPIError, ProviderManager
     from core.workflow.src.im.context import IMBatchContext
     from core.workflow.src.im.stages.request import BuildRequestStage
 
-    instance, default = processor
+    instance, _ = processor
+    default = LLMModelClient(None)
     services = instance.im_workflow.ctx
     event = batch()
     event_model = LLMModelClient(None)
@@ -933,17 +934,32 @@ async def test_build_request_selects_llm_for_session(processor, selection):
     data = {} if selection == "global" else {"llm_model": "provider:session-model"}
     services.session_manager.get_session.side_effect = None
     services.session_manager.get_session.return_value = Session("adapter", "dm", "user", data=data)
-    services.provider_mgr.get_default_llm = Mock(return_value=default)
+    services.provider_mgr.get_default_llm = Mock(
+        wraps=lambda **kwargs: ProviderManager.get_default_llm(services.provider_mgr, **kwargs)
+    )
+    services.provider_mgr.get_model_client = Mock(return_value=default)
+    services.provider_mgr.get_default_model_info = Mock(return_value=SimpleNamespace(
+        provider_id="provider", model_id="default", model_type="llm",
+    ))
     services.provider_mgr.get_llm = Mock(return_value=session_model)
-    if selection == "unavailable":
+    if selection in ("unavailable", "no-fallback"):
         services.provider_mgr.get_llm.side_effect = ValueError("Model unavailable")
+    if selection == "disabled":
+        services.provider_mgr.get_llm.side_effect = ProviderAPIError("Provider disabled")
+    if selection == "no-fallback":
+        services.provider_mgr.get_default_model_info.side_effect = ValueError("Global model unavailable")
 
     ctx = IMBatchContext(services, event)
-    assert await BuildRequestStage().run(ctx) is (selection != "unavailable")
-    expected_models = {"global": [default], "session": [session_model], "event": [event_model], "unavailable": []}
+    assert await BuildRequestStage().run(ctx) is (selection != "no-fallback")
+    expected_models = {"global": [default], "session": [session_model], "event": [event_model], "unavailable": [default], "disabled": [default], "no-fallback": []}
     assert ctx.model_group == expected_models[selection]
-    assert services.provider_mgr.get_default_llm.call_count == (selection == "global")
-    if selection in ("session", "unavailable"):
+    if selection != "event":
+        services.provider_mgr.get_default_llm.assert_called_once_with(
+            session=services.session_manager.get_session.return_value
+        )
+    else:
+        services.provider_mgr.get_default_llm.assert_not_called()
+    if selection in ("session", "unavailable", "disabled", "no-fallback"):
         services.provider_mgr.get_llm.assert_called_once_with("provider:session-model")
     else:
         services.provider_mgr.get_llm.assert_not_called()

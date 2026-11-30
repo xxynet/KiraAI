@@ -758,3 +758,59 @@ async def test_dedup_record_does_not_retain_consumed_message_content():
     assert message_ref() is None
     await adapter.im._handle_group_message(body, force_mention=True)
     assert adapter.ctx.event_queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_quote_element_ref_index_resolves_sent_message():
+    adapter = make_adapter()
+    send = AsyncMock(return_value={"id": "sent", "ext_info": {"ref_idx": "REFIDX_sent"}})
+    attach_api(adapter, send)
+    adapter.client.robot = SimpleNamespace(id="login-bot-id", name="Bot")
+    result = await adapter.send_group_message("group-openid", MessageChain([Text("hello")]))
+    assert result.ok
+
+    body = message(
+        message_id="quote",
+        message_type=103,
+        msg_elements=[{"content": "hello", "msg_idx": "REFIDX_sent"}],
+    )
+    await adapter.im._handle_group_message(body, force_mention=False)
+    event = adapter.ctx.event_queue.get_nowait()
+    assert event.is_mentioned
+    assert event.message.chain.message_list[0].message_id == result.message_id
+
+
+@pytest.mark.asyncio
+async def test_quote_element_ref_index_resolves_received_message_without_waking():
+    adapter = make_adapter()
+    await adapter.im._handle_group_message(
+        message(message_id="human", message_scene={"ext": ["msg_idx=REFIDX_human"]})
+    )
+    adapter.ctx.event_queue.get_nowait()
+
+    body = message(
+        message_id="quote",
+        message_type=103,
+        msg_elements=[{"content": "hello", "msg_idx": "REFIDX_human"}],
+    )
+    await adapter.im._handle_group_message(body, force_mention=False)
+    event = adapter.ctx.event_queue.get_nowait()
+    assert not event.is_mentioned
+    assert (
+        event.message.chain.message_list[0].message_id
+        == adapter.im._display_message_id("human")
+    )
+
+
+@pytest.mark.asyncio
+async def test_unknown_quote_element_ref_index_keeps_reply_id_empty():
+    adapter = make_adapter()
+    body = message(
+        message_id="quote",
+        message_type=103,
+        msg_elements=[{"content": "hello", "msg_idx": "REFIDX_unknown"}],
+    )
+    await adapter.im._handle_group_message(body, force_mention=False)
+    event = adapter.ctx.event_queue.get_nowait()
+    assert not event.is_mentioned
+    assert event.message.chain.message_list[0].message_id == ""

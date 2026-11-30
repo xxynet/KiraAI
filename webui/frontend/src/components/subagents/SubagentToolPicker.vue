@@ -32,7 +32,7 @@
             <button type="button" class="text-theme-subtle hover:text-gray-900 dark:hover:text-gray-100 disabled:opacity-50" :disabled="!draft.length" @click="draft = []">{{ $t('plugin.subagents.tools_clear') }}</button>
           </div>
         </div>
-        <p v-if="loadError" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger dark:text-red-400">{{ loadError }}</p>
+        <p v-if="loadError" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ loadError }}</p>
         <p v-if="loading" role="status" class="flex items-center justify-center gap-2 py-6 text-sm text-theme-subtle"><IconSpinner class="h-5 w-5 animate-spin" />{{ $t('plugin.status_loading') }}</p>
         <p v-else-if="!filteredGroups.length" class="py-6 text-center text-sm text-theme-subtle">{{ $t(query.trim() ? 'plugin.no_search_results' : 'plugin.subagents.tools_empty') }}</p>
         <CollapsibleSection
@@ -79,7 +79,7 @@
       </div>
       <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
         <button type="button" class="rounded-lg border border-gray-300 px-4 py-2 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800" @click="visible = false">{{ $t('plugin.config_modal_cancel') }}</button>
-        <button type="button" class="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-600" @click="applySelection">{{ $t('plugin.subagents.tools_confirm') }}</button>
+        <button type="button" class="rounded-lg bg-[var(--color-button-primary-bg)] px-4 py-2 text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover-bg)] dark:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)]" @click="applySelection">{{ $t('plugin.subagents.tools_confirm') }}</button>
       </div>
     </section>
   </Modal>

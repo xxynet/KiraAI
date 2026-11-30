@@ -6,7 +6,7 @@
         {{ $t('pages.adapter.title') }}
       </h3>
       <button
-        class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center"
+        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
         @click="openCreateDialog"
       >
         <IconPlus class="w-5 h-5 mr-2" />
@@ -36,7 +36,7 @@
               <span
                 class="px-2 py-0.5 text-xs rounded-full flex-shrink-0"
                 :class="adapter.status === 'active'
-                  ? 'bg-status-success-soft text-green-800 dark:bg-green-900 dark:text-green-200'
+                  ? 'bg-status-success-soft text-green-800 dark:text-green-200'
                   : 'bg-gray-100 text-theme-strong dark:bg-gray-700'"
               >
                 {{ $t(`adapter.${adapter.status}`) }}
@@ -70,7 +70,7 @@
             {{ $t('adapter.edit') }}
           </button>
           <button
-            class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+            class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
             @click="handleDelete(adapter.id)"
           >
             {{ $t('adapter.delete') }}
@@ -146,7 +146,7 @@
                 <button
                   v-if="['idle', 'expired', 'denied', 'error'].includes(qrLoginStatus)"
                   type="button"
-                  class="shrink-0 rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+                  class="shrink-0 rounded-md bg-[var(--color-button-primary-bg)] px-3 py-1.5 text-sm text-[var(--color-button-primary-text)] transition-colors hover:bg-[var(--color-button-primary-hover-bg)] disabled:opacity-50"
                   :disabled="qrLoginLoading"
                   @click="startQRCodeLogin"
                 >
@@ -167,13 +167,13 @@
                 />
                 <p
                   class="mt-2 text-center text-sm"
-                  :class="qrLoginStatus === 'confirmed' ? 'text-status-success dark:text-green-400' : 'text-theme-subtle'"
+                  :class="qrLoginStatus === 'confirmed' ? 'text-status-success' : 'text-theme-subtle'"
                 >
                   {{ qrLoginStatusText }}
                 </p>
               </div>
 
-              <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-status-danger dark:text-red-400">
+              <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-status-danger">
                 {{ te(qrLoginMessage) ? t(qrLoginMessage) : qrLoginMessage }}
               </p>
             </div>
@@ -189,7 +189,7 @@
             {{ $t('adapter.modal_cancel') }}
           </button>
           <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+            class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50"
             :disabled="saving"
             @click="handleSave"
           >

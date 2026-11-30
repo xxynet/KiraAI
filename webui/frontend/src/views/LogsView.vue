@@ -25,7 +25,7 @@
         <button
           class="px-4 py-2 rounded-lg border transition-colors flex items-center whitespace-nowrap"
           :class="autoScroll
-            ? 'border-blue-500 text-status-info bg-blue-50 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-500'
+            ? 'border-blue-500 text-status-info bg-blue-50 dark:bg-blue-900/30 dark:border-blue-500'
             : 'border-gray-300 text-theme-supporting dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'"
           :aria-pressed="autoScroll"
           @click="toggleAutoScroll"
@@ -44,7 +44,7 @@
           <span>{{ $t('logs.clear') }}</span>
         </button>
         <button
-          class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center"
+          class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
           @click="refreshLogs"
         >
           <IconRefresh class="w-5 h-5 mr-2" />
@@ -77,7 +77,7 @@
         <span>{{ $t('logs.download') }}</span>
       </button>
       <button
-        class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center whitespace-nowrap"
+        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center whitespace-nowrap"
         @click="showInstallPanel = !showInstallPanel"
       >
         <IconPackage class="w-5 h-5 mr-2" />
@@ -108,7 +108,7 @@
         </div>
         <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
           <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="showInstallPanel = false">{{ $t('logs.install_close') }}</button>
-          <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center" :disabled="isInstalling" @click="handleInstall">
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center" :disabled="isInstalling" @click="handleInstall">
             <IconSpinner v-if="isInstalling" class="w-5 h-5 mr-2 animate-spin" />
             <IconPackage v-else class="w-5 h-5 mr-2" />
             <span>{{ isInstalling ? $t('logs.install_installing') : $t('logs.install_btn') }}</span>
@@ -148,7 +148,7 @@
       >
         <button
           v-if="isHeld"
-          class="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full shadow-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors flex items-center"
+          class="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full shadow-lg bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] text-sm font-medium hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
           @click="jumpToLatest"
         >
           <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -375,9 +375,9 @@ function loadLogs() {
 
 function logLevelColor(level: string) {
   const l = level?.toLowerCase()
-  if (l === 'error' || l === 'critical') return 'text-status-danger dark:text-red-400'
-  if (l === 'warning') return 'text-status-warning dark:text-yellow-400'
-  if (l === 'info') return 'text-status-success dark:text-green-400'
+  if (l === 'error' || l === 'critical') return 'text-status-danger'
+  if (l === 'warning') return 'text-status-warning'
+  if (l === 'info') return 'text-status-success'
   if (l === 'debug') return 'text-cyan-600 dark:text-cyan-400'
   return 'text-theme-subtle'
 }

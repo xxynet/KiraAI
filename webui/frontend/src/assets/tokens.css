@@ -48,6 +48,17 @@
 
   --color-accent: #3b82f6;
   --color-accent-strong: #3864d5;
+  --color-switch-active: #2563eb;
+  --color-switch-focus-ring: #3b82f6;
+  --color-button-primary-bg: #2563eb;
+  --color-button-primary-hover-bg: #1d4ed8;
+  --color-button-primary-text: #ffffff;
+  --color-button-primary-bright-bg: #3b82f6;
+  --color-button-primary-disabled-bg: #93c5fd;
+  --color-button-primary-disabled-text: rgba(255, 255, 255, 0.7);
+  --color-button-primary-focus-ring: #2563eb;
+  --color-tab-active-text: #2563eb;
+  --color-tab-active-border: #2563eb;
   --color-accent-soft: rgba(197, 213, 246, 0.7);
   --color-accent-soft-hover: rgba(197, 213, 246, 0.8);
   --color-accent-subtle: rgba(59, 130, 246, 0.1);
@@ -142,6 +153,17 @@
 
   --color-accent: #3b82f6;
   --color-accent-strong: #93c5fd;
+  --color-switch-active: #3b82f6;
+  --color-switch-focus-ring: #3b82f6;
+  --color-button-primary-bg: #2563eb;
+  --color-button-primary-hover-bg: #1d4ed8;
+  --color-button-primary-text: #ffffff;
+  --color-button-primary-bright-bg: #3b82f6;
+  --color-button-primary-disabled-bg: #1e40af;
+  --color-button-primary-disabled-text: rgba(255, 255, 255, 0.7);
+  --color-button-primary-focus-ring: #3b82f6;
+  --color-tab-active-text: #60a5fa;
+  --color-tab-active-border: #3b82f6;
   --color-accent-soft: rgba(59, 130, 246, 0.3);
   --color-accent-soft-hover: rgba(59, 130, 246, 0.4);
   --color-accent-subtle: rgba(59, 130, 246, 0.2);
