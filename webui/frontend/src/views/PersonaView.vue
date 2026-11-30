@@ -101,15 +101,16 @@
     </Modal>
 
     <!-- AI Persona Interview Modal -->
-    <Modal v-model="generatorVisible" content-class="max-w-2xl" content-style="width: 90%;">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 80vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('persona.create_with_ai') }}</h3>
-          <button class="text-theme-faint text-theme-faint-hover" :disabled="generating" @click="generatorVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
-        </div>
-        <div ref="generatorConversationRef" class="p-6 flex-1 overflow-y-auto space-y-4">
+    <Modal
+      v-model="generatorVisible"
+      content-class="max-w-2xl"
+      content-style="width: 90%;"
+      :title="$t('persona.create_with_ai')"
+      :close-disabled="generating"
+      max-height="80vh"
+      footer-class=""
+    >
+      <div ref="generatorConversationRef" class="p-6 flex-1 overflow-y-auto space-y-4">
           <div v-if="generatorMessages.length === 0 && generating" class="text-sm text-theme-subtle">
             {{ $t('persona.generating') }}
           </div>
@@ -140,7 +141,8 @@
           <div v-if="generatorMessages.length > 0 && generating" class="text-sm text-theme-subtle">
             {{ $t('persona.generating') }}
           </div>
-        </div>
+      </div>
+      <template #footer>
         <form class="px-6 py-4 border-t border-divider" @submit.prevent="handleGeneratorAnswer()">
           <label class="sr-only" for="persona-generator-answer">{{ $t('persona.generator_answer_label') }}</label>
           <UiTextarea
@@ -179,7 +181,7 @@
             </div>
           </div>
         </form>
-      </div>
+      </template>
     </Modal>
 
     <!-- Create/Edit Modal -->

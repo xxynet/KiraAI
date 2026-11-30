@@ -694,13 +694,13 @@
       </Modal>
     </div>
 
-    <Modal v-model="storeInstallVisible" content-class="max-w-lg">
-      <div v-if="storeInstallTarget" class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('pluginStore.install_details_title') }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="storeInstallVisible = false"><IconClose class="w-6 h-6" /></button>
-        </div>
-        <div class="px-6 py-5 space-y-4 overflow-y-auto">
+    <Modal
+      v-model="storeInstallVisible"
+      content-class="max-w-lg"
+      :title="$t('pluginStore.install_details_title')"
+      footer-class="flex justify-end gap-3 border-t border-divider px-6 py-4"
+    >
+      <div v-if="storeInstallTarget" class="px-6 py-5 space-y-4 overflow-y-auto">
           <div class="flex min-w-0 items-start gap-3">
             <div v-if="storeInstallIcon" class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px]">
               <img :src="storeInstallIcon" :alt="''" class="h-full w-full object-contain" />
@@ -722,19 +722,18 @@
             <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-status-info" /><span>{{ storeInstallStageLabel }}</span></div>
             <p v-if="storeInstallTask.error" class="mt-2 break-words text-status-danger">{{ storeInstallTask.error }}</p>
           </div>
-        </div>
-        <div class="flex justify-end gap-3 border-t border-divider px-6 py-4">
-          <template v-if="storeInstallPending">
-            <button type="button" class="px-4 py-2 border border-red-300 text-status-danger rounded-lg hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50" :disabled="storeInstallTask?.stage === 'loading'" @click="cancelStoreInstall">{{ $t('pluginStore.install_cancel') }}</button>
-            <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('pluginStore.install_silent') }}</button>
-          </template>
-          <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
-          <template v-else>
-            <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
-            <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
-          </template>
-        </div>
       </div>
+      <template #footer>
+        <template v-if="storeInstallPending">
+          <button type="button" class="px-4 py-2 border border-red-300 text-status-danger rounded-lg hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50" :disabled="storeInstallTask?.stage === 'loading'" @click="cancelStoreInstall">{{ $t('pluginStore.install_cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('pluginStore.install_silent') }}</button>
+        </template>
+        <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
+        <template v-else>
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
+        </template>
+      </template>
     </Modal>
 
     <!-- Install Plugin Dialog -->
@@ -853,7 +852,7 @@
 
     <!-- Plugin Details Dialog -->
     <Modal v-model="pluginDetailsVisible" content-class="max-w-4xl">
-      <div v-if="selectedPlugin" class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full h-[90dvh] flex flex-col overflow-hidden">
+      <div v-if="selectedPlugin" class="modal-card rounded-lg shadow-xl w-full h-[90dvh] flex flex-col overflow-hidden">
         <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
           <div class="min-w-0 pr-4">
             <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.details_title') }}</h3>
