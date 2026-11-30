@@ -1632,7 +1632,9 @@ class BailianSTTClient(STTModelClient):
             wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
             wav.writeframes(bytes(32000))
         encoded = base64.b64encode(sample.getvalue()).decode("ascii")
-        record = Record(record=f"base64://{encoded}", name="speech.wav", mime="audio/wav")
+        record = Record(
+            record=f"base64://{encoded}", name="speech.wav", mime="audio/wav"
+        )
         await self._transcribe(record, sample_rate=16000, raise_on_error=True)
 
     async def speech_to_text(self, record: Record, **kwargs) -> str:
@@ -1641,7 +1643,11 @@ class BailianSTTClient(STTModelClient):
         return await self._transcribe(record)
 
     async def _transcribe(
-        self, record: Record, *, sample_rate: int | None = None, raise_on_error: bool = False
+        self,
+        record: Record,
+        *,
+        sample_rate: int | None = None,
+        raise_on_error: bool = False,
     ) -> str:
         mp = self.model.provider_config or {}
         mc = self.model.model_config or {}
@@ -1715,7 +1721,9 @@ class BailianSTTClient(STTModelClient):
             return text or ""
         except asyncio.TimeoutError:
             if raise_on_error:
-                raise TimeoutError(f"Bailian STT timed out after {timeout}s (model={model_id})")
+                raise TimeoutError(
+                    f"Bailian STT timed out after {timeout}s (model={model_id})"
+                )
             logger.error(f"Bailian STT timed out after {timeout}s (model={model_id})")
             return ""
         except Exception as e:
