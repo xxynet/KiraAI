@@ -575,7 +575,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                     ProviderAPIError,
                 ) as e:
                     last_exc = e
-                    logger.exception(
+                    logger.error(
                         "[%s] Model %s failed: %s: %s",
                         sid,
                         model.model.model_name,
