@@ -8,7 +8,9 @@ import re
 import tempfile
 import threading
 import time
+import wave
 from dataclasses import dataclass
+from io import BytesIO
 from math import gcd, sqrt
 from typing import Any
 
@@ -1624,19 +1626,35 @@ class BailianSTTClient(STTModelClient):
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
 
+    async def health_check(self) -> None:
+        sample = BytesIO()
+        with wave.open(sample, "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            wav.writeframes(bytes(32000))
+        encoded = base64.b64encode(sample.getvalue()).decode("ascii")
+        record = Record(record=f"base64://{encoded}", name="speech.wav", mime="audio/wav")
+        await self._transcribe(record, sample_rate=16000, raise_on_error=True)
+
     async def speech_to_text(self, record: Record, **kwargs) -> str:
         if record is None:
             return ""
+        return await self._transcribe(record)
 
+    async def _transcribe(
+        self, record: Record, *, sample_rate: int | None = None, raise_on_error: bool = False
+    ) -> str:
         mp = self.model.provider_config or {}
         mc = self.model.model_config or {}
         api_key = (mp.get("api_key") or "").strip()
         if not api_key:
+            if raise_on_error:
+                raise ValueError("Bailian STT: api_key is not configured")
             logger.error("Bailian STT: api_key is not configured")
             return ""
 
         model_id = self.model.model_name or "paraformer-realtime-v2"
-        sample_rate = int(mc.get("sample_rate", 16000) or 16000)
+        if sample_rate is None:
+            sample_rate = int(mc.get("sample_rate", 16000) or 16000)
         audio_format = (mc.get("audio_format") or "wav").lower().strip()
         language_hints_raw = (mc.get("language_hints") or "zh,en").strip()
         language_hints = [
@@ -1696,9 +1714,13 @@ class BailianSTTClient(STTModelClient):
             )
             return text or ""
         except asyncio.TimeoutError:
+            if raise_on_error:
+                raise TimeoutError(f"Bailian STT timed out after {timeout}s (model={model_id})")
             logger.error(f"Bailian STT timed out after {timeout}s (model={model_id})")
             return ""
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.error(f"Bailian STT failed: {e}")
             return ""
         finally:
