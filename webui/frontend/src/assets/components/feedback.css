@@ -83,9 +83,6 @@ button,
 
 /* ==================== Reduced Motion ==================== */
 @media (prefers-reduced-motion: reduce) {
-  .loading-spinner {
-    animation: none;
-  }
   .session-card,
   .page-glass-enter-active,
   .page-glass-leave-active {
