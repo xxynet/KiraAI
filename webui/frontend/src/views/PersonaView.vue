@@ -301,7 +301,7 @@
         </CollapsibleSection>
       </div>
       <template #footer>
-        <UiButton variant="secondary" :disabled="saving" @click="setDialogVisible(false)">
+        <UiButton variant="secondary" :disabled="saving" :dim-when-disabled="false" @click="setDialogVisible(false)">
           {{ $t('persona.modal_cancel') }}
         </UiButton>
         <UiButton :disabled="saving" @click="handleSave">

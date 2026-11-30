@@ -12,9 +12,11 @@ type Variant = 'primary' | 'secondary' | 'danger' | 'success'
 const props = withDefaults(defineProps<{
   variant?: Variant
   type?: 'button' | 'submit' | 'reset'
+  dimWhenDisabled?: boolean
 }>(), {
   variant: 'primary',
   type: 'button',
+  dimWhenDisabled: true,
 })
 
 const variantClasses: Record<Variant, string> = {
@@ -25,7 +27,8 @@ const variantClasses: Record<Variant, string> = {
 }
 
 const classes = computed(() => [
-  'px-4 py-2 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
+  'px-4 py-2 rounded-lg transition-colors',
+  props.dimWhenDisabled ? 'disabled:opacity-50 disabled:cursor-not-allowed' : '',
   variantClasses[props.variant],
 ])
 </script>

@@ -201,7 +201,7 @@
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
-        <UiButton :disabled="creating" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
+        <UiButton :disabled="creating" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
       </template>
     </Modal>
 
@@ -237,7 +237,7 @@
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="modelDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
-        <UiButton :disabled="addingModel" @click="handleAddModel">{{ $t('provider.save') }}</UiButton>
+        <UiButton :disabled="addingModel" :dim-when-disabled="false" @click="handleAddModel">{{ $t('provider.save') }}</UiButton>
       </template>
     </Modal>
 
