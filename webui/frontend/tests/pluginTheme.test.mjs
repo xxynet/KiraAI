@@ -32,6 +32,36 @@ test('invalid server tokens cannot inject CSS or partially replace a valid theme
   }
 })
 
+test('malformed values cannot consume adjacent declarations or replace either theme variant', () => {
+  const style = { textContent: 'previous' }
+  for (const value of [
+    'red\\', 'red\\\\', 'red\\\n', 'red\x00', 'red\x7f', 'var(--color-accent',
+    'red)', '([)]', '[red', '"red', "'red", 'red */', String.raw`\75rl(example)`,
+  ]) {
+    for (const mode of ['light', 'dark']) {
+      const theme = { light: { '--color-page': 'white' }, dark: {} }
+      theme[mode] = { '--color-accent': value, '--color-page': 'black' }
+      assert.throws(() => applyPluginTheme(style, theme), /Invalid plugin theme token/)
+      assert.equal(style.textContent, 'previous')
+    }
+  }
+})
+
+test('complete function and quoted values preserve adjacent theme declarations', () => {
+  const style = { textContent: '' }
+  const tokens = {
+    '--color-accent': 'var(--color-text-accent, rgb(1, 2, 3))',
+    '--color-page': 'black',
+    '--theme-size': 'calc(100% - (2 * 1px))',
+    '--theme-label': '"([label])"',
+  }
+  applyPluginTheme(style, { light: tokens, dark: tokens })
+  const declarations = '--color-accent:var(--color-text-accent, rgb(1, 2, 3));--color-page:black;' +
+    '--theme-size:calc(100% - (2 * 1px));--theme-label:"([label])";'
+  assert.equal(style.textContent,
+    `:root:root:not(.dark){${declarations}}\n:root:root.dark{${declarations}}`)
+})
+
 test('theme synchronization polls without overlap and aborts and removes styles on unmount', async () => {
   const source = readFileSync(new URL('../src/composables/usePluginTheme.ts', import.meta.url), 'utf8')
   const compiled = ts.transpileModule(source, {

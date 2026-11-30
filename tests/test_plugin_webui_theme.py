@@ -91,6 +91,10 @@ def test_latest_component_update_wins_without_reordering_other_components(monkey
     {"color": "red"}, {"--color-page": "red;display:none"},
     {"--color-page": "url(https://example.test)"}, {"--color-page": "red!important"},
     {"--color-page": ""}, {"--color-page": 123}, {"--bad}": "red"},
+    *({"--color-accent": value, "--color-page": "black"} for value in (
+        "red\\", "red\\\\", "red\\\n", "red\x00", "red\x7f", "var(--color-accent",
+        "red)", "([)]", "[red", '"red', "'red", "red */", r"\75rl(example)",
+    )),
 ])
 def test_invalid_theme_is_atomic(monkeypatch, tokens):
     ctx, manager = make_context(monkeypatch)
@@ -99,6 +103,18 @@ def test_invalid_theme_is_atomic(monkeypatch, tokens):
     with pytest.raises(ValueError):
         ctx.set_webui_theme({"--color-page": "black"}, dark=tokens)
     assert manager.get_webui_theme() == before
+
+
+def test_theme_values_preserve_complete_declarations(monkeypatch):
+    ctx, manager = make_context(monkeypatch)
+    tokens = {
+        "--color-accent": "var(--color-text-accent, rgb(1, 2, 3))",
+        "--color-page": "black",
+        "--theme-size": "calc(100% - (2 * 1px))",
+        "--theme-label": '\"([label])\"',
+    }
+    ctx.set_webui_theme(tokens)
+    assert manager.get_webui_theme() == {"light": tokens, "dark": tokens}
 
 
 def test_context_rejects_unowned_calls(monkeypatch):

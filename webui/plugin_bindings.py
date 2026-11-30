@@ -366,7 +366,8 @@ class PluginWebBindings:
                 logger.error(f"Plugin {plugin_id}: failed to mount folder page: {e}")
                 return False
             self._register_folder_page_redirect(
-                plugin_id, full_path if full_path.endswith("/") else full_path + "/",
+                plugin_id,
+                full_path if full_path.endswith("/") else full_path + "/",
             )
             return True
 
@@ -424,9 +425,11 @@ class PluginWebBindings:
             return RedirectResponse(url=target, status_code=307)
 
         self.app.add_api_route(
-            path=redirect_path, endpoint=folder_page_redirect,
+            path=redirect_path,
+            endpoint=folder_page_redirect,
             methods=["GET", "HEAD"],
-            tags=[f"plugin:{plugin_id}"], include_in_schema=False,
+            tags=[f"plugin:{plugin_id}"],
+            include_in_schema=False,
         )
 
     def register_static(self, plugin_id: str) -> None:

@@ -164,7 +164,9 @@ class PluginContext:
             )
         if not plugin_id:
             raise RuntimeError("Plugin context is not associated with a loaded plugin")
-        self.plugin_mgr.set_plugin_webui_theme(plugin_id, tokens, light=light, dark=dark)
+        self.plugin_mgr.set_plugin_webui_theme(
+            plugin_id, tokens, light=light, dark=dark
+        )
 
     def get_buffer(self, sid: str) -> SessionBuffer:
         buffer = self.session_buffer_mgr.get_buffer(sid)

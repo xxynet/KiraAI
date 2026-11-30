@@ -121,7 +121,9 @@ class PluginManager:
         light: dict[str, str] | None = None,
         dark: dict[str, str] | None = None,
     ) -> None:
-        registry._ensure_components(plugin_id).set_webui_theme(tokens, light=light, dark=dark)
+        registry._ensure_components(plugin_id).set_webui_theme(
+            tokens, light=light, dark=dark
+        )
 
     def clear_plugin_webui_theme(self, plugin_id: str) -> None:
         comp = registry._plugin_components.get(plugin_id)
@@ -131,7 +133,8 @@ class PluginManager:
     def get_webui_theme(self) -> dict[str, dict[str, str]]:
         result = {"light": {}, "dark": {}}
         components = sorted(
-            registry._plugin_components.items(), key=lambda item: item[1].webui_theme_order
+            registry._plugin_components.items(),
+            key=lambda item: item[1].webui_theme_order,
         )
         for plugin_id, comp in components:
             if not comp.webui_theme or not self.is_plugin_enabled(plugin_id):
