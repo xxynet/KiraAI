@@ -75,7 +75,7 @@
 
     <!-- Create/Edit Modal -->
     <Modal v-model="dialogVisible" content-class="max-w-md">
-      <div class="glass-card rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 90vh;">
+      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 90vh;">
         <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">
             {{ editMode ? $t('sticker.modal_title_edit') : $t('sticker.modal_title_add') }}
