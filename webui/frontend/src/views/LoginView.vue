@@ -57,7 +57,7 @@
           <!-- Login Button -->
           <button
             type="submit"
-            class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#2563eb] transition-all duration-200 transform hover:scale-[1.02] active:scale-[0.98] dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-500"
+            class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--color-button-primary-focus-ring)] transition-all duration-200 transform hover:scale-[1.02] active:scale-[0.98] dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)] dark:focus:ring-[var(--color-button-primary-focus-ring)]"
             :disabled="loading"
           >
             <span>{{ loading ? '...' : $t('login.submit') }}</span>

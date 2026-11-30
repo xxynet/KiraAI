@@ -35,7 +35,7 @@
             <UiInput id="timezone" v-model="timezone" class="w-full h-10 rounded-lg px-3 py-2 transition-colors" :placeholder="t('onboarding.timezone_placeholder')" />
             <p class="mt-2 text-xs text-theme-subtle">{{ t('onboarding.timezone_hint') }}</p>
           </div>
-          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#2563eb] transition-all duration-200 active:scale-[0.98] dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-500">
+          <button type="submit" class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--color-button-primary-focus-ring)] transition-all duration-200 active:scale-[0.98] dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)] dark:focus:ring-[var(--color-button-primary-focus-ring)]">
             {{ t('onboarding.next') }}
           </button>
         </form>
@@ -49,7 +49,7 @@
           </button>
           <div class="flex gap-3 pt-2">
             <button type="button" class="flex-1 py-3 px-4 border border-gray-300 rounded-xl text-sm font-medium text-theme-body hover:bg-gray-50 transition-colors dark:border-gray-600 dark:hover:bg-gray-700" @click="step = 1">{{ t('onboarding.back') }}</button>
-            <button type="button" class="flex-1 flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] transition-all duration-200 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-700" :disabled="loading" @click="handleSubmit">
+            <button type="button" class="flex-1 flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] transition-all duration-200 disabled:opacity-50 dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)]" :disabled="loading" @click="handleSubmit">
               <span>{{ loading ? t('onboarding.saving') : t('onboarding.finish') }}</span>
               <IconSpinner v-if="loading" class="animate-spin ml-2 h-5 w-5 text-white" />
             </button>

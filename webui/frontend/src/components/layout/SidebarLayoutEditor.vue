@@ -13,7 +13,7 @@
         :aria-label="$t('settings.sidebar_layout_group_name')" :placeholder="$t('settings.sidebar_layout_group_name')"
         @keydown="handleNewGroupKeydown"
       />
-      <button type="button" class="px-3 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!newGroupName.trim()" @click="addGroup">
+      <button type="button" class="px-3 py-2 text-sm rounded-lg bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover-bg)] disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!newGroupName.trim()" @click="addGroup">
         {{ $t('settings.sidebar_layout_add_group') }}
       </button>
     </div>

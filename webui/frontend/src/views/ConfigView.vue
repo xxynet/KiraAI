@@ -81,7 +81,7 @@
           <button
             type="button"
             :disabled="modifiedFields.size === 0 || saving"
-            class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+            class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"
             @click="handleSave"
           >
             <IconCheck class="w-4 h-4 mr-1.5" />
