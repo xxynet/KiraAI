@@ -227,7 +227,7 @@
         <div
           v-for="server in mcpServers"
           :key="server.id"
-          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow hover:shadow-md"
+          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow"
           @click="openMcpTools(server)"
         >
           <div class="flex items-start justify-between mb-3">
@@ -312,7 +312,7 @@
         <div
           v-for="skill in skills"
           :key="skill.id"
-          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none"
           role="button"
           tabindex="0"
           :aria-label="$t('plugin.skills_preview_label', { name: skill.name })"

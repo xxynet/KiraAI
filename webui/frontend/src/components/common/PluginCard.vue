@@ -1,7 +1,7 @@
 <template>
   <div
     class="glass-card rounded-lg shadow p-4 flex flex-col"
-    :class="[error ? 'ring-1 ring-red-300 dark:ring-red-700' : '', 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500']"
+    :class="[error ? 'ring-1 ring-red-300 dark:ring-red-700' : '', 'cursor-pointer focus:outline-none']"
     role="button"
     tabindex="0"
     @click="onCardClick"
