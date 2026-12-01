@@ -2,6 +2,7 @@ import base64
 import mimetypes
 import os
 import time
+import wave
 from io import BytesIO
 
 import httpx
@@ -66,7 +67,23 @@ class SiliconflowSTTClient(STTModelClient):
     def __init__(self, model: ModelInfo):
         super().__init__(model)
 
+    async def health_check(self) -> None:
+        sample = BytesIO()
+        with wave.open(sample, "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            wav.writeframes(bytes(32000))
+        encoded = base64.b64encode(sample.getvalue()).decode("ascii")
+        record = Record(
+            record=f"base64://{encoded}", name="speech.wav", mime="audio/wav"
+        )
+        await self._transcribe(record, validate_response=True)
+
     async def speech_to_text(self, record: Record, **kwargs):
+        return await self._transcribe(record)
+
+    async def _transcribe(
+        self, record: Record, *, validate_response: bool = False
+    ) -> str:
         url = "https://api.siliconflow.cn/v1/audio/transcriptions"
 
         audio_base64 = await record.to_base64()
@@ -95,6 +112,11 @@ class SiliconflowSTTClient(STTModelClient):
             )
             response.raise_for_status()
         resp_json = response.json()
+        if validate_response and (
+            not isinstance(resp_json, dict)
+            or not isinstance(resp_json.get("text"), str)
+        ):
+            raise RuntimeError("Siliconflow STT response is missing transcript text")
         return resp_json.get("text", "")
 
 
