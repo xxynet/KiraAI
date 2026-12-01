@@ -1,9 +1,17 @@
 import json
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
 
-from tests.test_session_tools import OTHER, SID, archive_text, history, incoming, session_plugin
+from tests.test_session_tools import (
+    OTHER,
+    SID,
+    archive_text,
+    history,
+    incoming,
+    session_plugin,
+)
 
 
 @pytest.mark.anyio
@@ -13,6 +21,7 @@ async def test_search_anchor_neighbors_and_continuation(session_plugin, history,
     ids = [await archive_text(history, "context", str(i)) for i in range(7)]
     ordered = sorted(ids)
     from sqlalchemy import update
+
     from core.db.models import MessageRecord
 
     async with history.db.db.transaction() as session:
@@ -44,7 +53,10 @@ async def test_search_anchor_neighbors_and_continuation(session_plugin, history,
 
 
 @pytest.mark.anyio
-async def test_search_filters_and_cursor(history):
+async def test_search_filters_and_cursor(history, monkeypatch):
+    # Keep archive ordering deterministic even when inserts share a wall-clock millisecond.
+    archive_clock = count(1_000_000_000, 1_000_000)
+    monkeypatch.setattr("core.db.mixins.messages.time.time_ns", lambda: next(archive_clock))
     for i in range(5):
         message = incoming(str(i))
         message.timestamp = 100 + i
@@ -142,6 +154,7 @@ async def test_message_tools_format_timestamp_in_configured_timezone(session_plu
 ])
 async def test_search_tool_accepts_readable_time_ranges(session_plugin, history, sent_after, sent_before):
     from datetime import datetime, timezone
+
     from core.plugin.builtin_plugins.session_tools.tools import SearchMessagesTool
 
     anchor = int(datetime(2026, 11, 24, 8, 30, tzinfo=timezone.utc).timestamp())

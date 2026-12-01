@@ -2,7 +2,7 @@
   <div class="glass-card rounded-lg shadow p-6">
     <div class="flex justify-between items-center mb-6">
       <h3 class="text-lg font-semibold text-theme-strong">{{ $t('sessions.title') }}</h3>
-      <button class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center" @click="handleNewSession">
+      <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center" @click="handleNewSession">
         <IconPlus class="w-5 h-5 mr-2" />
         <span>{{ $t('sessions.new') }}</span>
       </button>
@@ -76,10 +76,10 @@
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-theme-subtle">{{ session.history_count || 0 }}</td>
             <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-              <button class="text-blue-600 hover:text-blue-900 dark:hover:text-blue-300 mr-3" @click="showHistory(session)">{{ $t('sessions.history.view') }}</button>
-              <button class="text-blue-600 hover:text-blue-900 dark:hover:text-blue-300 mr-3" @click="editSession(session)">{{ $t('sessions.edit') }}</button>
+              <button class="text-status-info hover:text-blue-900 dark:hover:text-status-info mr-3" @click="showHistory(session)">{{ $t('sessions.history.view') }}</button>
+              <button class="text-status-info hover:text-blue-900 dark:hover:text-status-info mr-3" @click="editSession(session)">{{ $t('sessions.edit') }}</button>
               <button class="text-amber-600 hover:text-amber-900 dark:hover:text-amber-600 mr-3" @click="handleClear(session)">{{ $t('sessions.clear') }}</button>
-              <button class="text-red-600 hover:text-red-900 dark:hover:text-red-300" @click="handleDelete(session)">{{ $t('sessions.delete') }}</button>
+              <button class="text-status-danger hover:text-red-900 dark:hover:text-status-danger" @click="handleDelete(session)">{{ $t('sessions.delete') }}</button>
             </td>
           </tr>
         </tbody>
@@ -98,7 +98,7 @@
     content-style="max-height: 95vh;"
   >
     <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col max-h-[95vh] modal-card">
-      <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
         <div class="flex-1 min-w-0">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('sessions.modal_title') }}</h3>
           <p class="text-sm text-theme-subtle truncate mt-1">{{ currentSessionId }}</p>
@@ -137,8 +137,8 @@
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('sessions.capabilities') }}</label>
           <div class="flex gap-2">
-            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'global' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'global'">{{ $t('sessions.capabilities_global') }}</button>
-            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'custom' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'custom'">{{ $t('sessions.capabilities_custom') }}</button>
+            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'global' ? 'bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'global'">{{ $t('sessions.capabilities_global') }}</button>
+            <button type="button" class="px-3 py-2 rounded-lg text-sm" :class="capabilityMode === 'custom' ? 'bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]' : 'bg-gray-100 text-theme-body dark:bg-gray-700'" @click="capabilityMode = 'custom'">{{ $t('sessions.capabilities_custom') }}</button>
           </div>
           <p class="text-xs text-theme-subtle mt-2">{{ capabilityMode === 'global' ? $t('sessions.capabilities_global_hint') : $t('sessions.capabilities_custom_hint') }}</p>
           <div v-if="capabilityMode === 'custom'" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -171,17 +171,17 @@
             :height="350"
             :folding="false"
             :sticky-scroll="false"
-            class="border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden"
+            class="border border-control rounded-lg overflow-hidden"
           />
         </div>
       </div>
-      <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center">
+      <div class="px-6 py-4 border-t border-divider flex justify-between items-center">
         <div class="flex items-center space-x-2 text-sm text-theme-subtle">
           <span>{{ $t('sessions.message_count') }}: {{ messageCount }}</span>
         </div>
         <div class="flex space-x-3">
-          <button class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="editorVisible = false">{{ $t('sessions.modal_cancel') }}</button>
-          <button class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="saving" @click="handleSave">
+          <button class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="editorVisible = false">{{ $t('sessions.modal_cancel') }}</button>
+          <button class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="saving" @click="handleSave">
             <span v-if="saving">{{ $t('sessions.save') }}...</span>
             <span v-else>{{ $t('sessions.modal_save') }}</span>
           </button>
@@ -409,8 +409,8 @@ function getSessionTypeLabel(type: string): string {
 }
 
 function getSessionTypeColor(type: string): string {
-  if (type === 'dm') return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300'
-  if (type === 'gm') return 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300'
+  if (type === 'dm') return 'bg-status-info-soft text-blue-800 dark:text-blue-300'
+  if (type === 'gm') return 'bg-status-violet-soft text-purple-800 dark:text-purple-300'
   return 'bg-gray-100 text-theme-strong dark:bg-gray-700'
 }
 

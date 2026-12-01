@@ -6,13 +6,13 @@
     </div>
 
     <!-- Tabs -->
-    <div class="flex space-x-4 mb-6 border-b border-gray-200 dark:border-gray-700">
+    <div class="flex space-x-4 mb-6 border-b border-divider">
       <button
         v-for="tab in tabs"
         :key="tab.key"
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === tab.key ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === tab.key ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = tab.key"
       >
         {{ tab.label }}
@@ -40,7 +40,7 @@
         </div>
 
         <template v-else-if="storageInfo">
-          <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-5 mb-5">
+          <div class="rounded-xl border border-divider p-5 mb-5">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h5 class="text-base font-semibold text-theme-strong">{{ $t('settings.storage_instance_usage') }}</h5>
@@ -70,7 +70,7 @@
           <p class="text-sm text-theme-subtle mb-4">{{ $t('settings.storage_cleanup_hint') }}</p>
           <div class="space-y-3 mb-5">
             <div v-for="category in storageInfo.categories" :key="category.id"
-              class="rounded-xl border border-gray-200 dark:border-gray-700 p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:items-center">
+              class="rounded-xl border border-divider p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:items-center">
               <div class="flex-1 min-w-0">
                 <h5 class="font-semibold text-theme-strong">{{ $t('settings.storage_category_' + category.id) }}</h5>
                 <p class="text-sm text-theme-subtle mt-1">{{ $t('settings.storage_description_' + category.id) }}</p>
@@ -83,14 +83,14 @@
                 <p v-else class="text-xs text-theme-subtle mt-2">{{ $t('settings.storage_unavailable') }}</p>
               </div>
               <button type="button"
-                class="shrink-0 px-4 py-2 text-sm font-medium border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                class="shrink-0 px-4 py-2 text-sm font-medium border border-red-200 dark:border-red-900 text-status-danger rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
                 :disabled="!category.available || (category.id === 'message_archives' ? category.item_count === 0 : category.cleanable_count === 0) || cleaningCategory !== null"
                 @click="requestStorageCleanup(category)">
                 {{ $t(cleaningCategory === category.id ? 'settings.storage_cleaning' : 'settings.storage_clean') }}
               </button>
             </div>
           </div>
-          <details class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+          <details class="rounded-lg border border-divider p-4">
             <summary class="cursor-pointer text-sm font-semibold text-theme-body">{{ $t('settings.storage_details') }}</summary>
             <div class="mt-4 space-y-4">
               <!-- Data Path -->
@@ -143,14 +143,14 @@
                 </div>
                 <table v-else class="w-full text-sm">
                   <thead>
-                    <tr class="border-b border-gray-200 dark:border-gray-600">
+                    <tr class="border-b border-divider">
                       <th class="text-left py-2 text-theme-subtle font-medium">{{ $t('settings.storage_dir_name') }}</th>
                       <th class="text-right py-2 text-theme-subtle font-medium">{{ $t('settings.storage_dir_size') }}</th>
                       <th class="text-right py-2 text-theme-subtle font-medium">{{ $t('settings.storage_dir_files') }}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="dir in storageInfo.directories" :key="dir.name" class="border-b border-gray-100 dark:border-gray-700 last:border-0">
+                    <tr v-for="dir in storageInfo.directories" :key="dir.name" class="border-b border-divider-soft last:border-0">
                       <td class="py-2 font-mono text-theme-strong">{{ dir.name }}</td>
                       <td class="py-2 text-right text-theme-supporting">{{ formatBytes(dir.size_bytes) }}</td>
                       <td class="py-2 text-right text-theme-supporting">{{ dir.file_count }}</td>
@@ -170,7 +170,7 @@
         <div class="flex flex-wrap gap-3 mb-4">
           <button
             type="button"
-            class="px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="px-4 py-2 text-sm font-medium bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="backupLoading || backupChecking"
             @click="backupConfirmRef?.open()"
           >
@@ -221,7 +221,7 @@
               <div class="flex items-center gap-2 ml-4">
                 <button
                   type="button"
-                  class="px-2.5 py-1 text-xs font-medium text-green-600 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  class="px-2.5 py-1 text-xs font-medium text-status-success hover:bg-green-50 dark:hover:bg-green-900/20 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   :disabled="restoreLoading"
                   @click="openListConfirm('restore', backup.filename)"
                 >
@@ -229,14 +229,14 @@
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                  class="px-2.5 py-1 text-xs font-medium text-status-info hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
                   @click="handleDownloadBackup(backup.filename)"
                 >
                   {{ $t('settings.backup_download') }}
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
+                  class="px-2.5 py-1 text-xs font-medium text-status-danger hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
                   @click="openListConfirm('delete', backup.filename)"
                 >
                   {{ $t('settings.backup_delete') }}
@@ -272,7 +272,7 @@
         <p class="text-sm text-theme-subtle mb-4">{{ $t('settings.token_desc') }}</p>
         <button
           type="button"
-          class="px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+          class="px-4 py-2 text-sm font-medium bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors"
           @click="openChangeTokenModal()"
         >
           {{ $t('settings.token_submit') }}
@@ -311,7 +311,7 @@
             class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
             :class="sidebarGroupStyle === option.value
               ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-              : 'border-gray-300 dark:border-gray-600 hover:border-blue-400'"
+              : 'border-control hover:border-blue-400 dark:hover:border-control'"
           >
             <input
               v-model="sidebarGroupStyle"
@@ -352,7 +352,7 @@
             <label class="block text-sm font-medium text-theme-body mb-2">
               {{ $t('settings.custom_css') }}
             </label>
-            <div class="border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden" style="height: 300px;">
+            <div class="border border-control rounded-lg overflow-hidden" style="height: 300px;">
               <MonacoEditor
                 v-model="customCSS"
                 language="css"
@@ -365,7 +365,7 @@
             <label class="block text-sm font-medium text-theme-body mb-2">
               {{ $t('settings.custom_js') }}
             </label>
-            <div class="border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden" style="height: 300px;">
+            <div class="border border-control rounded-lg overflow-hidden" style="height: 300px;">
               <MonacoEditor
                 v-model="customJS"
                 language="javascript"
@@ -379,7 +379,7 @@
       <div class="flex justify-end">
         <button
           type="button"
-          class="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          class="px-6 py-2 bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           :disabled="saving"
           @click="handleSave"
         >
@@ -413,7 +413,7 @@
             <a
               href="https://github.com/KiraAI-Dev/KiraAI"
               target="_blank"
-              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              class="text-sm font-medium text-status-info hover:underline"
             >
               GitHub
             </a>
@@ -423,7 +423,7 @@
             <a
               :href="$t('header.docs_url')"
               target="_blank"
-              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              class="text-sm font-medium text-status-info hover:underline"
             >
               {{ $t('header.docs_url') }}
             </a>
@@ -441,7 +441,7 @@
             <a
               href="https://discord.gg/mRNmVmFHn3"
               target="_blank"
-              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              class="text-sm font-medium text-status-info hover:underline"
             >
               KiraAI
             </a>
@@ -479,8 +479,8 @@
           {{ $t('settings.storage_preview_loading') }}
         </p>
         <div v-else-if="archivePreviewFailed" class="flex items-center gap-3 text-sm">
-          <span class="text-red-600 dark:text-red-400">{{ $t('settings.storage_load_failed') }}</span>
-          <button type="button" class="text-blue-600 dark:text-blue-400" @click="refreshArchivePreview">{{ $t('settings.storage_refresh') }}</button>
+          <span class="text-status-danger">{{ $t('settings.storage_load_failed') }}</span>
+          <button type="button" class="text-status-info" @click="refreshArchivePreview">{{ $t('settings.storage_refresh') }}</button>
         </div>
         <p v-else class="text-sm text-theme-supporting" aria-live="polite">
           {{ $t('settings.storage_cleanable', { size: formatBytes(selectedStorageCategory.cleanable_bytes), count: selectedStorageCategory.cleanable_count }) }}
@@ -540,15 +540,15 @@
             reselect-fallback="点击或拖拽可重新选择文件"
           />
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
+        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
           <button
-            class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             @click="restoreModalVisible = false"
           >
             {{ $t('settings.backup_confirm_cancel') }}
           </button>
           <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="!restoreFile || restoreLoading"
             @click="handleRestore"
           >

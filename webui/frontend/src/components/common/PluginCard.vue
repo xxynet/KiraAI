@@ -1,7 +1,7 @@
 <template>
   <div
-    class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col"
-    :class="[error ? 'ring-1 ring-red-300 dark:ring-red-700' : '', 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500']"
+    class="glass-card rounded-lg shadow p-4 flex flex-col"
+    :class="[error ? 'ring-1 ring-red-300 dark:ring-red-700' : '', 'cursor-pointer focus:outline-none']"
     role="button"
     tabindex="0"
     @click="onCardClick"
@@ -17,7 +17,7 @@
           <div class="text-base font-semibold text-theme-high truncate">{{ name || id }}</div>
           <div v-if="version || author" class="mt-1 text-xs text-theme-subtle">
             {{ version ? `v${version}` : '' }}{{ version && author ? ' · ' : '' }}{{ author || '' }}
-            <span v-if="hasUpdate" class="ml-2 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-green-50 text-green-600 dark:bg-green-900/30 dark:text-green-400">
+            <span v-if="hasUpdate" class="ml-2 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-green-50 text-status-success dark:bg-green-900/30">
               {{ $t('plugin.update_available') }}
             </span>
           </div>
@@ -26,17 +26,17 @@
           </div>
           <div v-if="status === 'installing'" class="mt-2 flex items-center gap-1.5 text-xs">
             <IconSpinner class="animate-spin h-3.5 w-3.5 text-yellow-500" />
-            <span class="text-yellow-600 dark:text-yellow-400">{{ $t('plugin.status_installing') }}</span>
+            <span class="text-status-warning">{{ $t('plugin.status_installing') }}</span>
           </div>
           <div v-else-if="status === 'loading'" class="mt-2 flex items-center gap-1.5 text-xs">
             <IconSpinner class="animate-spin h-3.5 w-3.5 text-blue-500" />
-            <span class="text-blue-600 dark:text-blue-400">{{ $t('plugin.status_loading') }}</span>
+            <span class="text-status-info">{{ $t('plugin.status_loading') }}</span>
           </div>
           <div v-else-if="status === 'pending'" class="mt-2 flex items-center gap-1.5 text-xs">
             <span class="inline-block h-2 w-2 rounded-full bg-gray-400"></span>
             <span class="text-theme-subtle">{{ $t('plugin.status_pending') }}</span>
           </div>
-          <div v-if="error" class="mt-2 min-w-0 flex items-start gap-1.5 rounded-md bg-red-50 dark:bg-red-900/20 px-2 py-1.5 text-xs text-red-600 dark:text-red-400 overflow-hidden">
+          <div v-if="error" class="mt-2 min-w-0 flex items-start gap-1.5 rounded-md bg-red-50 dark:bg-red-900/20 px-2 py-1.5 text-xs text-status-danger overflow-hidden">
             <IconInfo class="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
             <span class="min-w-0 break-all line-clamp-6">{{ error }}</span>
           </div>
@@ -73,7 +73,7 @@
       <span
         v-for="tag in tags"
         :key="tag"
-        class="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400"
+        class="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-status-info dark:bg-blue-900/30"
       >
         {{ tag }}
       </span>
@@ -87,8 +87,8 @@
           type="button"
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="updating
-            ? 'border-gray-200 text-theme-faint cursor-wait dark:border-gray-700'
-            : 'border-green-300 text-green-600 hover:bg-green-50 dark:border-green-600 dark:text-green-400 dark:hover:bg-green-900/30'"
+            ? 'border-divider text-theme-faint cursor-wait'
+            : 'border-green-300 text-status-success hover:bg-green-50 dark:border-green-600 dark:hover:bg-green-900/30'"
           :disabled="updating"
           @click.stop="!updating && emit('update')"
         >
@@ -101,7 +101,7 @@
         <button
           v-if="!error"
           type="button"
-          class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
+          class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
           @click.stop="emit('configure')"
         >
           {{ $t('plugin.configure') }}
@@ -111,8 +111,8 @@
           type="button"
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="reloading
-            ? 'border-gray-200 text-theme-faint cursor-wait dark:border-gray-700'
-            : 'border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800'"
+            ? 'border-divider text-theme-faint cursor-wait'
+            : 'border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800'"
           :disabled="reloading || operationsBusy"
           @click.stop="!reloading && !operationsBusy && emit('reload')"
         >
@@ -126,8 +126,8 @@
           type="button"
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="uninstallable
-            ? 'border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30'
-            : 'border-gray-200 text-theme-faint cursor-not-allowed dark:border-gray-700'"
+            ? 'border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30'
+            : 'border-divider text-theme-faint cursor-not-allowed'"
           :disabled="!uninstallable || operationsBusy"
           @click.stop="uninstallable && !operationsBusy && emit('uninstall')"
         >
@@ -141,8 +141,8 @@
           type="button"
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="updating
-            ? 'border-gray-200 text-theme-faint cursor-wait dark:border-gray-700'
-            : 'border-green-300 text-green-600 hover:bg-green-50 dark:border-green-600 dark:text-green-400 dark:hover:bg-green-900/30'"
+            ? 'border-divider text-theme-faint cursor-wait'
+            : 'border-green-300 text-status-success hover:bg-green-50 dark:border-green-600 dark:hover:bg-green-900/30'"
           :disabled="updating"
           @click.stop="!updating && emit('update')"
         >
@@ -157,8 +157,8 @@
           type="button"
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="installed
-            ? 'border-gray-200 text-theme-faint cursor-default dark:border-gray-700'
-            : 'border-blue-300 text-blue-600 hover:bg-blue-50 dark:border-blue-600 dark:text-blue-400 dark:hover:bg-blue-900/30'"
+            ? 'border-divider text-theme-faint cursor-default'
+            : 'border-blue-300 text-status-info hover:bg-blue-50 dark:border-blue-600 dark:hover:bg-blue-900/30'"
           :disabled="installed || installing"
           @click.stop="!installed && !installing && emit('install')"
         >

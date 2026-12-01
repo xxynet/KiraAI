@@ -6,7 +6,7 @@
         {{ $t('pages.adapter.title') }}
       </h3>
       <button
-        class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center"
+        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
         @click="openCreateDialog"
       >
         <IconPlus class="w-5 h-5 mr-2" />
@@ -27,7 +27,7 @@
       <div
         v-for="adapter in adapters"
         :key="adapter.id"
-        class="bg-white dark:bg-gray-900 rounded-lg shadow p-5 flex flex-col justify-between"
+        class="glass-card rounded-lg shadow p-5 flex flex-col justify-between"
       >
         <div class="flex items-start justify-between mb-4">
           <div class="min-w-0 flex-1">
@@ -36,7 +36,7 @@
               <span
                 class="px-2 py-0.5 text-xs rounded-full flex-shrink-0"
                 :class="adapter.status === 'active'
-                  ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                  ? 'bg-status-success-soft text-green-800 dark:text-green-200'
                   : 'bg-gray-100 text-theme-strong dark:bg-gray-700'"
               >
                 {{ $t(`adapter.${adapter.status}`) }}
@@ -64,13 +64,13 @@
         </p>
         <div class="flex justify-end space-x-3 mt-4">
           <button
-            class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
+            class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
             @click="openEditDialog(adapter)"
           >
             {{ $t('adapter.edit') }}
           </button>
           <button
-            class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+            class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
             @click="handleDelete(adapter.id)"
           >
             {{ $t('adapter.delete') }}
@@ -82,7 +82,7 @@
     <!-- Create/Edit Modal -->
     <Modal v-model="dialogVisible" content-class="max-w-md">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">
             {{ editMode ? $t('adapter.edit_title') : $t('adapter.add') }}
           </h3>
@@ -146,7 +146,7 @@
                 <button
                   v-if="['idle', 'expired', 'denied', 'error'].includes(qrLoginStatus)"
                   type="button"
-                  class="shrink-0 rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+                  class="shrink-0 rounded-md bg-[var(--color-button-primary-bg)] px-3 py-1.5 text-sm text-[var(--color-button-primary-text)] transition-colors hover:bg-[var(--color-button-primary-hover-bg)] disabled:opacity-50"
                   :disabled="qrLoginLoading"
                   @click="startQRCodeLogin"
                 >
@@ -167,13 +167,13 @@
                 />
                 <p
                   class="mt-2 text-center text-sm"
-                  :class="qrLoginStatus === 'confirmed' ? 'text-green-600 dark:text-green-400' : 'text-theme-subtle'"
+                  :class="qrLoginStatus === 'confirmed' ? 'text-status-success' : 'text-theme-subtle'"
                 >
                   {{ qrLoginStatusText }}
                 </p>
               </div>
 
-              <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-red-600 dark:text-red-400">
+              <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-status-danger">
                 {{ te(qrLoginMessage) ? t(qrLoginMessage) : qrLoginMessage }}
               </p>
             </div>
@@ -181,15 +181,15 @@
             <ConfigForm ref="configFormRef" v-model="form.config" :schema="adapterSchema" />
           </div>
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
+        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
           <button
-            class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             @click="dialogVisible = false"
           >
             {{ $t('adapter.modal_cancel') }}
           </button>
           <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
+            class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50"
             :disabled="saving"
             @click="handleSave"
           >

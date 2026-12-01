@@ -2,7 +2,7 @@
   <section ref="editorRef" class="space-y-3" aria-labelledby="sidebar-layout-title" @dragstart.prevent>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h4 id="sidebar-layout-title" class="text-sm font-medium text-theme-body">{{ $t('settings.sidebar_layout_title') }}</h4>
-      <button type="button" class="text-sm text-blue-600 dark:text-blue-400 hover:underline" @click="resetLayout">
+      <button type="button" class="text-sm text-status-info hover:underline" @click="resetLayout">
         {{ $t('settings.sidebar_layout_reset') }}
       </button>
     </div>
@@ -13,7 +13,7 @@
         :aria-label="$t('settings.sidebar_layout_group_name')" :placeholder="$t('settings.sidebar_layout_group_name')"
         @keydown="handleNewGroupKeydown"
       />
-      <button type="button" class="px-3 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!newGroupName.trim()" @click="addGroup">
+      <button type="button" class="px-3 py-2 text-sm rounded-lg bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover-bg)] disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!newGroupName.trim()" @click="addGroup">
         {{ $t('settings.sidebar_layout_add_group') }}
       </button>
     </div>
@@ -22,7 +22,7 @@
         <div
           v-if="entry.type === 'group' && (index === 0 || visibleEntries[index - 1]?.type === 'item')"
           data-sidebar-ungrouped-drop
-          class="p-3 border border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-xs text-center text-theme-subtle"
+          class="p-3 border border-dashed border-control rounded-lg text-xs text-center text-theme-subtle"
           :class="{ 'bg-blue-50 dark:bg-blue-900/20': dragged?.type === 'item' }"
         >{{ $t('settings.sidebar_layout_drop_top_level') }}</div>
         <SidebarLayoutItem
@@ -34,7 +34,7 @@
           @drag="startDrag($event, { type: 'item', id: entry.id })"
           @visibility="toggleHidden(entry.id)"
         />
-        <div v-else-if="entry.type === 'group'" :data-sidebar-group="entry.id" class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-white dark:bg-gray-900" :class="{ 'opacity-60': hiddenItems.includes(entry.id) }">
+        <div v-else-if="entry.type === 'group'" :data-sidebar-group="entry.id" class="border border-divider rounded-lg overflow-hidden bg-white dark:bg-gray-900" :class="{ 'opacity-60': hiddenItems.includes(entry.id) }">
           <div
             class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800"
           >
@@ -89,13 +89,13 @@
       <div
         v-if="!hasGroups"
         data-sidebar-ungrouped-drop
-        class="p-3 border border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-xs text-center text-theme-subtle"
+        class="p-3 border border-dashed border-control rounded-lg text-xs text-center text-theme-subtle"
         :class="{ 'bg-blue-50 dark:bg-blue-900/20': dragged?.type === 'item' }"
       >{{ $t('settings.sidebar_layout_drop_top_level') }}</div>
       <div
         v-else
         data-sidebar-group-end
-        class="p-3 border border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-xs text-center text-theme-subtle"
+        class="p-3 border border-dashed border-control rounded-lg text-xs text-center text-theme-subtle"
         :class="{ 'bg-blue-50 dark:bg-blue-900/20': dragged?.type === 'group' }"
       >{{ $t('settings.sidebar_layout_drop_group_end') }}</div>
     </div>

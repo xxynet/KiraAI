@@ -20,24 +20,24 @@
       <div class="flex flex-wrap items-center gap-3 pr-8 text-sm">
         <span class="font-medium text-theme-strong">{{ $t('plugin.task_queue_title') }}</span>
         <span class="text-theme-supporting" role="status">{{ $t('plugin.task_queue_summary', taskQueueSummary) }}</span>
-        <button type="button" class="text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400" :disabled="refreshingPluginTasks" @click="refreshPluginTasks">{{ $t('common.refresh') }}</button>
-        <button v-if="retryablePluginTasks.length" type="button" class="text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400" :disabled="enqueueingUpdates" @click="retryFailedTasks">{{ $t('plugin.update_retry_failed') }}</button>
+        <button type="button" class="text-status-info hover:underline disabled:opacity-50" :disabled="refreshingPluginTasks" @click="refreshPluginTasks">{{ $t('common.refresh') }}</button>
+        <button v-if="retryablePluginTasks.length" type="button" class="text-status-info hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryFailedTasks">{{ $t('plugin.update_retry_failed') }}</button>
       </div>
-      <p v-if="taskQueueLoadError" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ $t('plugin.task_queue_status_failed') }}</p>
+      <p v-if="taskQueueLoadError" class="mt-2 text-sm text-status-danger">{{ $t('plugin.task_queue_status_failed') }}</p>
       <p v-if="pluginOperationsBusy" class="mt-2 text-xs text-theme-subtle">{{ $t('plugin.task_queue_busy') }}</p>
       <details v-if="pluginTasks.length" class="mt-3" :open="pluginOperationsBusy">
         <summary class="cursor-pointer text-sm text-theme-body">{{ $t('plugin.task_queue_details') }}</summary>
         <ul class="mt-2 max-h-64 space-y-2 overflow-y-auto">
           <li v-for="task in pluginTasks" :key="task.task_id" class="rounded-md bg-white p-3 text-sm dark:bg-gray-900">
             <div class="flex items-center gap-2">
-              <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-blue-600" />
+              <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-status-info" />
               <span class="min-w-0 flex-1 break-words text-theme-strong">{{ $t('plugin.task_operation_' + task.operation) }} · {{ pluginTaskName(task) }}</span>
               <span class="shrink-0 text-theme-subtle">{{ taskStageLabel(task.stage) }}</span>
-              <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-blue-600 hover:underline dark:text-blue-400" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
-              <button v-if="task.status === 'queued' || (task.status === 'running' && task.operation === 'install' && task.stage !== 'loading')" type="button" class="shrink-0 text-red-600 hover:underline dark:text-red-400" @click="cancelQueuedTask(task)">{{ $t('plugin.cancel') }}</button>
-              <button v-if="retryablePluginTasks.some(item => item.task_id === task.task_id)" type="button" class="shrink-0 text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400" :disabled="enqueueingUpdates" @click="retryPluginTasks([task])">{{ $t('plugin.update_retry') }}</button>
+              <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-status-info hover:underline" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
+              <button v-if="task.status === 'queued' || (task.status === 'running' && task.operation === 'install' && task.stage !== 'loading')" type="button" class="shrink-0 text-status-danger hover:underline" @click="cancelQueuedTask(task)">{{ $t('plugin.cancel') }}</button>
+              <button v-if="retryablePluginTasks.some(item => item.task_id === task.task_id)" type="button" class="shrink-0 text-status-info hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryPluginTasks([task])">{{ $t('plugin.update_retry') }}</button>
             </div>
-            <p v-if="task.error" class="mt-1 break-words text-red-600 dark:text-red-400">{{ task.error }}</p>
+            <p v-if="task.error" class="mt-1 break-words text-status-danger">{{ task.error }}</p>
             <p v-if="task.status === 'failed' && task.source === 'upload'" class="mt-1 text-theme-subtle">{{ $t('plugin.task_upload_retry') }}</p>
             <p v-for="(warning, index) in task.warnings" :key="index" class="mt-1 break-words text-amber-700 dark:text-amber-400">{{ warning }}</p>
           </li>
@@ -46,11 +46,11 @@
     </div>
 
     <!-- Custom Tabs -->
-    <div class="flex flex-wrap gap-x-4 mb-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="flex flex-wrap gap-x-4 mb-4 border-b border-divider">
       <button
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === 'plugins' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === 'plugins' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = 'plugins'"
       >
         {{ $t('plugin.plugins') }}
@@ -58,7 +58,7 @@
       <button
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === 'pluginStore' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === 'pluginStore' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = 'pluginStore'"
       >
         {{ $t('pluginStore.title') }}
@@ -66,7 +66,7 @@
       <button
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === 'mcp' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === 'mcp' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = 'mcp'"
       >
         {{ $t('plugin.tab_mcp') }}
@@ -74,7 +74,7 @@
       <button
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === 'skills' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === 'skills' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = 'skills'"
       >
         {{ $t('plugin.skills') }}
@@ -82,7 +82,7 @@
       <button
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === 'subagents' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === 'subagents' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = 'subagents'"
       >
         {{ $t('plugin.tab_subagents') }}
@@ -90,7 +90,7 @@
       <button
         type="button"
         class="px-3 py-2 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-        :class="activeTab === 'scope' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+        :class="activeTab === 'scope' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
         @click="activeTab = 'scope'"
       >
         {{ $t('plugin.scope') }}
@@ -102,7 +102,7 @@
       <div class="flex flex-wrap items-center gap-2 mb-4">
         <button
           type="button"
-          class="inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="inline-flex items-center px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           :disabled="installing"
           @click="openInstallDialog"
         >
@@ -111,7 +111,7 @@
         </button>
         <button
           type="button"
-          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           :disabled="refreshingPlugins"
           @click="refreshPlugins"
         >
@@ -121,7 +121,7 @@
         <button
           v-if="availableUpdateItems.length"
           type="button"
-          class="inline-flex items-center rounded-md border border-green-300 px-3 py-1.5 text-xs font-medium text-green-600 hover:bg-green-50 disabled:opacity-50 dark:border-green-600 dark:text-green-400 dark:hover:bg-green-900/30"
+          class="inline-flex items-center rounded-md border border-green-300 px-3 py-1.5 text-xs font-medium text-status-success hover:bg-green-50 disabled:opacity-50 dark:border-green-600 dark:hover:bg-green-900/30"
           :disabled="enqueueingUpdates"
           @click="openBatchUpdate"
         >
@@ -201,7 +201,7 @@
       <div class="flex flex-wrap items-center gap-2 mb-4">
         <button
           type="button"
-          class="inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="inline-flex items-center px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           @click="openMcpCreate"
         >
           <span class="mr-1">+</span>
@@ -227,7 +227,7 @@
         <div
           v-for="server in mcpServers"
           :key="server.id"
-          class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow hover:shadow-md"
+          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow"
           @click="openMcpTools(server)"
         >
           <div class="flex items-start justify-between mb-3">
@@ -256,14 +256,14 @@
           <div class="mt-4 flex items-center justify-end space-x-3 mt-auto">
             <button
               type="button"
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
               @click.stop="openMcpEdit(server)"
             >
               {{ $t('plugin.mcp_edit') }}
             </button>
             <button
               type="button"
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
               @click.stop="handleDeleteMcp(server.id)"
             >
               {{ $t('plugin.mcp_delete') }}
@@ -278,7 +278,7 @@
       <div class="flex flex-wrap items-center gap-2 mb-4">
         <button
           type="button"
-          class="inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors mr-2"
+          class="inline-flex items-center px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors mr-2"
           @click="openSkillsUploadDialog"
         >
           <IconUpload class="w-4 h-4 mr-1" />
@@ -286,7 +286,7 @@
         </button>
         <button
           type="button"
-          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           @click="refreshSkillList"
         >
           <IconRefresh class="w-4 h-4 mr-1" />
@@ -312,7 +312,7 @@
         <div
           v-for="skill in skills"
           :key="skill.id"
-          class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none"
           role="button"
           tabindex="0"
           :aria-label="$t('plugin.skills_preview_label', { name: skill.name })"
@@ -341,7 +341,7 @@
               <div class="flex items-center justify-end space-x-3">
               <button
                 type="button"
-                class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
+                class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                 :title="$t('plugin.skills_export')"
                 @click.stop="handleExportSkill(skill)"
               >
@@ -349,7 +349,7 @@
               </button>
               <button
                 type="button"
-                class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+                class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
                 :title="$t('plugin.skills_delete')"
                 @click.stop="handleDeleteSkill(skill)"
               >
@@ -386,31 +386,31 @@
         <template v-for="(resources, type) in scopeResources" :key="type">
           <div v-if="resources.length > 0" class="mb-6">
             <h4 class="text-sm font-semibold text-theme-body mb-3">{{ $t(scopeSectionLabels[type]) }}</h4>
-            <div v-for="resource in resources" :key="resource.id" class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 mb-3">
+            <div v-for="resource in resources" :key="resource.id" class="glass-card rounded-lg shadow p-4 mb-3">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-sm font-medium text-theme-strong">{{ resource.name }}</span>
                 <div class="flex items-center space-x-0.5 flex-shrink-0">
                   <button
                     type="button"
                     class="px-2.5 py-1 text-xs rounded-l-md border transition-colors"
-                    :class="resource.mode === 'global' ? 'bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 border-green-300 dark:border-green-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'"
+                    :class="resource.mode === 'global' ? 'bg-status-success-soft text-green-700 dark:text-green-300 border-green-300 dark:border-green-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
                     @click="onScopeModeChange(resource, 'global')"
                   >{{ $t('plugin.scope_global') }}</button>
                   <button
                     type="button"
                     class="px-2.5 py-1 text-xs border-t border-b transition-colors"
-                    :class="resource.mode === 'allow' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'"
+                    :class="resource.mode === 'allow' ? 'bg-status-info-soft text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
                     @click="onScopeModeChange(resource, 'allow')"
                   >{{ $t('plugin.scope_mode_allow') }}</button>
                   <button
                     type="button"
                     class="px-2.5 py-1 text-xs rounded-r-md border transition-colors"
-                    :class="resource.mode === 'deny' ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 border-red-300 dark:border-red-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'"
+                    :class="resource.mode === 'deny' ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 border-red-300 dark:border-red-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
                     @click="onScopeModeChange(resource, 'deny')"
                   >{{ $t('plugin.scope_mode_deny') }}</button>
                 </div>
               </div>
-              <div v-if="resource.mode !== 'global'" class="mt-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+              <div v-if="resource.mode !== 'global'" class="mt-2 pt-2 border-t border-divider-soft">
                 <p class="text-xs text-theme-faint mb-1.5">
                   {{ resource.mode === 'allow' ? $t('plugin.scope_mode_allow_hint') : $t('plugin.scope_mode_deny_hint') }}
                 </p>
@@ -437,7 +437,7 @@
         <div class="flex justify-end">
           <button
             type="button"
-            class="px-5 py-2 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white rounded-lg text-sm font-medium transition-colors"
+            class="px-5 py-2 bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] dark:bg-[var(--color-button-primary-bright-bg)] dark:hover:bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg text-sm font-medium transition-colors"
             :disabled="savingScope"
             @click="saveScope"
           >
@@ -453,7 +453,7 @@
       <div class="flex flex-wrap items-center gap-2 mb-4">
         <button
           type="button"
-          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           @click="openSourceManage"
         >
           <IconCog class="w-4 h-4 mr-1" />
@@ -462,7 +462,7 @@
         <button
           v-if="currentStoreSource"
           type="button"
-          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           :disabled="storeLoading"
           @click="() => fetchStorePlugins(true)"
         >
@@ -505,7 +505,7 @@
           <p class="text-red-500">{{ storeError }}</p>
           <button
             type="button"
-            class="mt-3 px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            class="mt-3 px-4 py-2 border border-control rounded-md text-sm text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             @click="() => fetchStorePlugins()"
           >
             {{ $t('common.refresh') }}
@@ -520,7 +520,7 @@
           <p class="text-theme-subtle mb-3">{{ $t('pluginStore.no_sources') }}</p>
           <button
             type="button"
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors"
+            class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors"
             @click="openSourceManage"
           >
             {{ $t('pluginStore.add_source') }}
@@ -530,7 +530,7 @@
 
       <!-- Loading -->
       <div v-else-if="storeLoading" class="flex justify-center items-center py-12">
-        <IconSpinner class="animate-spin h-8 w-8 text-blue-600 dark:text-blue-400" />
+        <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
       </div>
 
       <!-- No Plugins Available -->
@@ -581,7 +581,7 @@
       <nav v-if="filteredStorePlugins.length > STORE_PAGE_SIZE" :aria-label="$t('pluginStore.pagination_label')" class="mt-6 flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
-          class="px-3 py-1.5 text-sm font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-800"
+          class="px-3 py-1.5 text-sm font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
           :disabled="storePage === 1"
           @click="storePage--"
         >
@@ -593,8 +593,8 @@
             type="button"
             class="min-w-8 px-2 py-1.5 text-sm font-medium rounded-md border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
             :class="page === storePage
-              ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500'
-              : 'border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800'"
+              ? 'border-[var(--color-button-primary-bg)] bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] dark:border-[var(--color-button-primary-bright-bg)] dark:bg-[var(--color-button-primary-bright-bg)]'
+              : 'border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800'"
             :aria-label="$t('pluginStore.pagination_page', { page })"
             :aria-current="page === storePage ? 'page' : undefined"
             @click="storePage = page"
@@ -605,7 +605,7 @@
         </template>
         <button
           type="button"
-          class="px-3 py-1.5 text-sm font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-800"
+          class="px-3 py-1.5 text-sm font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800"
           :disabled="storePage === storeTotalPages"
           @click="storePage++"
         >
@@ -616,7 +616,7 @@
       <!-- Plugin Sources Management Modal -->
       <Modal v-model="sourceManageVisible" content-class="max-w-lg">
         <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-          <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+          <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
             <h3 class="text-lg font-semibold text-theme-strong">{{ $t('pluginStore.source_manage') }}</h3>
             <button type="button" class="text-theme-faint text-theme-faint-hover" @click="sourceManageVisible = false">
               <IconClose class="w-6 h-6" />
@@ -633,7 +633,7 @@
                 class="flex items-center justify-between p-3 rounded-lg border transition-colors"
                 :class="currentStoreSource && currentStoreSource.id === src.id
                   ? 'border-blue-300 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20'
-                  : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800'"
+                  : 'border-divider bg-gray-50 dark:bg-gray-800'"
               >
                 <div class="flex-1 min-w-0 mr-3">
                   <div class="text-sm font-medium text-theme-high">{{ src.name }}</div>
@@ -643,20 +643,20 @@
                   <button
                     v-if="!currentStoreSource || currentStoreSource.id !== src.id"
                     type="button"
-                    class="px-2.5 py-1 text-xs font-medium rounded-md border border-blue-300 text-blue-600 hover:bg-blue-50 dark:border-blue-600 dark:text-blue-400 dark:hover:bg-blue-900/30 transition-colors"
+                    class="px-2.5 py-1 text-xs font-medium rounded-md border border-blue-300 text-status-info hover:bg-blue-50 dark:border-blue-600 dark:hover:bg-blue-900/30 transition-colors"
                     @click="switchToSource(src)"
                   >
                     {{ $t('pluginStore.switch_source') }}
                   </button>
                   <span
                     v-else
-                    class="px-2.5 py-1 text-xs font-medium rounded-md bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                    class="px-2.5 py-1 text-xs font-medium rounded-md bg-status-info-soft text-blue-700 dark:text-blue-300"
                   >
                     {{ $t('pluginStore.current_source') }}
                   </span>
                   <button
                     type="button"
-                    class="px-2.5 py-1 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+                    class="px-2.5 py-1 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
                     @click="removeSource(pluginSources.indexOf(src))"
                   >
                     {{ $t('pluginStore.remove_source') }}
@@ -669,7 +669,7 @@
             </div>
 
             <!-- Add New Source Form -->
-            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+            <div class="border-t border-divider pt-4">
               <div class="mb-3">
                 <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_name') }}</label>
                 <UiInput
@@ -690,17 +690,17 @@
               </div>
             </div>
           </div>
-          <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
+          <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
             <button
               type="button"
-              class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+              class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
               @click="sourceManageVisible = false"
             >
               {{ $t('pluginStore.cancel') }}
             </button>
             <button
               type="button"
-              class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               :disabled="!newSourceName.trim() || !newSourceUrl.trim()"
               @click="addNewSource"
             >
@@ -713,7 +713,7 @@
 
     <Modal v-model="storeInstallVisible" content-class="max-w-lg">
       <div v-if="storeInstallTarget" class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex items-start justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('pluginStore.install_details_title') }}</h3>
           <button type="button" class="text-theme-faint text-theme-faint-hover" @click="storeInstallVisible = false"><IconClose class="w-6 h-6" /></button>
         </div>
@@ -729,26 +729,26 @@
           </div>
           <p v-if="storeInstallTarget.description" class="whitespace-pre-wrap text-sm leading-6 text-theme-supporting">{{ localize(storeInstallTarget, 'description', storeInstallTarget.description) }}</p>
           <div v-if="storeInstallTarget.tags?.length" class="flex flex-wrap gap-1.5">
-            <span v-for="tag in storeInstallTarget.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-600 dark:bg-blue-900/30 dark:text-blue-400">{{ tag }}</span>
+            <span v-for="tag in storeInstallTarget.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
           </div>
           <dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><dt class="text-theme-subtle">{{ $t('plugin.plugin_id') }}</dt><dd class="mt-1 font-mono break-all text-theme-high">{{ storeInstallTarget.id }}</dd></div>
-            <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300">{{ storeInstallRepo }}</a></dd></div>
+            <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-status-info hover:text-blue-700 dark:hover:text-status-info hover:underline">{{ storeInstallRepo }}</a></dd></div>
           </dl>
-          <div v-if="storeInstallTask" class="rounded-md border border-gray-200 p-3 text-sm dark:border-gray-700">
-            <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-blue-600" /><span>{{ storeInstallStageLabel }}</span></div>
-            <p v-if="storeInstallTask.error" class="mt-2 break-words text-red-600 dark:text-red-400">{{ storeInstallTask.error }}</p>
+          <div v-if="storeInstallTask" class="rounded-md border border-divider p-3 text-sm">
+            <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-status-info" /><span>{{ storeInstallStageLabel }}</span></div>
+            <p v-if="storeInstallTask.error" class="mt-2 break-words text-status-danger">{{ storeInstallTask.error }}</p>
           </div>
         </div>
-        <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
+        <div class="flex justify-end gap-3 border-t border-divider px-6 py-4">
           <template v-if="storeInstallPending">
-            <button type="button" class="px-4 py-2 border border-red-300 text-red-600 rounded-lg hover:bg-red-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50" :disabled="storeInstallTask?.stage === 'loading'" @click="cancelStoreInstall">{{ $t('pluginStore.install_cancel') }}</button>
-            <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" @click="storeInstallVisible = false">{{ $t('pluginStore.install_silent') }}</button>
+            <button type="button" class="px-4 py-2 border border-red-300 text-status-danger rounded-lg hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50" :disabled="storeInstallTask?.stage === 'loading'" @click="cancelStoreInstall">{{ $t('pluginStore.install_cancel') }}</button>
+            <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('pluginStore.install_silent') }}</button>
           </template>
-          <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
+          <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
           <template v-else>
-            <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
-            <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
+            <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
+            <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
           </template>
         </div>
       </div>
@@ -757,17 +757,17 @@
     <!-- Install Plugin Dialog -->
     <Modal v-model="installDialogVisible" content-class="max-w-md">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.install_add') }}</h3>
           <button type="button" class="text-theme-faint text-theme-faint-hover" @click="installDialogVisible = false">
             <IconClose class="w-6 h-6" />
           </button>
         </div>
-        <div class="flex border-b border-gray-200 dark:border-gray-700 px-6">
+        <div class="flex border-b border-divider px-6">
           <button
             type="button"
             class="px-4 py-3 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-            :class="installTab === 'github' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+            :class="installTab === 'github' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
             @click="installTab = 'github'"
           >
             GitHub
@@ -775,7 +775,7 @@
           <button
             type="button"
             class="px-4 py-3 text-sm font-medium border-b-2 focus:outline-none transition-colors duration-150"
-            :class="installTab === 'upload' ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+            :class="installTab === 'upload' ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
             @click="installTab = 'upload'"
           >
             {{ $t('plugin.upload_zip') }}
@@ -822,9 +822,9 @@
             />
           </div>
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="installDialogVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="installing" @click="handleInstall">{{ $t('plugin.install') }}</button>
+        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="installDialogVisible = false">{{ $t('plugin.cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="installing" @click="handleInstall">{{ $t('plugin.install') }}</button>
         </div>
       </div>
     </Modal>
@@ -832,7 +832,7 @@
     <!-- Update Plugin Dialog -->
     <Modal v-model="updateDialogVisible" content-class="max-w-md">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.update') }}</h3>
           <button type="button" class="text-theme-faint text-theme-faint-hover" @click="updateDialogVisible = false">
             <IconClose class="w-6 h-6" />
@@ -875,8 +875,8 @@
             />
           </div>
         </div>
-        <div class="flex justify-end px-6 py-4 border-t border-gray-200 dark:border-gray-700">
-          <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="updateDialogVisible = false">{{ $t('plugin.cancel') }}</button>
+        <div class="flex justify-end px-6 py-4 border-t border-divider">
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="updateDialogVisible = false">{{ $t('plugin.cancel') }}</button>
           <button type="button" class="px-4 py-2 ml-2 bg-green-600 dark:bg-green-700 text-white rounded-lg hover:bg-green-700 dark:hover:bg-green-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="enqueueingUpdates || !selectedUpdateItems.length" @click="confirmUpdate">{{ $t('plugin.update') }}</button>
         </div>
       </div>
@@ -885,7 +885,7 @@
     <!-- Plugin Details Dialog -->
     <Modal v-model="pluginDetailsVisible" content-class="max-w-4xl">
       <div v-if="selectedPlugin" class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full h-[90dvh] flex flex-col overflow-hidden">
-        <div class="flex items-start justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
           <div class="min-w-0 pr-4">
             <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.details_title') }}</h3>
             <p class="mt-1 text-sm text-theme-subtle break-words">
@@ -918,7 +918,7 @@
             <div v-if="pluginDetailsRepo">
               <dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt>
               <dd class="mt-1 break-all">
-                <a :href="pluginDetailsRepo" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300">
+                <a :href="pluginDetailsRepo" target="_blank" rel="noopener noreferrer" class="text-status-info hover:text-blue-700 dark:hover:text-status-info hover:underline">
                   {{ pluginDetailsRepo }}
                 </a>
               </dd>
@@ -936,12 +936,12 @@
           <div v-if="selectedPlugin.tags?.length">
             <p class="text-sm text-theme-subtle">{{ $t('plugin.tags') }}</p>
             <div class="mt-2 flex flex-wrap gap-1.5">
-              <span v-for="tag in selectedPlugin.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-600 dark:bg-blue-900/30 dark:text-blue-400">{{ tag }}</span>
+              <span v-for="tag in selectedPlugin.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
             </div>
           </div>
 
           <div>
-            <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-4 border-b border-gray-200 dark:border-gray-700" @keydown="onPluginDetailsTabKeydown">
+            <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-4 border-b border-divider" @keydown="onPluginDetailsTabKeydown">
               <button
                 v-for="tab in pluginDetailsTabs"
                 :id="`plugin-details-tab-${tab}`"
@@ -952,7 +952,7 @@
                 :aria-controls="`plugin-details-panel-${tab}`"
                 :tabindex="pluginDetailsTab === tab ? 0 : -1"
                 class="px-3 py-2 text-sm font-medium border-b-2 transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
-                :class="pluginDetailsTab === tab ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-500' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
+                :class="pluginDetailsTab === tab ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
                 @click="pluginDetailsTab = tab"
               >
                 {{ $t(tab === 'readme' ? 'plugin.readme_title' : 'plugin.components_title') }}
@@ -965,8 +965,8 @@
             <div v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4">
               <p v-if="pluginComponentsLoading" class="text-sm text-theme-subtle">{{ $t('plugin.status_loading') }}</p>
               <div v-else-if="pluginComponentsError" class="flex items-center gap-3 text-sm">
-                <p class="text-red-600 dark:text-red-400">{{ $t('plugin.components_load_error') }}</p>
-                <button type="button" class="text-blue-600 dark:text-blue-400 hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
+                <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
+                <button type="button" class="text-status-info hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
               </div>
               <p v-else-if="!selectedPluginInstalled" class="text-sm text-theme-subtle">{{ $t('plugin.components_not_installed') }}</p>
               <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
@@ -978,7 +978,7 @@
 
     <Modal v-model="pluginConfigVisible" content-class="max-w-md">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <div>
             <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.config_modal_title') }}</h3>
             <p class="mt-1 text-sm text-theme-subtle">{{ configPluginName }}</p>
@@ -989,7 +989,7 @@
         </div>
         <div class="px-6 py-4 flex-1 overflow-y-auto">
           <div v-if="configLoading" class="flex justify-center items-center py-12">
-            <IconSpinner class="animate-spin h-6 w-6 text-blue-600 dark:text-blue-400" />
+            <IconSpinner class="animate-spin h-6 w-6 text-status-info" />
           </div>
           <div v-else-if="hasPluginConfigFields">
             <ConfigForm ref="configFormRef" v-model="pluginConfigValues" :schema="pluginConfigSchema" />
@@ -999,9 +999,9 @@
             <p>{{ $t('plugin.no_config') }}</p>
           </div>
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="pluginConfigVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!hasPluginConfigFields || savingConfig" @click="savePluginConfig">{{ $t('plugin.save') }}</button>
+        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="pluginConfigVisible = false">{{ $t('plugin.cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!hasPluginConfigFields || savingConfig" @click="savePluginConfig">{{ $t('plugin.save') }}</button>
         </div>
       </div>
     </Modal>
@@ -1011,7 +1011,7 @@
     <!-- Skills Upload Dialog -->
     <Modal v-model="skillsUploadVisible" content-class="max-w-md">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.skills_upload') }}</h3>
           <button type="button" class="text-theme-faint text-theme-faint-hover" @click="skillsUploadVisible = false">
             <IconClose class="w-6 h-6" />
@@ -1027,9 +1027,9 @@
             :reselect-fallback="$t('plugin.upload_hint')"
           />
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="skillsUploadVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="uploadingSkill" @click="handleSkillUpload">{{ $t('plugin.skills_upload_btn') }}</button>
+        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="skillsUploadVisible = false">{{ $t('plugin.cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="uploadingSkill" @click="handleSkillUpload">{{ $t('plugin.skills_upload_btn') }}</button>
         </div>
       </div>
     </Modal>
@@ -1037,7 +1037,7 @@
     <!-- MCP Config Dialog -->
     <Modal v-model="mcpDialogVisible" content-class="max-w-4xl">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 95vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">{{ mcpEditMode ? $t('plugin.mcp_edit') : $t('plugin.mcp_add') }}</h3>
           <button type="button" class="text-theme-faint text-theme-faint-hover" @click="mcpDialogVisible = false">
             <IconClose class="w-6 h-6" />
@@ -1074,9 +1074,9 @@
             <MonacoEditor v-model="mcpConfigJson" language="json" height="300px" />
           </div>
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="mcpDialogVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="savingMcp" @click="saveMcpForm">{{ $t('plugin.save') }}</button>
+        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="mcpDialogVisible = false">{{ $t('plugin.cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="savingMcp" @click="saveMcpForm">{{ $t('plugin.save') }}</button>
         </div>
       </div>
     </Modal>
@@ -1084,7 +1084,7 @@
     <!-- MCP Tools Dialog -->
     <Modal v-model="mcpToolsDialogVisible" content-class="max-w-2xl">
       <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 80vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.mcp_tools_title', { name: selectedMcpServer?.name || selectedMcpServer?.id || '' }) }}</h3>
           <button type="button" class="text-theme-faint text-theme-faint-hover" @click="mcpToolsDialogVisible = false">
             <IconClose class="w-6 h-6" />
@@ -1098,7 +1098,7 @@
           <p v-else-if="mcpTools.length === 0" class="py-4 text-center text-sm text-theme-subtle">{{ $t('plugin.mcp_tools_empty') }}</p>
           <div v-else class="space-y-3">
             <p class="text-xs text-theme-faint">{{ $t('plugin.mcp_tool_toggle_hint') }}</p>
-            <div v-for="tool in mcpTools" :key="tool.name" class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+            <div v-for="tool in mcpTools" :key="tool.name" class="rounded-lg border border-divider p-3">
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
                   <code class="text-sm font-medium text-theme-high">{{ tool.name }}</code>

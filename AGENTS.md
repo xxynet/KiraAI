@@ -20,6 +20,8 @@ python main.py                    # Run the application
 python main.py --env dev          # Dev mode (enables API docs + access logs)
 python -m pytest tests/ -v        # Run all tests
 python -m pytest tests/test_config_loader.py -v  # Run a single test file
+ruff format --check .             # Check Python code formatting
+ruff check .                      # Run Ruff linter
 ```
 
 ### Frontend (Node.js 18+, Vue 3 + Vite)
@@ -40,8 +42,10 @@ docker-compose up
 
 ## Rules
 
+- Always use the full project name `KiraAI` when referring to this project, including in documentation, comments, etc. Do not shorten it to `Kira`.
 - WebUI changes involving new or modified localizable text must include corresponding i18n updates (sync both CN and EN translation files under `webui/frontend/src/i18n/`).
 - PR body **must** strictly follow `.github/PULL_REQUEST_TEMPLATE.md` — read it before every `gh pr create`, fill every required section, and never freestyle the body.
+- Before submitting a PR, verify locally that `ruff format --check .` and `ruff check .` pass without errors.
 - Always check `core/utils/` for existing reusable interfaces before writing new ones.
 - Use `core/logging_manager.py` for project logging; obtain loggers through `get_logger(name, color)` to keep console, file, and WebUI log output consistent. Plugins should reuse the existing logger via `from core.plugin import logger` for plugin logging.
 - All new code comments must be written in English.

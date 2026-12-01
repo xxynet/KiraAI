@@ -2,6 +2,8 @@
 @import './components/custom-select.css';
 @import './components/form-controls.css';
 @import './components/theme-text.css';
+@import './components/status-colors.css';
+@import './components/borders.css';
 @import './components/chat-bubble.css';
 @import './components/markdown.css';
 
@@ -19,12 +21,6 @@
     transition-duration: 250ms;
     transition-timing-function: ease-in-out;
   }
-}
-
-.provider-item {
-  transition-property: border-color;
-  transition-duration: 150ms;
-  transition-timing-function: ease-in-out;
 }
 
 button,
@@ -63,11 +59,6 @@ button,
 
 .dark .sidebar-gradient p {
   color: var(--color-sidebar-copy);
-}
-
-/* Sidebar borders in dark mode - use subtle gray instead of blue */
-.dark .sidebar-gradient .border-blue-200\/30 {
-  border-color: var(--color-sidebar-accent-border);
 }
 
 /* ==================== Sidebar Overlay ==================== */
@@ -148,6 +139,8 @@ button,
   -webkit-backdrop-filter: none;
 }
 
+/* Modal surfaces and their controls must stay opaque over the bg-* utilities
+   that modal containers still carry until they use the shared Modal shell. */
 .dark .modal-card {
   background-color: var(--color-surface) !important; /* solid gray-900, no glass */
   backdrop-filter: none !important;
@@ -171,9 +164,8 @@ button,
 }
 
 /* ==================== Glass Cards ==================== */
-.glass-card,
-.bg-white.rounded-lg.shadow {
-  background-color: var(--color-surface-raised) !important;
+.glass-card {
+  background-color: var(--color-surface-raised);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--color-border-subtle);
@@ -187,7 +179,7 @@ button,
   z-index: 30;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  background-color: var(--color-header) !important;
+  background-color: var(--color-header);
   border-bottom: 1px solid var(--color-sidebar-border);
 }
 
@@ -242,11 +234,7 @@ button,
   background-color: var(--color-selection);
 }
 
-.dark .border-gray-300 {
-  border-color: rgba(75, 85, 99, 0.4) !important;
-}
-
-/* Protect Monaco Editor internal textarea from global textarea styles */
+/* Protect Monaco Editor internal textarea from global textarea styles (third-party compatibility) */
 .monaco-editor textarea,
 .monaco-editor .inputarea {
   background-color: transparent !important;
@@ -294,7 +282,7 @@ button,
   font-size: 18px;
   white-space: pre-wrap;
   word-break: break-all;
-  background-color: var(--color-log-surface) !important;
+  background-color: var(--color-log-surface);
   color: var(--color-log-text);
   border: 1px solid var(--color-log-border);
 }
@@ -314,17 +302,19 @@ button,
 }
 
 /* ==================== Provider Item ==================== */
-.provider-item {
-  @apply p-3 rounded-lg cursor-pointer transition-colors;
-}
-
 .dark .provider-item:hover {
   background-color: var(--color-item-hover);
 }
 
-.dark .provider-item.bg-blue-50 {
-  background-color: var(--color-accent-selected) !important;
-  border-color: var(--color-accent-selected-border);
+.provider-item-selected {
+  background-color: var(--color-item-selected);
+  border-color: var(--color-item-selected-border);
+}
+
+/* The selected color must beat the dark hover color. */
+.dark .provider-item.provider-item-selected {
+  background-color: var(--color-item-selected);
+  border-color: var(--color-item-selected-border);
 }
 
 /* ==================== Monaco Editor ==================== */
@@ -374,25 +364,7 @@ button,
   100% { transform: rotate(360deg); }
 }
 
-/* Stat / badge colors — brightened so icons & tag text remain legible */
-.dark .bg-blue-100 { background-color: rgba(59, 130, 246, 0.2) !important; }
-.dark .bg-green-100 { background-color: rgba(34, 197, 94, 0.2) !important; }
-.dark .bg-purple-100 { background-color: rgba(168, 85, 247, 0.2) !important; }
-.dark .bg-yellow-100 { background-color: rgba(251, 191, 36, 0.2) !important; }
-.dark .text-blue-600 { color: #60a5fa !important; }
-.dark .text-green-600 { color: #34d399 !important; }
-.dark .text-purple-600 { color: #a78bfa !important; }
-.dark .text-yellow-600 { color: #fbbf24 !important; }
-.dark .text-red-600 { color: #f87171 !important; }
-
-/* Keep session ID copy feedback visible despite the global dark-mode color overrides. */
-.dark .session-copy-button:hover { color: #93c5fd !important; }
-
-/* Borders / dividers — must hit 3:1 non-text contrast (WCAG 1.4.11) */
-.dark .border-gray-100,
-.dark .border-gray-200 { border-color: rgba(148, 163, 184, 0.24) !important; }
-.dark .border-gray-700,
-.dark .border-gray-800 { border-color: rgba(148, 163, 184, 0.22) !important; }
+/* Stat / badge colors are defined by the status-colors component classes. */
 
 /* ==================== Responsive ==================== */
 @media (max-width: 768px) {

@@ -18,6 +18,7 @@ from core.agent.subagent_manager import (
     SubAgentManager,
 )
 from core.agent.tool import ToolSet
+from core.agent.workspace import build_workspace_prompt
 from core.chat.message_elements import Image, Text
 from core.chat.message_history import MessageHistoryService
 from core.chat.message_router import MessageRouter
@@ -89,6 +90,34 @@ def _source_batch(session, supported_elements):
             timestamp=1,
         )],
     )
+
+
+@pytest.mark.anyio
+async def test_workspace_inheritance_survives_followup_and_restoration(agents, tmp_path, monkeypatch):
+    from core.agent import workspace
+    from core.plugin.builtin_plugins.agent import main as agent_main
+
+    manager, sessions, parent, model = agents
+    monkeypatch.setattr(workspace, "get_data_path", lambda: tmp_path / "data")
+    monkeypatch.setattr(agent_main, "get_data_path", lambda: tmp_path / "data")
+    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
+    plugin = agent_main.AgentPlugin(None, {"file_access": {"session_list": [parent.sid]}})
+    await plugin.initialize()
+    await plugin.write_file(SimpleNamespace(sid=parent.sid), "shared.txt", "from parent")
+    info = await manager.spawn("first", parent_id=parent.internal_id)
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    for restored in (False, True):
+        if restored:
+            manager._agents.clear()
+        await manager.followup(info["id"], "continue", caller_id=parent.internal_id)
+        assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+        event = manager._agents[info["id"]].executor.context.event
+        assert await plugin.read_file(event, "shared.txt") == "from parent"
+        prompt = model.chat.await_args.args[0].messages[0].content
+        assert "Current workspace: data/workspaces/platform_dm_parent\n" in prompt
+        assert prompt.count("Current workspace:") == 1
+        saved = await sessions.resolve_session(info["id"])
+        assert all("Current workspace:" not in str(message) for message in saved.flatten_content())
 
 
 @pytest.mark.anyio
@@ -360,7 +389,7 @@ async def test_subagent_skill_selection_uses_tool_mode_and_parent_scope(
         manager.skills_manager.set_skill_enabled("first", False)
         await manager.followup(info["id"], "continue again", caller_id=parent.internal_id, tools=tools)
         assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
-        assert model.chat.await_args.args[0].messages[0].content == "Keep this instruction"
+        assert model.chat.await_args.args[0].messages[0].content == "Keep this instruction" + "\n\n" + build_workspace_prompt(parent.sid)
         child = await sessions.resolve_session(info["id"])
         assert all("## Skills" not in str(message["content"]) for message in child.flatten_content())
 
@@ -402,7 +431,7 @@ async def test_followup_reads_replaced_history_and_keeps_instruction(agents):
 
     request = model.chat.await_args.args[0]
     assert [message.content for message in request.messages[:3]] == [
-        "Keep this instruction", "replacement input", "next input",
+        "Keep this instruction" + "\n\n" + build_workspace_prompt(parent.sid), "replacement input", "next input",
     ]
     assert all(message.content != "old input" for message in request.messages)
 
@@ -1131,7 +1160,7 @@ async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path)
         config=dict.__new__(KiraConfig), session_mgr=sessions, subagent_mgr=manager, tool_mgr=registry,
         mcp_mgr=None, get_plugin_inst=Mock(return_value=agent_plugin),
     )
-    plugin, event = SubAgentsPlugin(ctx, {}), SimpleNamespace(session=parent)
+    plugin, event = SubAgentsPlugin(ctx, {}), SimpleNamespace(session=parent, sid=parent.sid)
 
     async def run_turn(control, **kwargs):
         req = LLMRequest(tool_set=ToolSet([make_tool(n) for n in agent_names]))
@@ -1176,7 +1205,7 @@ async def test_preset_persona_follows_edits_for_existing_and_restored_agents(
     manager.presets = SubAgentPresetStore(tmp_path / "presets.json")
     instruction = "Focus on regressions"
     expected_instruction = instruction if instruction_source == "mixed" else ""
-    suffix = f"\n\n{expected_instruction}" if expected_instruction else ""
+    suffix = (f"\n\n{expected_instruction}" if expected_instruction else "") + "\n\n" + build_workspace_prompt(parent.sid)
     preset = await manager.presets.save(SubAgentPreset(
         name="Persona agent",
         instruction_source=instruction_source,
@@ -1307,7 +1336,7 @@ async def test_persona_refreshes_between_calls_without_mutating_inflight_message
     )
     result = await manager.wait(info["id"], timeout=2)
     assert result["status"] == "done"
-    assert [message.content for message in seen] == ["Original persona", "Changed persona"]
+    assert [message.content for message in seen] == [text + "\n\n" + build_workspace_prompt(parent.sid) for text in ("Original persona", "Changed persona")]
     assert seen[0] is not seen[1]
     context = manager._agents[info["id"]].executor.context
     assert sum(message.role == "system" for message in context.messages) == 1
@@ -1375,7 +1404,7 @@ async def test_native_preset_discovery_and_spawn_use_saved_settings(agents, tmp_
     assert info["title"] == "Reviewer"
     assert manager._agents[info["id"]].executor.context.event.supported_elements == ["text"]
     used_request = model.chat.await_args.args[0]
-    assert used_request.messages[0].content == "Focus only on performance"
+    assert used_request.messages[0].content == "Focus only on performance" + "\n\n" + build_workspace_prompt(parent.sid)
     assert not used_request.tool_set.tools
     saved = await sessions.resolve_session(info["id"])
     assert saved.data["subagent"]["settings"]["max_steps"] == 2
@@ -1399,7 +1428,7 @@ async def test_native_preset_discovery_and_spawn_use_saved_settings(agents, tmp_
     )
     assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
     assert manager._agents[info["id"]].executor.context.event.supported_elements == ["text", "image"]
-    assert model.chat.await_args.args[0].messages[0].content == "Focus only on performance"
+    assert model.chat.await_args.args[0].messages[0].content == "Focus only on performance" + "\n\n" + build_workspace_prompt(parent.sid)
     await manager.presets.delete(preset["id"])
     await manager.followup(info["id"], "after deletion", caller_id=parent.internal_id)
     result = await manager.wait(info["id"], timeout=2)
