@@ -227,7 +227,7 @@
         <div
           v-for="server in mcpServers"
           :key="server.id"
-          class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow hover:shadow-md"
+          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow"
           @click="openMcpTools(server)"
         >
           <div class="flex items-start justify-between mb-3">
@@ -312,7 +312,7 @@
         <div
           v-for="skill in skills"
           :key="skill.id"
-          class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none"
           role="button"
           tabindex="0"
           :aria-label="$t('plugin.skills_preview_label', { name: skill.name })"
@@ -386,7 +386,7 @@
         <template v-for="(resources, type) in scopeResources" :key="type">
           <div v-if="resources.length > 0" class="mb-6">
             <h4 class="text-sm font-semibold text-theme-body mb-3">{{ $t(scopeSectionLabels[type]) }}</h4>
-            <div v-for="resource in resources" :key="resource.id" class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 mb-3">
+            <div v-for="resource in resources" :key="resource.id" class="glass-card rounded-lg shadow p-4 mb-3">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-sm font-medium text-theme-strong">{{ resource.name }}</span>
                 <div class="flex items-center space-x-0.5 flex-shrink-0">

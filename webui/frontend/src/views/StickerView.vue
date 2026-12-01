@@ -39,7 +39,7 @@
       <div
         v-for="sticker in stickers"
         :key="sticker.id"
-        class="bg-white dark:bg-gray-900 rounded-lg shadow overflow-hidden flex flex-col"
+        class="glass-card rounded-lg shadow overflow-hidden flex flex-col"
       >
         <div class="relative bg-gray-100 dark:bg-gray-800 flex items-center justify-center" style="padding-top: 100%;">
           <img
