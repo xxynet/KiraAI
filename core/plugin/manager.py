@@ -1488,6 +1488,10 @@ class PluginManager:
                 registry._plugin_infos[plugin_id].status = "error"
             return None
 
+        # Clean up the old instance while its component registrations are available.
+        if plugin_id in self.plugin_instances:
+            await self.terminate(plugin_id)
+
         # Clear decorator-registered components so re-import starts fresh
         if plugin_id in registry._plugin_components:
             registry._plugin_components[plugin_id] = PluginComponents()
