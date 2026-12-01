@@ -1447,18 +1447,8 @@ class PluginManager:
         # Clear any previous load error (e.g. plugin was fixed since last attempt)
         registry._plugin_load_errors.pop(plugin_id, None)
 
-        # Ensure the top-level "plugins" package is registered in sys.modules
         base_package = "plugins"
-        if base_package not in sys.modules:
-            pkg = types.ModuleType(base_package)
-            pkg.__path__ = [str(self.plugin_dir)]
-            sys.modules[base_package] = pkg
-
-        # (Re-)create the sub-package entry so stale cached modules are replaced
         package_name = f"{base_package}.{entry}"
-        sub_pkg = types.ModuleType(package_name)
-        sub_pkg.__path__ = [str(plugin_root)]
-        sys.modules[package_name] = sub_pkg
 
         # Locate the entry-point script
         script_path: Path | None = None
@@ -1491,6 +1481,18 @@ class PluginManager:
         # Clean up the old instance while its component registrations are available.
         if plugin_id in self.plugin_instances:
             await self.terminate(plugin_id)
+
+        # Helper modules must re-run their decorators against the new components.
+        self._cleanup_plugin_modules(plugin_id)
+
+        # Recreate the packages after evicting the plugin's cached modules.
+        if base_package not in sys.modules:
+            pkg = types.ModuleType(base_package)
+            pkg.__path__ = [str(self.plugin_dir)]
+            sys.modules[base_package] = pkg
+        sub_pkg = types.ModuleType(package_name)
+        sub_pkg.__path__ = [str(plugin_root)]
+        sys.modules[package_name] = sub_pkg
 
         # Clear decorator-registered components so re-import starts fresh
         if plugin_id in registry._plugin_components:

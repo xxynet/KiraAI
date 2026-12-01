@@ -19,8 +19,9 @@ def _write_plugin(plugin_root, helper_source: str, main_source: str) -> None:
     (plugin_root / "main.py").write_text(main_source, encoding="utf-8")
 
 
+@pytest.mark.parametrize("prepare_reload", [False, True])
 def test_loading_updated_multifile_plugin_evicts_helpers_and_old_hooks(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, prepare_reload
 ):
     monkeypatch.setattr(registry, "_plugin_classes", {})
     monkeypatch.setattr(registry, "_plugin_components", {})
@@ -32,6 +33,7 @@ def test_loading_updated_multifile_plugin_evicts_helpers_and_old_hooks(
     monkeypatch.setattr(registry, "_plugin_infos", {})
     monkeypatch.setattr(registry, "_module_to_plugin", {})
     monkeypatch.setattr(event_handler_reg, "_handlers", {})
+    monkeypatch.setattr(manager_module, "PLUGIN_CONFIG_DIR", tmp_path / "config")
 
     plugins_dir = tmp_path / "plugins"
     plugin_root = plugins_dir / PLUGIN_ID
@@ -42,6 +44,7 @@ from core.plugin import on
 class HookMixin:
     @on.im_message()
     async def handle_message(self, event):
+        self.calls = getattr(self, "calls", 0) + 1
         self.handled_version = "v1"
 """
     main_v1 = """
@@ -74,6 +77,7 @@ NEW_MARKER = "v2"
 class HookMixin:
     @on.im_message()
     async def handle_message(self, event):
+        self.calls = getattr(self, "calls", 0) + 1
         self.handled_version = NEW_MARKER
 """
         main_v2 = """
@@ -92,18 +96,30 @@ class TestPlugin(HookMixin, BasePlugin):
 """
         _write_plugin(plugin_root, helper_v2, main_v2)
 
-        await manager.prepare_plugin_reload(PLUGIN_ID)
+        try:
+            for _ in range(2):
+                old_instance = manager.get_plugin_inst(PLUGIN_ID)
+                if prepare_reload:
+                    await manager.prepare_plugin_reload(PLUGIN_ID)
 
-        assert await manager.load_plugin_from_dir(plugin_root) == PLUGIN_ID
-        instance = manager.get_plugin_inst(PLUGIN_ID)
-        assert instance.generation == "v2"
+                assert await manager.load_plugin_from_dir(plugin_root) == PLUGIN_ID
+                instance = manager.get_plugin_inst(PLUGIN_ID)
+                assert instance is not old_instance
+                assert instance.generation == "v2"
 
-        handlers = event_handler_reg.get_handlers(EventType.ON_IM_MESSAGE)
-        assert len(handlers) == 1
-        assert handlers[0].handler.__self__ is instance
-
-        await manager.terminate(PLUGIN_ID)
-        manager._cleanup_plugin_modules(PLUGIN_ID)
+                hooks = registry._plugin_components[PLUGIN_ID].hooks
+                handlers = event_handler_reg.get_handlers(EventType.ON_IM_MESSAGE)
+                assert len(hooks) == len(handlers) == 1
+                assert handlers[0] is hooks[0]
+                assert handlers[0].handler.__self__ is instance
+                old_calls = getattr(old_instance, "calls", 0)
+                await handlers[0].exec_handler(None)
+                assert instance.handled_version == "v2"
+                assert instance.calls == 1
+                assert getattr(old_instance, "calls", 0) == old_calls
+        finally:
+            await manager.terminate(PLUGIN_ID)
+            manager._cleanup_plugin_modules(PLUGIN_ID)
 
     asyncio.run(run_test())
 
