@@ -1627,15 +1627,17 @@ class BailianSTTClient(STTModelClient):
         super().__init__(model)
 
     async def health_check(self) -> None:
+        mc = self.model.model_config or {}
+        sample_rate = int(mc.get("sample_rate", 16000) or 16000)
         sample = BytesIO()
         with wave.open(sample, "wb") as wav:
-            wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-            wav.writeframes(bytes(32000))
+            wav.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
+            wav.writeframes(bytes(sample_rate * 2))
         encoded = base64.b64encode(sample.getvalue()).decode("ascii")
         record = Record(
             record=f"base64://{encoded}", name="speech.wav", mime="audio/wav"
         )
-        await self._transcribe(record, sample_rate=16000, raise_on_error=True)
+        await self._transcribe(record, sample_rate=sample_rate, raise_on_error=True)
 
     async def speech_to_text(self, record: Record, **kwargs) -> str:
         if record is None:
