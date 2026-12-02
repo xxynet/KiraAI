@@ -139,28 +139,22 @@ button,
   -webkit-backdrop-filter: none;
 }
 
-/* Modal surfaces and their controls must stay opaque over the bg-* utilities
-   that modal containers still carry until they use the shared Modal shell. */
+/* Keep semantic modal surfaces above legacy background utilities. */
 .dark .modal-card {
-  background-color: var(--color-surface) !important; /* solid gray-900, no glass */
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background-color: var(--color-surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-/* Inputs inside modal cards should have solid backgrounds, not glass */
-.modal-card input:not([type="checkbox"], [type="radio"]),
-.modal-card select,
-.modal-card textarea {
-  background-color: var(--color-surface) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+/* Keep modal control defaults below state selectors such as :disabled. */
+.modal-card :where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  background-color: var(--color-surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-/* Keep form controls raised above the solid surface of dark modal cards. */
-.dark .modal-card input:not([type="checkbox"], [type="radio"]),
-.dark .modal-card select,
-.dark .modal-card textarea {
-  background-color: var(--color-surface-raised) !important;
+:where(.dark) .modal-card :where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  background-color: var(--color-surface-raised);
 }
 
 /* ==================== Glass Cards ==================== */
