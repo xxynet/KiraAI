@@ -68,7 +68,7 @@ KiraAI是一个模块化、多平台的 AI 数字生命项目，它连接多种 
 
 ## 📦 环境要求
 - Python 3.10+ （推荐 3.10-3.12）
-- Node.js 22.22+ 或 24.15+ 与 npm（用于构建 WebUI 管理面板）
+- Node.js 22.22.2+ 或 24.15+ 与 npm（用于构建 WebUI 管理面板）
 - Windows、macOS 或 Linux
 
 ## 🛠️ 安装与初始化

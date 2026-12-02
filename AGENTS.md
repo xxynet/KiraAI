@@ -24,7 +24,7 @@ ruff format --check .             # Check Python code formatting
 ruff check .                      # Run Ruff linter
 ```
 
-### Frontend (Node.js 22.22+ or 24.15+, Vue 3 + Vite)
+### Frontend (Node.js 22.22.2+ or 24.15+, Vue 3 + Vite)
 
 ```bash
 cd webui/frontend

@@ -78,7 +78,7 @@ If your idea hasn't been proposed yet, feel free to open an issue. When proposin
 ### Prerequisites
 
 - **Python 3.10+**
-- **Node.js 22.22+ or 24.15+** and **npm** (for the WebUI frontend)
+- **Node.js 22.22.2+ or 24.15+** and **npm** (for the WebUI frontend)
 - **Git**
 
 ### Backend
