@@ -43,7 +43,7 @@ jobs:
         run: npm ci
 
       # Guards the semantic token layering: no !important outside the Monaco
-      # compatibility block, no duplicate global selectors.
+      # compatibility block, no duplicate selectors within a stylesheet.
       - name: Lint CSS
         run: npm run lint:css
 

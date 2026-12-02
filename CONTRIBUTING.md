@@ -78,7 +78,7 @@ If your idea hasn't been proposed yet, feel free to open an issue. When proposin
 ### Prerequisites
 
 - **Python 3.10+**
-- **Node.js 18+** and **npm** (for the WebUI frontend)
+- **Node.js 22.22+ or 24.15+** and **npm** (for the WebUI frontend)
 - **Git**
 
 ### Backend
@@ -125,6 +125,7 @@ dependencies, check that the lockfile uses official npm registry URLs before sub
 cd webui/frontend
 npm install --registry=https://registry.npmjs.org/
 npm run build
+npm run lint:css
 ```
 
 For frontend development with hot-reload:

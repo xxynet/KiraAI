@@ -24,13 +24,14 @@ ruff format --check .             # Check Python code formatting
 ruff check .                      # Run Ruff linter
 ```
 
-### Frontend (Node.js 18+, Vue 3 + Vite)
+### Frontend (Node.js 22.22+ or 24.15+, Vue 3 + Vite)
 
 ```bash
 cd webui/frontend
 npm install --registry=https://registry.npmjs.org/
 npm run dev      # Dev server on :3000, proxies /api → :5267
 npm run build    # Type-check (vue-tsc) + build → webui/static/dist/
+npm run lint:css # Stylelint gate for src/assets CSS
 npm test         # Unit tests incl. i18n parity, only when webui/frontend changed
 ```
 
