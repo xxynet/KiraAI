@@ -69,7 +69,7 @@ Extract zip and run `scripts/run.bat` on Windows or run `scripts/run.sh` on Linu
 
 ## 📦 Requirements
 - Python 3.10+
-- Node.js 18+ and npm (required to build the WebUI admin panel)
+- Node.js 22.22.2+ or 24.15+ and npm (required to build the WebUI admin panel)
 - Windows, macOS, or Linux
 
 ## 🛠️ Setup
