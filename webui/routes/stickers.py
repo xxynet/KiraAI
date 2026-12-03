@@ -18,6 +18,12 @@ MAX_STICKER_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
 class StickersRoutes(Routes):
+    def __init__(self, app, lifecycle=None):
+        super().__init__(app, lifecycle)
+        # Serialize fallback uploads: id/filename selection and the shared
+        # sticker config read-modify-write must not interleave.
+        self._upload_lock = asyncio.Lock()
+
     def get_routes(self):
         return [
             RouteDefinition(
@@ -120,77 +126,82 @@ class StickersRoutes(Routes):
                 id=result["id"], desc=result["desc"], path=result["path"]
             )
 
-        sticker_config_path = get_data_path() / "config" / "sticker.json"
-        try:
-            if sticker_config_path.exists():
-                content = await asyncio.to_thread(
-                    sticker_config_path.read_text, encoding="utf-8"
-                )
-                data = json.loads(content) if content.strip() else {}
-            else:
+        async with self._upload_lock:
+            sticker_config_path = get_data_path() / "config" / "sticker.json"
+            try:
+                if sticker_config_path.exists():
+                    content = await asyncio.to_thread(
+                        sticker_config_path.read_text, encoding="utf-8"
+                    )
+                    data = json.loads(content) if content.strip() else {}
+                else:
+                    data = {}
+            except Exception as e:
+                logger.error(f"Failed to load stickers from {sticker_config_path}: {e}")
+                raise HTTPException(status_code=500, detail="Failed to load stickers")
+            if not isinstance(data, dict):
                 data = {}
-        except Exception as e:
-            logger.error(f"Failed to load stickers from {sticker_config_path}: {e}")
-            raise HTTPException(status_code=500, detail="Failed to load stickers")
-        if not isinstance(data, dict):
-            data = {}
-        sid = None
-        if sticker_id:
-            if sticker_id in data:
-                raise HTTPException(status_code=400, detail="Sticker id already exists")
-            sid = sticker_id
-        else:
-            numeric_ids = []
-            for key in data:
-                if isinstance(key, str) and key.isdigit():
-                    try:
-                        numeric_ids.append(int(key))
-                    except Exception:
-                        continue
-            next_id = max(numeric_ids) + 1 if numeric_ids else 1
-            sid = str(next_id)
-        sticker_folder = get_data_path() / "sticker"
-        try:
-            sticker_folder.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            logger.error(f"Failed to create sticker folder {sticker_folder}: {e}")
-            raise HTTPException(
-                status_code=500, detail="Failed to prepare sticker folder"
-            )
-        from pathlib import Path as _Path
+            sid = None
+            if sticker_id:
+                if sticker_id in data:
+                    raise HTTPException(
+                        status_code=400, detail="Sticker id already exists"
+                    )
+                sid = sticker_id
+            else:
+                numeric_ids = []
+                for key in data:
+                    if isinstance(key, str) and key.isdigit():
+                        try:
+                            numeric_ids.append(int(key))
+                        except Exception:
+                            continue
+                next_id = max(numeric_ids) + 1 if numeric_ids else 1
+                sid = str(next_id)
+            sticker_folder = get_data_path() / "sticker"
+            try:
+                sticker_folder.mkdir(parents=True, exist_ok=True)
+            except Exception as e:
+                logger.error(f"Failed to create sticker folder {sticker_folder}: {e}")
+                raise HTTPException(
+                    status_code=500, detail="Failed to prepare sticker folder"
+                )
+            from pathlib import Path as _Path
 
-        base_name = _Path(file.filename).name
-        name_only = _Path(base_name).stem
-        ext = _Path(base_name).suffix
-        if not ext:
-            ext = ".png"
-        # Sanitize the name to prevent path traversal (e.g. "../secret")
-        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name_only)
-        if not safe_name or safe_name in (".", ".."):
-            safe_name = "file"
-        filename = f"{safe_name}{ext}"
-        file_path = sticker_folder / filename
-        if file_path.exists():
-            filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
+            base_name = _Path(file.filename).name
+            name_only = _Path(base_name).stem
+            ext = _Path(base_name).suffix
+            if not ext:
+                ext = ".png"
+            # Sanitize the name to prevent path traversal (e.g. "../secret")
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name_only)
+            if not safe_name or safe_name in (".", ".."):
+                safe_name = "file"
+            filename = f"{safe_name}{ext}"
             file_path = sticker_folder / filename
-        try:
-            await asyncio.to_thread(file_path.write_bytes, file_bytes)
-        except Exception as e:
-            logger.error(f"Failed to save sticker file {file_path}: {e}")
-            raise HTTPException(status_code=500, detail="Failed to save sticker file")
-        final_desc = desc or ""
-        data[sid] = {"desc": final_desc, "path": filename}
-        try:
-            sticker_config_path.parent.mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(
-                sticker_config_path.write_text,
-                json.dumps(data, indent=4, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except Exception as e:
-            logger.error(f"Failed to save stickers to {sticker_config_path}: {e}")
-            raise HTTPException(status_code=500, detail="Failed to save stickers")
-        return StickerItem(id=sid, desc=final_desc, path=filename)
+            if file_path.exists():
+                filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
+                file_path = sticker_folder / filename
+            try:
+                await asyncio.to_thread(file_path.write_bytes, file_bytes)
+            except Exception as e:
+                logger.error(f"Failed to save sticker file {file_path}: {e}")
+                raise HTTPException(
+                    status_code=500, detail="Failed to save sticker file"
+                )
+            final_desc = desc or ""
+            data[sid] = {"desc": final_desc, "path": filename}
+            try:
+                sticker_config_path.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(
+                    sticker_config_path.write_text,
+                    json.dumps(data, indent=4, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+            except Exception as e:
+                logger.error(f"Failed to save stickers to {sticker_config_path}: {e}")
+                raise HTTPException(status_code=500, detail="Failed to save stickers")
+            return StickerItem(id=sid, desc=final_desc, path=filename)
 
     async def get_sticker(self, sticker_id: str):
         sid = str(sticker_id)

@@ -1675,6 +1675,7 @@ class BailianSTTClient(STTModelClient):
 
         # Materialize audio to a temp file for Recognition.call
         tmp_path = None
+        write_task = None
         try:
             # Prefer existing local path
             if (
@@ -1703,7 +1704,10 @@ class BailianSTTClient(STTModelClient):
                 suffix = f".{audio_format}" if audio_format else ".wav"
                 fd, tmp_path = tempfile.mkstemp(suffix=suffix)
                 os.close(fd)
-                await asyncio.to_thread(Path(tmp_path).write_bytes, audio_bytes)
+                write_task = asyncio.ensure_future(
+                    asyncio.to_thread(Path(tmp_path).write_bytes, audio_bytes)
+                )
+                await asyncio.shield(write_task)
                 file_path = tmp_path
 
             text = await asyncio.wait_for(
@@ -1734,9 +1738,15 @@ class BailianSTTClient(STTModelClient):
             logger.error(f"Bailian STT failed: {e}")
             return ""
         finally:
-            if tmp_path and os.path.exists(tmp_path):
-                with contextlib.suppress(OSError):
-                    os.remove(tmp_path)
+            if tmp_path:
+                # A cancelled write still runs in its worker thread; wait for it
+                # before touching the file so cleanup cannot race the thread.
+                if write_task is not None and not write_task.done():
+                    with contextlib.suppress(BaseException):
+                        await write_task
+                if os.path.exists(tmp_path):
+                    with contextlib.suppress(OSError):
+                        os.remove(tmp_path)
 
     def _recognize_sync(
         self,

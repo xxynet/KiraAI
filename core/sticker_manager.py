@@ -24,6 +24,7 @@ class StickerManager:
         self._sticker_paths: list = []
         self._sticker_index: int = 0
         self._on_registered_callbacks: list[Callable] = []
+        self._write_lock = asyncio.Lock()
 
     async def init(self) -> None:
         """Load stickers from database into memory cache."""
@@ -169,35 +170,38 @@ class StickerManager:
         if not ext:
             ext = ".png"
         final_desc = desc or ""
-        # Resolve the sticker id before building the stored filename so the id
-        # can be used to keep filenames unique.
-        if sticker_id and str(sticker_id).strip():
-            sid = str(sticker_id).strip()
-            if sid in self._sticker_cache:
-                raise ValueError(f"Sticker id {sid} already exists")
-            if sid.isdigit():
-                try:
-                    numeric_id = int(sid)
-                    self._sticker_index = max(self._sticker_index, numeric_id)
-                except Exception:
-                    pass
-        else:
-            self._sticker_index += 1
-            sid = str(self._sticker_index)
-        # Sanitize the name to prevent path traversal (e.g. "../secret")
-        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name_only)
-        if not safe_name or safe_name in (".", ".."):
-            safe_name = "file"
-        filename = f"{safe_name}{ext}"
-        os.makedirs(self.sticker_folder, exist_ok=True)
-        file_path = os.path.join(self.sticker_folder, filename)
-        if os.path.exists(file_path):
-            filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
+        # Serialize id/filename selection with the write so concurrent uploads
+        # cannot pick the same name or register the same id.
+        async with self._write_lock:
+            # Resolve the sticker id before building the stored filename so the id
+            # can be used to keep filenames unique.
+            if sticker_id and str(sticker_id).strip():
+                sid = str(sticker_id).strip()
+                if sid in self._sticker_cache:
+                    raise ValueError(f"Sticker id {sid} already exists")
+                if sid.isdigit():
+                    try:
+                        numeric_id = int(sid)
+                        self._sticker_index = max(self._sticker_index, numeric_id)
+                    except Exception:
+                        pass
+            else:
+                self._sticker_index += 1
+                sid = str(self._sticker_index)
+            # Sanitize the name to prevent path traversal (e.g. "../secret")
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name_only)
+            if not safe_name or safe_name in (".", ".."):
+                safe_name = "file"
+            filename = f"{safe_name}{ext}"
+            os.makedirs(self.sticker_folder, exist_ok=True)
             file_path = os.path.join(self.sticker_folder, filename)
-        await asyncio.to_thread(Path(file_path).write_bytes, file_bytes)
-        await self.register_sticker(filename, final_desc, sid)
-        return {
-            "id": sid,
-            "desc": final_desc,
-            "path": filename,
-        }
+            if os.path.exists(file_path):
+                filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
+                file_path = os.path.join(self.sticker_folder, filename)
+            await asyncio.to_thread(Path(file_path).write_bytes, file_bytes)
+            await self.register_sticker(filename, final_desc, sid)
+            return {
+                "id": sid,
+                "desc": final_desc,
+                "path": filename,
+            }
