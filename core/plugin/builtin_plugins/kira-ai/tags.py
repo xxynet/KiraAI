@@ -74,9 +74,15 @@ class ImgTag(BaseTag):
         super().__init__(ctx=ctx)
 
     async def handle(self, value: str, **kwargs) -> list[BaseMessageElement]:
-        return await ImageGenerationService(self.ctx).generate_image(
-            value, (kwargs.get("path") or "").split(",")
-        )
+        try:
+            return await ImageGenerationService(self.ctx).generate_image(
+                value, (kwargs.get("path") or "").split(",")
+            )
+        except Exception as exc:
+            message_logger.error(
+                f"Failed to generate image from img tag: {type(exc).__name__}: {exc}"
+            )
+            return []
 
 
 class VideoTag(BaseTag):
@@ -175,9 +181,15 @@ class SelfieTag(BaseTag):
         super().__init__(ctx=ctx)
 
     async def handle(self, value: str, **kwargs) -> list[BaseMessageElement]:
-        return await ImageGenerationService(self.ctx).generate_selfie(
-            value, (kwargs.get("path") or "").split(",")
-        )
+        try:
+            return await ImageGenerationService(self.ctx).generate_selfie(
+                value, (kwargs.get("path") or "").split(",")
+            )
+        except Exception as exc:
+            message_logger.error(
+                f"Failed to generate image from selfie tag: {type(exc).__name__}: {exc}"
+            )
+            return []
 
 
 def build_file_tag(sid: str = ""):

@@ -132,10 +132,14 @@ async def generate_image(client: ImageModelClient, prompt: str) -> Image:
                 f"type={img_res.image_type}, len={len(img_res.image or '')}, prefix={(img_res.image or '')[:200]!r}"
             )
         else:
-            logger.error("Failed to generate image with text: result is None")
+            raise ValueError(
+                f"Image provider returned no image for text-to-image generation "
+                f"(provider: {provider_name}, model: {model_name})"
+            )
         return img_res
     except Exception as e:
         logger.error(f"Failed to generate image with text: {e}")
+        raise
 
 
 async def image_to_image(
@@ -155,9 +159,11 @@ async def image_to_image(
                 f"type={img_res.image_type}, len={len(img_res.image or '')}, prefix={(img_res.image or '')[:200]!r}"
             )
         else:
-            logger.error(
-                "Failed to generate image with a reference image: result is None"
+            raise ValueError(
+                f"Image provider returned no image for image-to-image generation "
+                f"(provider: {provider_name}, model: {model_name})"
             )
         return img_res
     except Exception as e:
         logger.error(f"Failed to generate image with a reference image: {e}")
+        raise

@@ -75,15 +75,11 @@ class ImageGenerationService:
     def __init__(self, ctx: "PluginContext") -> None:
         self.ctx = ctx
 
-    def _get_image_client(self) -> "ImageModelClient | None":
-        try:
-            client = self.ctx.provider_mgr.get_default_image()
-        except ValueError as exc:
-            logger.error(f"Failed to get image client: {exc}")
-            return None
+    def _get_image_client(self) -> "ImageModelClient":
+        client = self.ctx.provider_mgr.get_default_image()
         if not client:
-            logger.error(
-                "Failed to get image client, please set default image model in Configuration"
+            raise ValueError(
+                "No default image model is configured; set the default image model in Configuration"
             )
         return client
 
@@ -92,8 +88,6 @@ class ImageGenerationService:
         has_references = any(path.strip() for path in paths)
         references = await _load_reference_images(paths) if has_references else []
         client = self._get_image_client()
-        if not client:
-            return []
         if references:
             result = await image_to_image(client, prompt, image=references)
         else:
@@ -102,28 +96,23 @@ class ImageGenerationService:
                     "No valid reference images found, falling back to text-to-image"
                 )
             result = await generate_image(client, prompt)
-        return [result] if result else []
+        if not result:
+            raise ValueError("Image generation returned an empty image result")
+        return [result]
 
     async def generate_selfie(self, prompt: str, paths: list[str]) -> list[Image]:
         """Keep the active persona's reference first, followed by extra references."""
-        try:
-            ref_file = await self.ctx.persona_mgr.get_reference_image()
-            if ref_file is None:
-                logger.warning(
-                    "Active persona selfie reference image not set or missing, skipped generation"
-                )
-                return []
-            client = self._get_image_client()
-            if not client:
-                return []
-            bs64 = await image_to_base64(str(ref_file))
-            references = [Image(image=bs64, name=ref_file.name)]
-            if paths:
-                references.extend(await _load_reference_images(paths))
-            result = await image_to_image(client, prompt, image=references)
-            if result:
-                return [result]
-            logger.warning("Invalid selfie image result")
-        except Exception as exc:
-            logger.exception(f"Failed to generate selfie: {exc}")
-        return []
+        ref_file = await self.ctx.persona_mgr.get_reference_image()
+        if ref_file is None:
+            raise ValueError(
+                "Active persona selfie reference image is not set or is missing"
+            )
+        client = self._get_image_client()
+        bs64 = await image_to_base64(str(ref_file))
+        references = [Image(image=bs64, name=ref_file.name)]
+        if paths:
+            references.extend(await _load_reference_images(paths))
+        result = await image_to_image(client, prompt, image=references)
+        if not result:
+            raise ValueError("Selfie generation returned an empty image result")
+        return [result]
