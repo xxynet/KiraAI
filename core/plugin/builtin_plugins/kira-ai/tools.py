@@ -19,6 +19,7 @@ IMAGE_RESPONSE_GUIDANCE = (
     "generation workflows, internal paths or message IDs. No progress or completion "
     "announcement is required. Images are delivered automatically; do not send them again."
 )
+FOREGROUND_WAIT_SECONDS = 30
 
 
 def _materialize_images(images: list[Image]) -> list[Image]:
@@ -61,7 +62,9 @@ class GenerateImageTool(BaseTool):
                 "type": "boolean",
                 "default": False,
                 "description": (
-                    "Return immediately and generate in the background. The image is "
+                    "When true, return immediately and generate in the background. "
+                    "When false, wait up to 30 seconds, then continue the same request "
+                    "in the background if it is still running. The image is "
                     "sent to this chat and a completion or failure notice follows. "
                     "Use for slow generation. Generation times out after 300 seconds. "
                     "Keep this scheduling detail internal; respond naturally or remain silent."
@@ -108,17 +111,21 @@ class GenerateImageTool(BaseTool):
             logger.error(f"{self.name} failed: {detail}")
             return f"Error: {self.name} failed: {detail}"
 
-    async def _run_background(self, session, prompt: str, path: list[str]) -> None:
+    async def _run_image_request(
+        self, session, prompt: str, path: list[str], notify: asyncio.Event
+    ) -> str:
         result = await self._generate_and_send(session, prompt, path)
-        try:
-            await self.ctx.publish_notice(
-                session,
-                MessageChain(
-                    [Text(f"{self.name}: {result}\n{IMAGE_RESPONSE_GUIDANCE}")]
-                ),
-            )
-        except Exception:
-            logger.exception(f"Failed to publish {self.name} completion notice")
+        if notify.is_set():
+            try:
+                await self.ctx.publish_notice(
+                    session,
+                    MessageChain(
+                        [Text(f"{self.name}: {result}\n{IMAGE_RESPONSE_GUIDANCE}")]
+                    ),
+                )
+            except Exception:
+                logger.exception(f"Failed to publish {self.name} completion notice")
+        return result
 
     async def execute(
         self,
@@ -138,11 +145,24 @@ class GenerateImageTool(BaseTool):
             return "Error: background must be a boolean"
         path = list(path) if path is not None else []
         session = event.session
-        if not background:
-            return await self._generate_and_send(session, prompt, path)
-        task = asyncio.create_task(self._run_background(session, prompt, path))
+        notify = asyncio.Event()
+        if background:
+            notify.set()
+        task = asyncio.create_task(
+            self._run_image_request(session, prompt, path, notify)
+        )
         self.plugin._background_image_tasks.add(task)
         task.add_done_callback(self.plugin._background_image_tasks.discard)
+        if not background:
+            try:
+                await asyncio.wait({task}, timeout=FOREGROUND_WAIT_SECONDS)
+            except asyncio.CancelledError:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+            if task.done():
+                return task.result()
+            notify.set()
         return (
             "Image request accepted. The image has not been sent yet. It will be "
             "delivered automatically; the completion notice will include image paths "

@@ -13,11 +13,13 @@ from fastapi import HTTPException
 from PIL import Image as PILImage
 
 from core.agent.tool import ToolSet
+from core.agent.config import ToolExecutionConfig
+from core.agent.im_tool_executor import IMToolExecutor
 from core.chat import Session
 from core.chat.message_elements import Image
 from core.chat.message_utils import KiraIMSentResult
 from core.config.default import DEFAULT_CONFIG
-from core.provider import LLMRequest, ProviderAPIError
+from core.provider import LLMRequest, LLMResponse, ProviderAPIError
 from core.tag import TagSet
 from core.workflow.src.im.message_delivery import MessageDeliveryService
 from webui.routes.sessions import SessionsRoutes
@@ -462,6 +464,161 @@ async def test_missing_receipt_ids_are_not_fabricated(monkeypatch, generated_ima
     assert result.startswith("Image generated and sent to this chat.")
     assert "message_id: unavailable" in result
     assert "history_id" not in result
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("selfie", [False, True])
+@pytest.mark.parametrize("failure", [False, True])
+async def test_foreground_wait_hands_off_same_generation_and_notifies_once(
+    monkeypatch, generated_image, selfie, failure
+):
+    plugin, event = make_plugin()
+    original_session = event.session
+    release, cancelled = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def generate(self, prompt, paths):
+        requests.append((prompt, paths))
+        try:
+            await release.wait()
+            if failure:
+                raise ProviderAPIError("delayed provider error detail")
+            return [generated_image]
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(tools, "FOREGROUND_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        image_generation.ImageGenerationService,
+        "generate_selfie" if selfie else "generate_image",
+        generate,
+    )
+    tool = (tools.GenerateSelfieTool if selfie else tools.GenerateImageTool)(plugin)
+    result = await asyncio.wait_for(
+        tool.execute(event, "a beach", path=["ref, one.png"], background=False),
+        timeout=1,
+    )
+    assert result.startswith("Image request accepted.")
+    assert requests == [("a beach", ["ref, one.png"])]
+    assert not cancelled.is_set()
+    assert len(plugin._background_image_tasks) == 1
+    plugin.ctx.send_message_chain.assert_not_awaited()
+    plugin.ctx.publish_notice.assert_not_awaited()
+    event.session = Session("adapter", "dm", "different")
+    tasks = list(plugin._background_image_tasks)
+    release.set()
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
+    plugin.ctx.publish_notice.assert_awaited_once()
+    target, chain = plugin.ctx.publish_notice.call_args.args
+    assert target is original_session
+    if failure:
+        assert "delayed provider error detail" in chain[0].text
+        plugin.ctx.send_message_chain.assert_not_awaited()
+    else:
+        plugin.ctx.send_message_chain.assert_awaited_once()
+        assert plugin.ctx.send_message_chain.call_args.args[0] is original_session
+        assert f"- {generated_image.file}" in chain[0].text
+        assert "message_id: platform-image-1" in chain[0].text
+    assert len(requests) == 1
+    assert not plugin._background_image_tasks
+
+
+@pytest.mark.anyio
+async def test_foreground_completion_at_wait_boundary_returns_result_without_notice(
+    monkeypatch, generated_image
+):
+    plugin, event = make_plugin()
+    real_wait = asyncio.wait
+
+    async def finish_before_resume(tasks, timeout):
+        assert timeout == 30
+        await real_wait(tasks, timeout=1)
+        return set(), tasks
+
+    monkeypatch.setattr(tools.asyncio, "wait", finish_before_resume)
+    monkeypatch.setattr(
+        image_generation.ImageGenerationService,
+        "generate_image",
+        AsyncMock(return_value=[generated_image]),
+    )
+    result = await tools.GenerateImageTool(plugin).execute(event, "a beach")
+    assert result.startswith("Image generated and sent")
+    plugin.ctx.send_message_chain.assert_awaited_once()
+    plugin.ctx.publish_notice.assert_not_awaited()
+    assert not plugin._background_image_tasks
+
+
+@pytest.mark.anyio
+async def test_cancelling_foreground_wait_cancels_generation(monkeypatch):
+    plugin, event = make_plugin()
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def generate(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(
+        image_generation.ImageGenerationService, "generate_image", generate
+    )
+    call = asyncio.create_task(
+        tools.GenerateImageTool(plugin).execute(event, "a beach")
+    )
+    await asyncio.wait_for(started.wait(), timeout=1)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert cancelled.is_set()
+    assert not plugin._background_image_tasks
+    plugin.ctx.send_message_chain.assert_not_awaited()
+    plugin.ctx.publish_notice.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_foreground_handoff_returns_through_default_tool_executor(
+    monkeypatch, generated_image
+):
+    plugin, event = make_plugin()
+    release, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def generate(*args, **kwargs):
+        try:
+            await release.wait()
+            return [generated_image]
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(tools, "FOREGROUND_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        image_generation.ImageGenerationService, "generate_image", generate
+    )
+    tool = tools.GenerateImageTool(plugin)
+    response = LLMResponse(
+        text_response="",
+        tool_calls=[
+            {
+                "id": "image-call",
+                "type": "function",
+                "function": {"name": tool.name, "arguments": '{"prompt":"a beach"}'},
+            }
+        ],
+    )
+    await asyncio.wait_for(
+        IMToolExecutor(event).execute_tools(
+            response, ToolSet([tool]), config=ToolExecutionConfig()
+        ),
+        timeout=1,
+    )
+    assert response.tool_results[0]["content"].startswith("Image request accepted.")
+    assert not cancelled.is_set()
+    release.set()
+    await asyncio.wait_for(asyncio.gather(*plugin._background_image_tasks), timeout=1)
+    plugin.ctx.send_message_chain.assert_awaited_once()
+    plugin.ctx.publish_notice.assert_awaited_once()
 
 
 @pytest.mark.anyio
