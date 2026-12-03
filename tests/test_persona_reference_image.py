@@ -24,6 +24,8 @@ from core.workflow.src.im.message_delivery import MessageDeliveryService
 from webui.routes.auth import require_auth
 from webui.routes.personas import PersonasRoutes
 
+image_generation = importlib.import_module("core.plugin.builtin_plugins.kira-ai.image_generation")
+
 
 def image_bytes(image_format="PNG", color="red"):
     output = BytesIO()
@@ -510,8 +512,8 @@ async def test_selfie_tag_uses_current_persona_reference(image_manager, monkeypa
     output = tags.Image(image="https://example.invalid/result.png")
     encode = AsyncMock(return_value="cmVmZXJlbmNl")
     generate = AsyncMock(return_value=output)
-    monkeypatch.setattr(tags, "image_to_base64", encode)
-    monkeypatch.setattr(tags, "image_to_image", generate)
+    monkeypatch.setattr(image_generation, "image_to_base64", encode)
+    monkeypatch.setattr(image_generation, "image_to_image", generate)
     tag = tags.SelfieTag(SimpleNamespace(
         persona_mgr=image_manager,
         provider_mgr=SimpleNamespace(get_default_image=lambda: client),
@@ -537,7 +539,7 @@ async def test_image_tags_preserve_reference_order_from_xml(
 ):
     tags = importlib.import_module("core.plugin.builtin_plugins.kira-ai.tags")
     data_root = tmp_path / "custom_data"
-    monkeypatch.setattr(tags, "get_data_path", lambda: data_root)
+    monkeypatch.setattr(image_generation, "get_data_path", lambda: data_root)
     persona_reference = await image_manager.set_reference_image("p1", image_bytes(), "portrait.png")
     await image_manager.set_active_persona("p1")
     extra_files = [data_root / "files" / "scene one.png", data_root / "temp" / "pose.jpg"]
@@ -556,7 +558,7 @@ async def test_image_tags_preserve_reference_order_from_xml(
     client = object()
     output = tags.Image(image="https://example.invalid/result.png")
     generate = AsyncMock(return_value=output)
-    monkeypatch.setattr(tags, "image_to_image", generate)
+    monkeypatch.setattr(image_generation, "image_to_image", generate)
     tag_class = tags.SelfieTag if tag_name == "selfie" else tags.ImgTag
     tag_set = TagSet()
     tag_set.register(tag_class(SimpleNamespace(
@@ -584,13 +586,13 @@ async def test_selfie_tag_invalid_extra_paths_keep_persona_reference(
     image_manager, tmp_path, monkeypatch, path,
 ):
     tags = importlib.import_module("core.plugin.builtin_plugins.kira-ai.tags")
-    monkeypatch.setattr(tags, "get_data_path", lambda: tmp_path / "data")
+    monkeypatch.setattr(image_generation, "get_data_path", lambda: tmp_path / "data")
     (tmp_path / "data" / "files").mkdir(parents=True, exist_ok=True)
     reference = await image_manager.set_reference_image("p1", image_bytes(), "portrait.png")
     await image_manager.set_active_persona("p1")
     output = tags.Image(image="https://example.invalid/result.png")
     generate = AsyncMock(return_value=output)
-    monkeypatch.setattr(tags, "image_to_image", generate)
+    monkeypatch.setattr(image_generation, "image_to_image", generate)
     tag = tags.SelfieTag(SimpleNamespace(
         persona_mgr=image_manager,
         provider_mgr=SimpleNamespace(get_default_image=lambda: object()),
@@ -621,7 +623,7 @@ async def test_image_tags_skip_unusable_extra_references(
     elif failure == "truncated":
         bad_content = bad_content[:50]
     bad_file.write_bytes(bad_content)
-    original_encode = tags.image_to_base64
+    original_encode = image_generation.image_to_base64
 
     async def encode(path):
         if Path(path) == bad_file:
@@ -631,9 +633,9 @@ async def test_image_tags_skip_unusable_extra_references(
                 raise PermissionError("Reference read denied for regression test")
         return await original_encode(path)
 
-    monkeypatch.setattr(tags, "image_to_base64", encode)
+    monkeypatch.setattr(image_generation, "image_to_base64", encode)
     warning = Mock()
-    monkeypatch.setattr(tags.message_logger, "warning", warning)
+    monkeypatch.setattr(image_generation.logger, "warning", warning)
     expected_contents = [persona_reference.read_bytes()] if tag_name == "selfie" else []
     paths = [str(bad_file)]
     if with_valid_extras:
@@ -647,8 +649,8 @@ async def test_image_tags_skip_unusable_extra_references(
     output = tags.Image(image="https://example.invalid/result.png")
     generate = AsyncMock(return_value=output)
     text_generate = AsyncMock(return_value=output)
-    monkeypatch.setattr(tags, "image_to_image", generate)
-    monkeypatch.setattr(tags, "generate_image", text_generate)
+    monkeypatch.setattr(image_generation, "image_to_image", generate)
+    monkeypatch.setattr(image_generation, "generate_image", text_generate)
     tag_class = tags.SelfieTag if tag_name == "selfie" else tags.ImgTag
     tag_set = TagSet()
     tag_set.register(tags.TextTag(), tag_class(SimpleNamespace(
@@ -690,7 +692,7 @@ async def test_image_tags_use_actual_reference_mime(image_manager, tmp_path, mon
     extra_file.write_bytes(content)
     output = tags.Image(image="https://example.invalid/result.png")
     generate = AsyncMock(return_value=output)
-    monkeypatch.setattr(tags, "image_to_image", generate)
+    monkeypatch.setattr(image_generation, "image_to_image", generate)
     tag_class = tags.SelfieTag if tag_name == "selfie" else tags.ImgTag
     tag = tag_class(SimpleNamespace(
         persona_mgr=image_manager,
@@ -709,7 +711,7 @@ async def test_selfie_tag_missing_reference_does_not_generate(
 ):
     tags = importlib.import_module("core.plugin.builtin_plugins.kira-ai.tags")
     generate = AsyncMock()
-    monkeypatch.setattr(tags, "image_to_image", generate)
+    monkeypatch.setattr(image_generation, "image_to_image", generate)
     tag = tags.SelfieTag(SimpleNamespace(persona_mgr=image_manager))
     await image_manager.set_active_persona("p1")
     extra_file = tmp_path / "extra.png"

@@ -39,6 +39,31 @@ def build_tag(sid: str = ""):
 
 
 @pytest.mark.anyio
+async def test_image_path_tag_uses_session_send_policy(sandbox):
+    data_root, config_root = sandbox
+    target = data_root / "files" / "ref, image.png"
+    target.write_bytes(b"image")
+    tag = kira_tags.build_image_path_tag(sid="test:dm:1")()
+    assert await tag.handle(str(target)) == []
+    write_agent_config(config_root, {"session_list": ["test:dm:1"]})
+    images = await tag.handle(str(target))
+    assert len(images) == 1
+    assert isinstance(images[0], Image)
+    assert Path(images[0].file) == target
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "value",
+    ["a drawing prompt", "data/temp/missing.png", "data/temp", "../outside.png"],
+)
+async def test_image_path_tag_rejects_invalid_paths(sandbox, value):
+    data_root, _ = sandbox
+    (data_root.parent / "outside.png").write_bytes(b"image")
+    assert await kira_tags.build_image_path_tag()().handle(value) == []
+
+
+@pytest.mark.anyio
 async def test_data_temp_relative_send_allowed(sandbox):
     data_root, _ = sandbox
     target = data_root / "temp" / "report.txt"

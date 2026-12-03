@@ -40,6 +40,7 @@ DEFAULT_CONFIG = {
             "quality": 95,
             "min_file_size_mb": 1,
         },
+        "image_generation": {"mode": "tool"},
         "capabilities": {
             "image_recognition": {
                 "enabled": True,

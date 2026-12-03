@@ -207,6 +207,7 @@ async def test_im_output_metadata_controls_builtin_image_and_reply_tags(platform
         sid=f"{adapter.info.name}:dm:123", adapter=adapter.info,
     )
     ctx = SimpleNamespace(
+        config=SimpleNamespace(get_config=lambda key, default: "tag"),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
         get_session_capabilities=AsyncMock(return_value={
             "image_generation": {"enabled": image_enabled},
