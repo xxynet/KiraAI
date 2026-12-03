@@ -1,7 +1,9 @@
+import asyncio
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
 from core.adapter import IMCapability
+from core.agent.tool import ToolSet
 from core.chat.message_utils import (
     KiraIMMessage,
     KiraMessageBatchEvent,
@@ -24,6 +26,7 @@ from .tags import (
     build_emoji_tag,
     build_file_tag,
 )
+from .tools import GenerateImageTool, GenerateSelfieTool
 
 XML_FIX_PROMPT = """\
 你是一个xml 格式检查器，请将下面解析失败的xml修改为正确的格式，但不要修改标签内的任何数据，需要符合如下xml tag结构（非标准xml，没有<root>标签）：
@@ -37,12 +40,17 @@ XML_FIX_PROMPT = """\
 class DefaultPlugin(BasePlugin):
     def __init__(self, ctx, cfg: dict) -> None:
         super().__init__(ctx, cfg)
+        self._background_image_tasks: set[asyncio.Task] = set()
 
     async def initialize(self) -> None:
         pass
 
     async def terminate(self) -> None:
-        pass
+        tasks = list(self._background_image_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._background_image_tasks.clear()
 
     def _get_current_time_str(self, dt: datetime | None = None) -> str:
         if dt is not None:
@@ -84,9 +92,9 @@ class DefaultPlugin(BasePlugin):
 
     @on.llm_request(priority=Priority.SYS_HIGH)
     async def inject_builtin_tags(
-        self, event: KiraMessageBatchEvent, _, tag_set: TagSet
+        self, event: KiraMessageBatchEvent, req: LLMRequest, tag_set: TagSet
     ) -> None:
-        """Inject builtin tags, respecting capability toggles"""
+        """Inject builtin tags and image tools, respecting session capabilities."""
         supported_elements = event.supported_elements
         capabilities = await self.ctx.get_session_capabilities(event.sid)
         if "text" in supported_elements:
@@ -98,7 +106,15 @@ class DefaultPlugin(BasePlugin):
         if "img" in supported_elements:
             caps = capabilities.get("image_generation", {})
             if caps.get("enabled", True):
-                tag_set.register(ImgTag(ctx=self.ctx), SelfieTag(ctx=self.ctx))
+                mode = self.ctx.config.get_config(
+                    "bot_config.image_generation.mode", "tool"
+                )
+                if mode == "tag":
+                    tag_set.register(ImgTag(ctx=self.ctx), SelfieTag(ctx=self.ctx))
+                elif mode == "tool":
+                    if req.tool_set is None:
+                        req.tool_set = ToolSet()
+                    req.tool_set.add(GenerateImageTool(self), GenerateSelfieTool(self))
         if "record" in supported_elements:
             caps = capabilities.get("tts", {})
             if caps.get("enabled", True):

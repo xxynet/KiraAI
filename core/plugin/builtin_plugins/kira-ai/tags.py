@@ -1,11 +1,6 @@
 import asyncio
-import base64
 import os
-import warnings
-from io import BytesIO
 from pathlib import Path
-
-from PIL import Image as PILImage
 
 from core.chat.message_elements import (
     At,
@@ -22,69 +17,13 @@ from core.chat.message_elements import (
 )
 from core.logging_manager import get_logger
 from core.tag import BaseTag
-from core.utils.common_utils import (
-    generate_image,
-    image_to_base64,
-    image_to_image,
-    text_to_speech,
-)
-from core.utils.path_utils import get_data_path
+from core.utils.common_utils import text_to_speech
 
 from .file_send_policy import resolve_local_send_path
+from .image_generation import ImageGenerationService
 
 message_logger = get_logger("message", "cyan")
 provider_logger = get_logger("provider", "purple")
-
-
-def _reference_image_mime(encoded: str) -> str:
-    """Validate reference image bytes and return their actual MIME type."""
-    content = base64.b64decode(encoded, validate=True)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PILImage.DecompressionBombWarning)
-        with PILImage.open(BytesIO(content)) as image:
-            mime = PILImage.MIME.get(image.format)
-            if not mime:
-                raise ValueError(f"Unknown image MIME type for format {image.format}")
-            image.verify()
-        with PILImage.open(BytesIO(content)) as image:
-            image.load()
-    return mime
-
-
-async def _load_reference_images(path: str) -> list[Image]:
-    """Load comma-separated local references using the image tags' data path rules."""
-    ref_images = []
-    for p in path.split(","):
-        p = p.strip().replace("\\", "/")
-        if not p:
-            continue
-        if os.path.isabs(p):
-            ref_file = Path(p)
-        elif p.startswith("data/"):
-            ref_file = get_data_path() / p.removeprefix("data/")
-        else:
-            ref_file = get_data_path() / p
-        try:
-            if not await asyncio.to_thread(ref_file.is_file):
-                message_logger.warning(
-                    f"Image reference not found: {ref_file}, skipped"
-                )
-                continue
-            bs64 = await image_to_base64(str(ref_file))
-            mime = await asyncio.to_thread(_reference_image_mime, bs64)
-        except (
-            OSError,
-            ValueError,
-            SyntaxError,
-            PILImage.DecompressionBombError,
-            PILImage.DecompressionBombWarning,
-        ) as exc:
-            message_logger.warning(
-                f"Image reference could not be loaded: {ref_file}, skipped: {exc}"
-            )
-            continue
-        ref_images.append(Image(image=bs64, name=p, mime=mime))
-    return ref_images
 
 
 class TextTag(BaseTag):
@@ -118,48 +57,26 @@ class AtTag(BaseTag):
 
 class ImgTag(BaseTag):
     name = "img"
-    description = '<img path="image_path(s)">prompt for image generator</img> # 用于发送图片。请勿滥用，仅在用户请求看照片时使用，需要详细的绘画提示词。可选属性 path 指定参考图片路径（支持绝对路径、相对路径 data/files/*、data/temp/*），多张图片用英文逗号分隔，使用 path 属性时将基于参考图片进行图生图。'
+    description = """\
+<img path="image_path(s)">prompt for image generator</img> # 用于发送图片。请勿滥用，仅在用户请求看照片时使用，需要详细的绘画提示词。可选属性 path 指定参考图片路径（支持绝对路径、相对路径 data/files/*、data/temp/*），多张图片用英文逗号分隔，使用 path 属性时将基于参考图片进行图生图。
+
+生图示例：
+<msg>
+    <img>an island near sea, with seagulls, moon shining over the sea</img>
+</msg>
+
+基于参考图片生图示例（支持多张参考图，逗号分隔）：
+<msg>
+    <img path="data/files/ref.png">make the character wear a red hat</img>
+</msg>"""
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx=ctx)
 
     async def handle(self, value: str, **kwargs) -> list[BaseMessageElement]:
-        path = kwargs.get("path")
-        if path:
-            # image-to-image mode
-            ref_images = await _load_reference_images(path)
-            try:
-                image_client = self.ctx.provider_mgr.get_default_image()
-            except ValueError as exc:
-                message_logger.error(f"Failed to get image client: {exc}")
-                return []
-            if not image_client:
-                message_logger.error(
-                    "Failed to get image client, please set default image model in Configuration"
-                )
-                return []
-            if not ref_images:
-                message_logger.warning(
-                    "No valid reference images found, falling back to text-to-image"
-                )
-                img_res = await generate_image(image_client, value)
-                return [img_res] if img_res else []
-            img_res = await image_to_image(image_client, value, image=ref_images)
-            return [img_res] if img_res else []
-        else:
-            # text-to-image mode (original behavior)
-            try:
-                image_client = self.ctx.provider_mgr.get_default_image()
-            except ValueError as exc:
-                message_logger.error(f"Failed to get image client: {exc}")
-                return []
-            if not image_client:
-                message_logger.error(
-                    "Failed to get image client, please set default image model in Configuration"
-                )
-                return []
-            img_res = await generate_image(image_client, value)
-            return [img_res] if img_res else []
+        return await ImageGenerationService(self.ctx).generate_image(
+            value, (kwargs.get("path") or "").split(",")
+        )
 
 
 class VideoTag(BaseTag):
@@ -258,31 +175,9 @@ class SelfieTag(BaseTag):
         super().__init__(ctx=ctx)
 
     async def handle(self, value: str, **kwargs) -> list[BaseMessageElement]:
-        try:
-            ref_file = await self.ctx.persona_mgr.get_reference_image()
-            if ref_file is None:
-                message_logger.warning(
-                    "Active persona selfie reference image not set or missing, skipped generation"
-                )
-                return []
-            image_client = self.ctx.provider_mgr.get_default_image()
-            if not image_client:
-                message_logger.error(
-                    "Failed to get image client, please set default image model in Configuration"
-                )
-                return []
-            bs64 = await image_to_base64(str(ref_file))
-            ref_images = [Image(image=bs64, name=ref_file.name)]
-            path = kwargs.get("path")
-            if path:
-                ref_images.extend(await _load_reference_images(path))
-            img_res = await image_to_image(image_client, value, image=ref_images)
-            if img_res:
-                return [img_res]
-            message_logger.warning("Invalid selfie image result")
-        except Exception as e:
-            message_logger.error(f"Failed to generate selfie: {e}")
-        return []
+        return await ImageGenerationService(self.ctx).generate_selfie(
+            value, (kwargs.get("path") or "").split(",")
+        )
 
 
 def build_file_tag(sid: str = ""):

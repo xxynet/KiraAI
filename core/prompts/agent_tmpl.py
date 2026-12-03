@@ -102,15 +102,8 @@ format_tmpl = """\
     <poke>3429924750</poke>
 </msg>
 
-生图示例：
-<msg>
-    <img>an island near sea, with seagulls, moon shining over the sea</img>
-</msg>
-
-基于参考图片生图示例（支持多张参考图，逗号分隔）：
-<msg>
-    <img path="data/files/ref.png">make the character wear a red hat</img>
-</msg>
+生图和自拍使用当前提供的工具或标签。仅使用上方明确列出的标签。
+使用工具时图片会自动发送，不要重复发送；background=true 可后台生成，完成后会收到通知。
 
 错误示例（绝对不要这样写）：
 - 裸文本：你好啊（缺少<msg><text>包裹，消息不会发出）
@@ -251,13 +244,8 @@ Examples:
     <poke>3429924750</poke>
 </msg>
 
-<msg>
-    <img>an island near sea, with seagulls, moon shining over the sea</img>
-</msg>
-
-<msg>
-    <img path="data/files/ref.png">make the character wear a red hat</img>
-</msg>
+Generate images and selfies using the currently provided tools or tags. Use only tags explicitly listed above.
+Image tools send the image automatically; do not send it again. Set background=true to generate in the background and receive a completion notice.
 
 Never use bare text, nested tags such as `<msg><text>hello<emoji>21</emoji></text></msg>`, or unwrapped text such as `<msg><emoji>21</emoji>hello</msg>`.
 
