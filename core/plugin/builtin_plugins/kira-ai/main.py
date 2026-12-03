@@ -25,6 +25,7 @@ from .tags import (
     VideoTag,
     build_emoji_tag,
     build_file_tag,
+    build_image_path_tag,
 )
 from .tools import GenerateImageTool, GenerateSelfieTool
 
@@ -112,6 +113,7 @@ class DefaultPlugin(BasePlugin):
                 if mode == "tag":
                     tag_set.register(ImgTag(ctx=self.ctx), SelfieTag(ctx=self.ctx))
                 elif mode == "tool":
+                    tag_set.register(build_image_path_tag(sid=event.sid))
                     if req.tool_set is None:
                         req.tool_set = ToolSet()
                     req.tool_set.add(GenerateImageTool(self), GenerateSelfieTool(self))

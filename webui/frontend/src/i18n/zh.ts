@@ -921,7 +921,7 @@ export default {
       stt_enabled: '将收到的语音消息转为文字',
       tts_enabled: '允许在回复中发送语音消息',
       image_generation_enabled: '允许通过文生图和图生图生成图片',
-      image_generation_mode: '设置通过原生工具或 XML 标签生成图片和自拍，完成后自动发送到原会话。',
+      image_generation_mode: '设置通过原生工具或 XML 标签生成图片和自拍',
       video_generation_enabled: '允许通过文生视频生成视频',
       forward_parsing_enabled: '解析转发消息的内容，关闭后仅保留占位符',
     },

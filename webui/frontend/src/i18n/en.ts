@@ -921,7 +921,7 @@ export default {
       stt_enabled: 'Transcribe incoming voice messages to text',
       tts_enabled: 'Allow sending voice messages in reply',
       image_generation_enabled: 'Allow generating images via text-to-image and image-to-image',
-      image_generation_mode: 'Choose native tools or XML tags for image and selfie generation, sending the image to the original chat when complete.',
+      image_generation_mode: 'Choose native tools or XML tags for image and selfie generation',
       video_generation_enabled: 'Allow generating videos via text-to-video',
       forward_parsing_enabled: 'Parse the content of forwarded messages. When disabled, only a placeholder is kept',
     },

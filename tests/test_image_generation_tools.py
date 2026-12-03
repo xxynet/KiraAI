@@ -2,6 +2,7 @@ import asyncio
 import base64
 import importlib
 import threading
+from html import escape
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +18,9 @@ from core.agent.config import ToolExecutionConfig
 from core.agent.im_tool_executor import IMToolExecutor
 from core.chat import Session
 from core.chat.message_elements import Image
-from core.chat.message_utils import KiraIMSentResult
 from core.config.default import DEFAULT_CONFIG
+from core.prompt_manager import Prompt
+from core.prompts.agent_tmpl import get_agent_templates
 from core.provider import LLMRequest, LLMResponse, ProviderAPIError
 from core.tag import TagSet
 from core.workflow.src.im.message_delivery import MessageDeliveryService
@@ -48,11 +50,7 @@ def make_plugin(capabilities=None, supported_elements=None, generation_mode=None
         persona_mgr=SimpleNamespace(
             get_reference_image=AsyncMock(return_value=Path("persona.png"))
         ),
-        send_message_chain=AsyncMock(
-            return_value=KiraIMSentResult(
-                message_id="platform-image-1", history_id="archive-image-1"
-            )
-        ),
+        send_message_chain=AsyncMock(),
         publish_notice=AsyncMock(),
     )
     event = SimpleNamespace(
@@ -69,8 +67,9 @@ def make_plugin(capabilities=None, supported_elements=None, generation_mode=None
 @pytest.mark.parametrize("mode", [None, "tool", "tag"])
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("supports_images", [True, False])
+@pytest.mark.parametrize("lang", ["zh", "en"])
 async def test_generation_mode_exposes_only_selected_interface(
-    mode, enabled, supports_images
+    mode, enabled, supports_images, lang
 ):
     capability = {"enabled": enabled, "mode": "tool" if mode == "tag" else "tag"}
     plugin, event = make_plugin(
@@ -80,16 +79,28 @@ async def test_generation_mode_exposes_only_selected_interface(
     )
     request, tag_set = LLMRequest(tool_set=ToolSet()), TagSet()
     await plugin.inject_builtin_tags(event, request, tag_set)
+    prompt = Prompt(
+        get_agent_templates(lang)["format"],
+        render_template=True,
+        message_types=tag_set.to_prompt(),
+        root_tags=tag_set.to_root_prompt(),
+    ).to_string()
     available = enabled and supports_images
-    for name in ("img", "selfie"):
-        assert (name in tag_set) is (available and mode == "tag")
+    assert ("img" in tag_set) is available
+    assert ("selfie" in tag_set) is (available and mode == "tag")
+    for example in (
+        "<img>image_path</img>",
+        "<msg><img>data/temp/photo.png</img></msg>",
+    ):
+        assert (example in prompt) is (available and mode != "tag")
+    assert "<msg><img>图片路径</img></msg>" not in prompt
     for name in ("generate_image", "generate_selfie"):
         assert (name in request.tool_set) is (available and mode != "tag")
     for example in (
         "<msg>\n    <img>an island near sea, with seagulls, moon shining over the sea</img>\n</msg>",
         '<msg>\n    <img path="data/files/ref.png">make the character wear a red hat</img>\n</msg>',
     ):
-        assert (example in tag_set.to_prompt()) is (available and mode == "tag")
+        assert (example in prompt) is (available and mode == "tag")
     assert "text" in tag_set
 
 
@@ -236,7 +247,7 @@ async def test_failed_image_tag_preserves_other_message_elements(monkeypatch, na
 @pytest.mark.anyio
 @pytest.mark.parametrize("selfie", [False, True])
 @pytest.mark.parametrize("use_references", [False, True])
-async def test_image_tools_generate_and_send_once(
+async def test_image_tools_return_paths_without_sending(
     monkeypatch, selfie, use_references, generated_image
 ):
     plugin, event = make_plugin({"image_generation": {"enabled": True, "mode": "tag"}})
@@ -257,15 +268,8 @@ async def test_image_tools_generate_and_send_once(
         "the character at the beach",
         path=["data/files/ref.png"] if use_references else [],
     )
-    assert result.startswith("Image generated and sent to this chat.")
-    assert f"image_paths:\n- {image.file}\n" in result
-    assert "message_id: platform-image-1" in result
-    assert "history_id" not in result
-    plugin.ctx.send_message_chain.assert_awaited_once()
-    session, chain = plugin.ctx.send_message_chain.call_args.args
-    assert session is event.session
-    assert chain[0].file == image.file
-    assert chain[0].file_type == "path"
+    assert result == f"image_paths:\n- {image.file}"
+    plugin.ctx.send_message_chain.assert_not_awaited()
     plugin.ctx.publish_notice.assert_not_awaited()
     if selfie or use_references:
         generate.assert_not_awaited()
@@ -310,7 +314,7 @@ async def test_image_tool_path_list_preserves_order_and_commas(
     edit.assert_awaited_once()
     names = [Path(reference.name).name for reference in edit.call_args.kwargs["image"]]
     assert names == ([persona.name] if selfie else []) + [first.name, second.name]
-    plugin.ctx.send_message_chain.assert_awaited_once()
+    plugin.ctx.send_message_chain.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -333,7 +337,7 @@ async def test_image_tools_reject_invalid_path_lists(monkeypatch, selfie, path):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("selfie", [False, True])
-@pytest.mark.parametrize("failure", [None, "generation", "delivery", "empty"])
+@pytest.mark.parametrize("failure", [None, "generation", "materialization", "empty"])
 async def test_background_returns_before_completion_and_notifies_original_session(
     monkeypatch, selfie, failure, generated_image
 ):
@@ -356,14 +360,15 @@ async def test_background_returns_before_completion_and_notifies_original_sessio
         "generate_selfie" if selfie else "generate_image",
         generate,
     )
-    if failure == "delivery":
-        plugin.ctx.send_message_chain.return_value = SimpleNamespace(
-            ok=False, err="adapter failure detail"
-        )
+    if failure == "materialization":
+
+        def fail_materialization(images):
+            raise OSError("image save failure detail")
+
+        monkeypatch.setattr(tools, "_materialize_images", fail_materialization)
     tool = (tools.GenerateSelfieTool if selfie else tools.GenerateImageTool)(plugin)
     result = await tool.execute(event, "the character at the beach", background=True)
-    assert result.startswith("Image request accepted.")
-    assert "has not been sent yet" in result
+    assert result.startswith("Image generation is in progress.")
     assert "Stay in character" in result
     assert "<msg/>" in result
     assert "image_paths:" not in result
@@ -381,24 +386,24 @@ async def test_background_returns_before_completion_and_notifies_original_sessio
         assert "Error:" in chain[0].text
         expected = {
             "generation": "provider failure detail",
-            "delivery": "adapter failure detail",
+            "materialization": "image save failure detail",
             "empty": "Image generation returned an empty image list",
         }
         assert expected[failure] in chain[0].text
     else:
         completed = chain[0].text
-        assert "Image generated and sent to this chat." in completed
         assert f"image_paths:\n- {image.file}\n" in completed
-        assert "message_id: platform-image-1" in completed
+        assert "message_id" not in completed
         assert "history_id" not in completed
-        assert plugin.ctx.send_message_chain.call_args.args[0] is original_session
+    plugin.ctx.send_message_chain.assert_not_awaited()
     assert not plugin._background_image_tasks
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("source_type", ["path", "base64", "data_url", "url"])
-async def test_background_result_contains_saved_image_and_real_receipt(
-    monkeypatch, tmp_path, source_type
+@pytest.mark.parametrize("background", [False, True])
+async def test_tool_result_path_can_be_sent_with_img_tag_without_regenerating(
+    monkeypatch, tmp_path, source_type, background
 ):
     plugin, event = make_plugin()
     output = BytesIO()
@@ -406,6 +411,11 @@ async def test_background_result_contains_saved_image_and_real_receipt(
     content = output.getvalue()
     elements = importlib.import_module("core.chat.message_elements")
     monkeypatch.setattr(elements, "get_data_path", lambda: tmp_path)
+    policy = importlib.import_module(
+        "core.plugin.builtin_plugins.kira-ai.file_send_policy"
+    )
+    monkeypatch.setattr(policy, "get_data_path", lambda: tmp_path)
+    monkeypatch.setattr(policy, "read_agent_file_access", lambda: {})
     main_thread = threading.get_ident()
     download_count = 0
 
@@ -419,7 +429,8 @@ async def test_background_result_contains_saved_image_and_real_receipt(
     monkeypatch.setattr(elements, "download_file", download)
     encoded = base64.b64encode(content).decode()
     if source_type == "path":
-        file = tmp_path / "original.png"
+        file = tmp_path / "temp" / "original, image & square.png"
+        file.parent.mkdir()
         file.write_bytes(content)
         source = str(file)
     elif source_type == "base64":
@@ -429,41 +440,58 @@ async def test_background_result_contains_saved_image_and_real_receipt(
     else:
         source = "https://example.invalid/output.png"
     image = Image(image=source, mime="image/png")
+    generate = AsyncMock(return_value=[image])
     monkeypatch.setattr(
         image_generation.ImageGenerationService,
         "generate_image",
-        AsyncMock(return_value=[image]),
+        generate,
     )
-    await tools.GenerateImageTool(plugin).execute(
-        event, "a blue square", background=True
+    result = await tools.GenerateImageTool(plugin).execute(
+        event, "a blue square", background=background
     )
-    await asyncio.wait_for(asyncio.gather(*plugin._background_image_tasks), timeout=3)
-    notice = plugin.ctx.publish_notice.call_args.args[1][0].text
+    if background:
+        await asyncio.wait_for(
+            asyncio.gather(*plugin._background_image_tasks), timeout=3
+        )
+        result = plugin.ctx.publish_notice.call_args.args[1][0].text
     stored_path = Path(
-        next(line[2:] for line in notice.splitlines() if line.startswith("- "))
+        next(line[2:] for line in result.splitlines() if line.startswith("- "))
     )
     assert stored_path.is_absolute()
     assert stored_path.read_bytes() == content
-    sent = plugin.ctx.send_message_chain.call_args.args[1][0]
-    assert sent.file_type == "path"
-    assert sent.file == str(stored_path)
-    assert "message_id: platform-image-1" in notice
+    plugin.ctx.send_message_chain.assert_not_awaited()
+    assert "message_id" not in result
+    tag_set = TagSet()
+    await plugin.inject_builtin_tags(event, LLMRequest(), tag_set)
+    messages = await MessageDeliveryService.parse_xml(
+        f"<msg><img>{escape(str(stored_path))}</img></msg>", tag_set
+    )
+    assert len(messages) == 1
+    assert len(messages[0]) == 1
+    sent_image = messages[0][0]
+    assert isinstance(sent_image, Image)
+    assert sent_image.file_type == "path"
+    assert Path(sent_image.file) == stored_path
+    assert await sent_image.to_path() == str(stored_path)
+    generate.assert_awaited_once()
     assert download_count == (1 if source_type == "url" else 0)
 
 
 @pytest.mark.anyio
-async def test_missing_receipt_ids_are_not_fabricated(monkeypatch, generated_image):
+async def test_foreground_result_contains_only_paths(
+    monkeypatch, generated_image, tmp_path
+):
     plugin, event = make_plugin()
-    plugin.ctx.send_message_chain.return_value = KiraIMSentResult()
+    second_path = tmp_path / "second.png"
+    PILImage.new("RGB", (2, 2)).save(second_path)
     monkeypatch.setattr(
         image_generation.ImageGenerationService,
         "generate_image",
-        AsyncMock(return_value=[generated_image]),
+        AsyncMock(return_value=[generated_image, Image(image=str(second_path))]),
     )
     result = await tools.GenerateImageTool(plugin).execute(event, "a square")
-    assert result.startswith("Image generated and sent to this chat.")
-    assert "message_id: unavailable" in result
-    assert "history_id" not in result
+    assert result == f"image_paths:\n- {generated_image.file}\n- {second_path}"
+    plugin.ctx.send_message_chain.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -499,7 +527,7 @@ async def test_foreground_wait_hands_off_same_generation_and_notifies_once(
         tool.execute(event, "a beach", path=["ref, one.png"], background=False),
         timeout=1,
     )
-    assert result.startswith("Image request accepted.")
+    assert result.startswith("Image generation is in progress.")
     assert requests == [("a beach", ["ref, one.png"])]
     assert not cancelled.is_set()
     assert len(plugin._background_image_tasks) == 1
@@ -516,10 +544,9 @@ async def test_foreground_wait_hands_off_same_generation_and_notifies_once(
         assert "delayed provider error detail" in chain[0].text
         plugin.ctx.send_message_chain.assert_not_awaited()
     else:
-        plugin.ctx.send_message_chain.assert_awaited_once()
-        assert plugin.ctx.send_message_chain.call_args.args[0] is original_session
+        plugin.ctx.send_message_chain.assert_not_awaited()
         assert f"- {generated_image.file}" in chain[0].text
-        assert "message_id: platform-image-1" in chain[0].text
+        assert "message_id" not in chain[0].text
     assert len(requests) == 1
     assert not plugin._background_image_tasks
 
@@ -543,8 +570,8 @@ async def test_foreground_completion_at_wait_boundary_returns_result_without_not
         AsyncMock(return_value=[generated_image]),
     )
     result = await tools.GenerateImageTool(plugin).execute(event, "a beach")
-    assert result.startswith("Image generated and sent")
-    plugin.ctx.send_message_chain.assert_awaited_once()
+    assert result == f"image_paths:\n- {generated_image.file}"
+    plugin.ctx.send_message_chain.assert_not_awaited()
     plugin.ctx.publish_notice.assert_not_awaited()
     assert not plugin._background_image_tasks
 
@@ -613,11 +640,13 @@ async def test_foreground_handoff_returns_through_default_tool_executor(
         ),
         timeout=1,
     )
-    assert response.tool_results[0]["content"].startswith("Image request accepted.")
+    assert response.tool_results[0]["content"].startswith(
+        "Image generation is in progress."
+    )
     assert not cancelled.is_set()
     release.set()
     await asyncio.wait_for(asyncio.gather(*plugin._background_image_tasks), timeout=1)
-    plugin.ctx.send_message_chain.assert_awaited_once()
+    plugin.ctx.send_message_chain.assert_not_awaited()
     plugin.ctx.publish_notice.assert_awaited_once()
 
 

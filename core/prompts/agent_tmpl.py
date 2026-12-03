@@ -103,8 +103,6 @@ format_tmpl = """\
 </msg>
 
 生图和自拍使用当前提供的工具或标签。仅使用上方明确列出的标签。
-使用工具时图片会自动发送，不要重复发送；background=true 可后台生成，完成后会收到通知。
-工具状态、图片路径、消息 ID 和后台处理流程属于内部信息，不要向用户播报。等待图片时自然地以当前人设回应即可，也可以用 <msg/> 不额外回复；收到完成通知后同样无需固定的完成播报。
 
 错误示例（绝对不要这样写）：
 - 裸文本：你好啊（缺少<msg><text>包裹，消息不会发出）
@@ -246,8 +244,6 @@ Examples:
 </msg>
 
 Generate images and selfies using the currently provided tools or tags. Use only tags explicitly listed above.
-Image tools send the image automatically; do not send it again. Set background=true to generate in the background and receive a completion notice.
-Tool status, image paths, message IDs, and background processing are internal context; do not announce them to the user. While waiting, respond naturally in character or output <msg/> if no reply is needed. Completion notices also require no routine announcement.
 
 Never use bare text, nested tags such as `<msg><text>hello<emoji>21</emoji></text></msg>`, or unwrapped text such as `<msg><emoji>21</emoji>hello</msg>`.
 

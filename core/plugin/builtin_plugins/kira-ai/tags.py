@@ -172,7 +172,8 @@ class SelfieTag(BaseTag):
         "to refer to the character in the first reference image</selfie> # Send a specific "
         "image, such as a selfie or any image with the character in it. The first reference "
         "image is always the active persona's configured reference image. DO NOT describe "
-        "the character's appearance, the first reference image already has it. Optional "
+        "the character's appearance, the first reference image already has it. "
+        "Describe the pose, clothing and scene. Optional "
         "path appends extra reference images in order, separated by commas; supports "
         "absolute paths and paths relative to data/, such as data/files/* or data/temp/*."
     )
@@ -254,6 +255,24 @@ def build_file_tag(sid: str = ""):
                 return []
 
     return FileTag
+
+
+def build_image_path_tag(sid: str = ""):
+    class ImagePathTag(build_file_tag(sid)):
+        name = "img"
+        description = (
+            "<img>image_path</img> # Send a local image, one path per tag. "
+            "Follows the file tag's access policy. Example: "
+            "<msg><img>data/temp/photo.png</img></msg>"
+        )
+
+        async def handle(self, value: str, **kwargs) -> list[BaseMessageElement]:
+            path, name = await self._resolve_local_file(value.strip())
+            if path is None:
+                return []
+            return [Image(image=path, name=name)]
+
+    return ImagePathTag
 
 
 class ForwardTag(BaseTag):
