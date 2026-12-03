@@ -7,6 +7,7 @@ import stat
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import BinaryIO
 
 from fastapi import Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -33,6 +34,11 @@ IMAGE_MIME_TYPES = frozenset(
         "image/vnd.microsoft.icon",
     }
 )
+
+
+def _save_upload_file(path: str, source: BinaryIO) -> None:
+    with open(path, "wb") as dest:
+        shutil.copyfileobj(source, dest)
 
 
 class SkillsRoutes(Routes):
@@ -532,8 +538,7 @@ class SkillsRoutes(Routes):
             # Create a temporary directory to extract the zip
             with tempfile.TemporaryDirectory() as temp_dir:
                 zip_path = os.path.join(temp_dir, file.filename)
-                with open(zip_path, "wb") as f:
-                    shutil.copyfileobj(file.file, f)
+                await asyncio.to_thread(_save_upload_file, zip_path, file.file)
 
                 # Extract the zip. safe_extract_zip rejects members whose paths
                 # escape extract_dir (Zip-Slip), unlike a bare extractall().

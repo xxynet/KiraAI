@@ -12,6 +12,7 @@ import wave
 from dataclasses import dataclass
 from io import BytesIO
 from math import gcd, sqrt
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -1702,8 +1703,7 @@ class BailianSTTClient(STTModelClient):
                 suffix = f".{audio_format}" if audio_format else ".wav"
                 fd, tmp_path = tempfile.mkstemp(suffix=suffix)
                 os.close(fd)
-                with open(tmp_path, "wb") as f:
-                    f.write(audio_bytes)
+                await asyncio.to_thread(Path(tmp_path).write_bytes, audio_bytes)
                 file_path = tmp_path
 
             text = await asyncio.wait_for(

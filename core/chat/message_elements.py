@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -11,6 +12,7 @@ import re
 import uuid
 from abc import ABC, abstractmethod
 from enum import Enum
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote, urlparse
 
@@ -87,6 +89,20 @@ def _move_no_clobber(source: str, candidate: str) -> str | None:
             os.unlink(candidate)
         return None
     return candidate
+
+
+def _read_base64_file(path: str) -> str:
+    return base64.b64encode(Path(path).read_bytes()).decode()
+
+
+def _write_base64_file(path: str, b64: str) -> None:
+    Path(path).write_bytes(base64.b64decode(b64))
+
+
+def _file_md5(path: str) -> str:
+    h = hashlib.new("md5")
+    h.update(Path(path).read_bytes())
+    return h.hexdigest()
 
 
 class ElementType(Enum):
@@ -310,8 +326,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
             os.close(os.open(file_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         if self.file_type in ("base64", "data_url"):
             b64 = await self.to_base64()
-            with open(file_path, "wb") as f:
-                f.write(base64.b64decode(b64))
+            await asyncio.to_thread(_write_base64_file, file_path, b64)
             return file_path
         if self.file_type == "url" and self.file:
             try:
@@ -403,8 +418,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
             except IndexError as err:
                 raise ValueError("Invalid data URL") from err
         if self.file_type == "path" and self.file is not None:
-            with open(self.file, "rb") as f:
-                return base64.b64encode(f.read()).decode()
+            return await asyncio.to_thread(_read_base64_file, self.file)
         if self.file_type == "url" and self.file is not None:
             data = await get_file_content(self.file)
             if not self._mime_from_caller:
@@ -514,11 +528,7 @@ class Image(BaseMediaElement):
         if self.image and self.image_type == "url":
             return await self._hash_image_from_url()
         if self.image and self.image_type == "path" and os.path.exists(self.image):
-            with open(self.image, "rb") as f:
-                data = f.read()
-            h = hashlib.new("md5")
-            h.update(data)
-            md5 = h.hexdigest()
+            md5 = await asyncio.to_thread(_file_md5, self.image)
             self.md5 = md5
             return md5
         raise ValueError("No image data available to hash")
@@ -576,11 +586,7 @@ class Sticker(BaseMediaElement):
         if self.file and self.file_type == "url":
             return await self._hash_image_from_url()
         if self.file and self.file_type == "path" and os.path.exists(self.file):
-            with open(self.file, "rb") as f:
-                data = f.read()
-            h = hashlib.new("md5")
-            h.update(data)
-            md5 = h.hexdigest()
+            md5 = await asyncio.to_thread(_file_md5, self.file)
             self.md5 = md5
             return md5
         raise ValueError("No image data available to hash")

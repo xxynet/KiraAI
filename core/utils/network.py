@@ -1,3 +1,4 @@
+import asyncio
 import time
 from typing import Any
 
@@ -42,12 +43,15 @@ async def download_file(
                     raise ValueError(f"Download exceeds the {max_bytes} byte limit")
 
             downloaded_bytes = 0
-            with open(path, "wb") as f:
+            f = await asyncio.to_thread(open, path, "wb")
+            try:
                 async for chunk in resp.aiter_bytes():
                     downloaded_bytes += len(chunk)
                     if max_bytes is not None and downloaded_bytes > max_bytes:
                         raise ValueError(f"Download exceeds the {max_bytes} byte limit")
-                    f.write(chunk)
+                    await asyncio.to_thread(f.write, chunk)
+            finally:
+                await asyncio.to_thread(f.close)
         return resp
 
 

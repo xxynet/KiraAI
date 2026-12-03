@@ -6,6 +6,7 @@ import re
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 from core.db.service import DatabaseService
@@ -193,8 +194,7 @@ class StickerManager:
         if os.path.exists(file_path):
             filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
             file_path = os.path.join(self.sticker_folder, filename)
-        with open(file_path, "wb") as f:
-            f.write(file_bytes)
+        await asyncio.to_thread(Path(file_path).write_bytes, file_bytes)
         await self.register_sticker(filename, final_desc, sid)
         return {
             "id": sid,

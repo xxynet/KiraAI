@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import uuid
@@ -122,8 +123,9 @@ class StickersRoutes(Routes):
         sticker_config_path = get_data_path() / "config" / "sticker.json"
         try:
             if sticker_config_path.exists():
-                with open(sticker_config_path, encoding="utf-8") as f:
-                    content = f.read()
+                content = await asyncio.to_thread(
+                    sticker_config_path.read_text, encoding="utf-8"
+                )
                 data = json.loads(content) if content.strip() else {}
             else:
                 data = {}
@@ -172,8 +174,7 @@ class StickersRoutes(Routes):
             filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
             file_path = sticker_folder / filename
         try:
-            with open(file_path, "wb") as f:
-                f.write(file_bytes)
+            await asyncio.to_thread(file_path.write_bytes, file_bytes)
         except Exception as e:
             logger.error(f"Failed to save sticker file {file_path}: {e}")
             raise HTTPException(status_code=500, detail="Failed to save sticker file")
@@ -181,8 +182,11 @@ class StickersRoutes(Routes):
         data[sid] = {"desc": final_desc, "path": filename}
         try:
             sticker_config_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(sticker_config_path, "w", encoding="utf-8") as f:
-                f.write(json.dumps(data, indent=4, ensure_ascii=False))
+            await asyncio.to_thread(
+                sticker_config_path.write_text,
+                json.dumps(data, indent=4, ensure_ascii=False),
+                encoding="utf-8",
+            )
         except Exception as e:
             logger.error(f"Failed to save stickers to {sticker_config_path}: {e}")
             raise HTTPException(status_code=500, detail="Failed to save stickers")
