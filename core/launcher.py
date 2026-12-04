@@ -75,30 +75,37 @@ class KiraLauncher:
         except (OSError, ValueError, RecursionError):
             webui_config = {}
 
-        try:
-            host = webui_config.get("host", "0.0.0.0")
-            port = webui_config.get("port", 5267)
+        host = webui_config.get("host", "0.0.0.0")
+        port = webui_config.get("port", 5267)
 
-            if self.disable_webui_auth and host not in ("localhost", "127.0.0.1"):
-                self.logger.warning(
-                    "Auth disabled — forcing host to 127.0.0.1 for security"
-                )
-                host = "127.0.0.1"
-
-            tasks = asyncio.gather(
-                self.lifecycle.init_and_run_system(
-                    on_initialized=lambda: self._log_webui_info(host, port),
-                ),
-                self.webui.run(host, port),
+        if self.disable_webui_auth and host not in ("localhost", "127.0.0.1"):
+            self.logger.warning(
+                "Auth disabled — forcing host to 127.0.0.1 for security"
             )
-            await tasks
+            host = "127.0.0.1"
+
+        lifecycle_task = asyncio.create_task(
+            self.lifecycle.init_and_run_system(
+                on_initialized=lambda: self._log_webui_info(host, port),
+            )
+        )
+        webui_task = asyncio.create_task(self.webui.run(host, port))
+        try:
+            await asyncio.gather(lifecycle_task, webui_task)
         except (asyncio.CancelledError, KeyboardInterrupt):
             self.logger.info("✨ Exiting KiraAI...")
             await self.lifecycle.stop()
             self.logger.info("✔ Exited KiraAI")
         except Exception:
             self.logger.exception("KiraAI startup failed")
-            await self.lifecycle.stop()
+            for task in (lifecycle_task, webui_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(lifecycle_task, webui_task, return_exceptions=True)
+            try:
+                await self.lifecycle.stop()
+            except Exception:
+                self.logger.exception("KiraAI cleanup failed after startup failure")
             raise
 
     def _log_webui_info(self, host: str, port: int):
