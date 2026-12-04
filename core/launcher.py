@@ -11,6 +11,9 @@ from webui.utils import _load_webui_config
 from .lifecycle import KiraLifecycle
 from .statistics import Statistics
 
+STARTUP_DRAIN_TIMEOUT = 15.0
+STARTUP_CANCEL_TIMEOUT = 5.0
+
 
 class KiraLauncher:
     """KiraAI Launcher"""
@@ -98,21 +101,93 @@ class KiraLauncher:
             self.logger.info("✔ Exited KiraAI")
         except Exception:
             self.logger.exception("KiraAI startup failed")
-            if not lifecycle_task.done():
-                lifecycle_task.cancel()
+            try:
+                await self._stop_startup_tasks(lifecycle_task, webui_task)
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                self.logger.info(
+                    "Startup shutdown interrupted; continuing lifecycle cleanup"
+                )
+            except Exception:
+                self.logger.exception("KiraAI startup task shutdown failed")
+            finally:
+                try:
+                    await self.lifecycle.stop()
+                except (Exception, asyncio.CancelledError):
+                    self.logger.exception("KiraAI cleanup failed after startup failure")
+            raise
+
+    async def _stop_startup_tasks(
+        self, lifecycle_task: asyncio.Task, webui_task: asyncio.Task
+    ) -> None:
+        if not lifecycle_task.done():
+            lifecycle_task.cancel()
+
+        async def drain() -> None:
             if not webui_task.done():
                 server = self.webui.server
                 # Uvicorn 0.35 skips shutdown if exit is requested during startup.
                 while not server.started and not webui_task.done():
                     await asyncio.sleep(0.01)
-                # Drain HTTP requests before tearing down their shared resources.
                 server.should_exit = True
             await asyncio.gather(lifecycle_task, webui_task, return_exceptions=True)
+
+        drain_task = asyncio.create_task(drain(), name="startup_drain")
+        try:
+            done, _ = await asyncio.wait({drain_task}, timeout=STARTUP_DRAIN_TIMEOUT)
+            if done:
+                await drain_task
+            else:
+                self.logger.warning(
+                    "Startup tasks did not drain within %.0fs; forcing shutdown",
+                    STARTUP_DRAIN_TIMEOUT,
+                )
+        finally:
+            # Cancelling serve() alone skips Uvicorn's listener and request cleanup.
+            server = getattr(self.webui, "server", None)
+            tasks = {lifecycle_task, webui_task, drain_task}
+            if server is not None:
+                server.should_exit = True
+                for listener in getattr(server, "servers", ()):
+                    listener.close()
+                state = getattr(server, "server_state", None)
+                if state is not None:
+                    for connection in tuple(state.connections):
+                        connection.shutdown()
+                    tasks.update(state.tasks)
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
             try:
-                await self.lifecycle.stop()
-            except Exception:
-                self.logger.exception("KiraAI cleanup failed after startup failure")
-            raise
+                _, pending = await asyncio.wait(tasks, timeout=STARTUP_CANCEL_TIMEOUT)
+                if pending:
+                    self.logger.error(
+                        "Startup tasks did not stop after cancellation within %.0fs: %s",
+                        STARTUP_CANCEL_TIMEOUT,
+                        ", ".join(sorted(task.get_name() for task in pending)),
+                    )
+            finally:
+                # A cancelled serve() also bypasses the ASGI shutdown event.
+                lifespan = getattr(server, "lifespan", None)
+                shutdown_event = getattr(lifespan, "shutdown_event", None)
+                if lifespan is not None and (
+                    shutdown_event is None or not shutdown_event.is_set()
+                ):
+                    shutdown_task = asyncio.create_task(lifespan.shutdown())
+                    try:
+                        done, _ = await asyncio.wait(
+                            {shutdown_task}, timeout=STARTUP_CANCEL_TIMEOUT
+                        )
+                        if done:
+                            await shutdown_task
+                        else:
+                            self.logger.error(
+                                "WebUI lifespan shutdown did not finish within %.0fs",
+                                STARTUP_CANCEL_TIMEOUT,
+                            )
+                    finally:
+                        if not shutdown_task.done():
+                            shutdown_task.cancel()
+                        await asyncio.gather(shutdown_task, return_exceptions=True)
 
     def _log_webui_info(self, host: str, port: int):
         self.logger.info(f"WebUI server started at http://{host}:{port}")
