@@ -121,7 +121,8 @@ class WeixinOCAdapter(BaseAdapter):
             ),
         )
 
-    async def _poll_inbound_updates(self) -> None:
+    async def _poll_inbound_updates(self) -> bool:
+        """Poll once; return False when the server reported an error."""
         data = await self.client.request_json(
             "POST",
             "ilink/bot/getupdates",
@@ -144,7 +145,7 @@ class WeixinOCAdapter(BaseAdapter):
                 self.info.name,
                 self._last_inbound_error,
             )
-            return
+            return False
         if errcode != 0:
             # Keep server diagnostics free of response bodies and credentials.
             self._last_inbound_error = f"ret={ret}, errcode={errcode}"
@@ -158,13 +159,13 @@ class WeixinOCAdapter(BaseAdapter):
                 self._sync_buf = ""
                 self._context_tokens.clear()
                 await self._save_account_state()
-                return
+                return False
             self.logger.warning(
                 "weixin_oc(%s): getupdates error: %s",
                 self.info.name,
                 self._last_inbound_error,
             )
-            return
+            return False
 
         if data.get("get_updates_buf"):
             self._sync_buf = str(data.get("get_updates_buf"))
@@ -172,10 +173,11 @@ class WeixinOCAdapter(BaseAdapter):
 
         for msg in data.get("msgs", []) if isinstance(data.get("msgs"), list) else []:
             if self._shutdown_event.is_set():
-                return
+                return True
             if not isinstance(msg, dict):
                 continue
             await self.im._handle_inbound_message(msg)
+        return True
 
     async def _save_account_state(self) -> None:
         """Persist account state without blocking the event loop."""
@@ -261,7 +263,7 @@ class WeixinOCAdapter(BaseAdapter):
                     )
                     raise RuntimeError("Weixin bot token is no longer valid")
                 try:
-                    await self._poll_inbound_updates()
+                    polled = await self._poll_inbound_updates()
                 except asyncio.TimeoutError:
                     self.logger.debug(
                         "weixin_oc(%s): inbound long-poll timeout",
@@ -274,6 +276,11 @@ class WeixinOCAdapter(BaseAdapter):
                         type(exc).__name__,
                     )
                     await asyncio.sleep(5)
+                else:
+                    # An expired session clears the token; let the next iteration
+                    # fail fast instead of waiting out an error backoff.
+                    if not polled and self.token:
+                        await asyncio.sleep(5)
         finally:
             await self._close_client()
 

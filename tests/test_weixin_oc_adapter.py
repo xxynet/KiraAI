@@ -267,6 +267,72 @@ async def test_poll_dispatches_dict_messages_with_cursor_and_timeout():
     assert kwargs["token_required"] is True
 
 
+async def test_poll_reports_success_and_server_error():
+    success = make_adapter()
+    success.client.responses.append({"msgs": []})
+    assert await success._poll_inbound_updates() is True
+
+    failure = make_adapter()
+    failure.client.responses.append({"ret": 1})
+    assert await failure._poll_inbound_updates() is False
+
+
+async def test_server_error_backoff_delays_next_poll(monkeypatch):
+    adapter = make_adapter()
+    polls = 0
+    second_poll = asyncio.Event()
+    sleeps = []
+
+    async def poll():
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            return False
+        second_poll.set()
+        await asyncio.Event().wait()
+
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        # Yield like the real sleep so the adapter task can make progress.
+        await real_sleep(0)
+
+    monkeypatch.setattr(adapter, "_poll_inbound_updates", poll)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    await start_adapter(adapter)
+    await asyncio.wait_for(second_poll.wait(), 1)
+    assert 5 in sleeps
+    await adapter.stop()
+
+
+async def test_successful_poll_does_not_back_off(monkeypatch):
+    adapter = make_adapter()
+    polls = 0
+    second_poll = asyncio.Event()
+    sleeps = []
+    real_sleep = asyncio.sleep
+
+    async def poll():
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            return True
+        second_poll.set()
+        await asyncio.Event().wait()
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(adapter, "_poll_inbound_updates", poll)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    await start_adapter(adapter)
+    await asyncio.wait_for(second_poll.wait(), 1)
+    assert 5 not in sleeps
+    await adapter.stop()
+
+
 async def test_expired_session_clears_credentials_and_persists_state(monkeypatch):
     adapter = make_adapter({"weixin_oc_sync_buf": "previous"})
     adapter._context_tokens["123"] = "old-context"

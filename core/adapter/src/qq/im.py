@@ -272,95 +272,149 @@ class QQIMCapability(IMCapability["QQAdapter"]):
     async def send_group_message(
         self, group_id: AdapterTargetId, message: MessageChain
     ) -> KiraIMSentResult:
-        try:
-            message_chain = await self._process_outgoing_message(message)
-            if not message_chain:
-                self.adapter.logger.warning("处理后的消息链为空，跳过群消息发送")
-                return KiraIMSentResult(
-                    None, ok=False, err="Empty message chain after processing"
-                )
-            ele = message_chain[0]
-            if isinstance(ele, Poke):
-                await self.adapter.bot.send_poke(user_id=ele.pid, group_id=group_id)
-                return KiraIMSentResult(message_id=None, is_notice=True)
-            elif isinstance(ele, File):
-                return await self._send_file(
-                    target_id=group_id, file=ele, is_group=True
-                )
-            elif isinstance(ele, Video):
-                return await self._send_video(
-                    target_id=group_id, video=ele, is_group=True
-                )
-            elif isinstance(ele, Forward):
-                return await self._send_forward(
-                    target_id=group_id, forward=ele, is_group=True
-                )
-
-            message_chain = QQMessageChain(message_chain)
-            result = await self.adapter.bot.send_group_message(
-                group_id=group_id, msg=message_chain
-            )
-            status = result.get("status")
-            retcode = result.get("retcode")
-            msg_res = KiraIMSentResult(None)
-            if status == "failed":
-                msg_res.ok = False
-                if retcode == 1200:
-                    msg_res.err = "禁言中或达到发言频率限制，消息发送失败"
-                else:
-                    msg_res.err = f"未知错误，消息发送失败，错误码：{retcode}"
-                return msg_res
-            message_id = str((result.get("data", {}) or {}).get("message_id"))
-            msg_res.message_id = message_id
-            return msg_res
-        except Exception as e:
-            return KiraIMSentResult(None, ok=False, err=str(e))
+        return await self._send_message_chain(group_id, message, is_group=True)
 
     async def send_direct_message(
         self, user_id: AdapterTargetId, message: MessageChain
     ) -> KiraIMSentResult:
-        msg_res = KiraIMSentResult(None)
+        return await self._send_message_chain(user_id, message, is_group=False)
+
+    async def _send_message_chain(
+        self, target_id: AdapterTargetId, message: MessageChain, *, is_group: bool
+    ) -> KiraIMSentResult:
+        channel = "群" if is_group else "私聊"
         try:
-            message_chain = await self._process_outgoing_message(message)
-            if not message_chain:
-                self.adapter.logger.warning("处理后的消息链为空，跳过私聊消息发送")
-                msg_res.ok = False
-                msg_res.err = "Empty message chain after processing"
-                return msg_res
-            ele = message_chain[0]
-            if isinstance(ele, Poke):
-                await self.adapter.bot.send_poke(user_id=ele.pid)
-                msg_res.is_notice = True
-                return msg_res
-            elif isinstance(ele, File):
-                return await self._send_file(
-                    target_id=user_id, file=ele, is_group=False
+            elements = await self._process_outgoing_message(message)
+            if not elements:
+                self.adapter.logger.warning(
+                    f"处理后的消息链为空，跳过{channel}消息发送"
                 )
-            elif isinstance(ele, Video):
-                return await self._send_video(
-                    target_id=user_id, video=ele, is_group=False
-                )
-            elif isinstance(ele, Forward):
-                return await self._send_forward(
-                    target_id=user_id, forward=ele, is_group=False
+                return KiraIMSentResult(
+                    None, ok=False, err="Empty message chain after processing"
                 )
 
-            message_chain = QQMessageChain(message_chain)
-            result = await self.adapter.bot.send_direct_message(
-                user_id=user_id, msg=message_chain
+            # Attachments and pokes cannot share a QQMessageChain, so flush the
+            # surrounding text/image segments and dispatch each special element.
+            results: list[KiraIMSentResult] = []
+            pending: list[Any] = []
+
+            async def flush_pending() -> None:
+                nonlocal pending
+                if not pending:
+                    return
+                try:
+                    part = await self._send_segments(
+                        target_id, pending, is_group=is_group
+                    )
+                except Exception as e:
+                    part = KiraIMSentResult(None, ok=False, err=str(e))
+                results.append(part)
+                pending = []
+
+            for ele in elements:
+                if isinstance(ele, (Poke, File, Video, Forward)):
+                    await flush_pending()
+                    try:
+                        part = await self._send_special_element(
+                            target_id, ele, is_group=is_group
+                        )
+                    except Exception as e:
+                        part = KiraIMSentResult(None, ok=False, err=str(e))
+                    results.append(part)
+                else:
+                    pending.append(ele)
+            await flush_pending()
+
+            first_error = next((part for part in results if not part.ok), None)
+            if first_error is not None:
+                for part in results:
+                    if not part.ok and part is not first_error:
+                        self.adapter.logger.warning(
+                            f"QQ {channel}消息部分发送失败: {part.err}"
+                        )
+                # Keep the delivered id as the reply anchor even if another
+                # segment of the same chain failed.
+                if first_error.message_id is None:
+                    first_error.message_id = next(
+                        (
+                            part.message_id
+                            for part in results
+                            if part.ok and part.message_id is not None
+                        ),
+                        None,
+                    )
+                return first_error
+            # Keep the first delivered message as the reply anchor instead of
+            # letting a trailing poke or attachment overwrite it.
+            return KiraIMSentResult(
+                message_id=next(
+                    (
+                        part.message_id
+                        for part in results
+                        if part.message_id is not None
+                    ),
+                    None,
+                ),
+                is_notice=any(part.is_notice for part in results),
             )
-            status = result.get("status")
-            retcode = result.get("retcode")
-            if status == "failed":
-                msg_res.ok = False
-                msg_res.err = f"未知错误，消息发送失败，错误码：{retcode}"
-                return msg_res
-            message_id = str((result.get("data", {}) or {}).get("message_id"))
-            msg_res.message_id = message_id
         except Exception as e:
-            msg_res.ok = False
-            msg_res.err = str(e)
-        return msg_res
+            return KiraIMSentResult(None, ok=False, err=str(e))
+
+    async def _send_segments(
+        self, target_id: AdapterTargetId, segments: list[Any], *, is_group: bool
+    ) -> KiraIMSentResult:
+        message_chain = QQMessageChain(segments)
+        if is_group:
+            response = await self.adapter.bot.send_group_message(
+                group_id=target_id, msg=message_chain
+            )
+        else:
+            response = await self.adapter.bot.send_direct_message(
+                user_id=target_id, msg=message_chain
+            )
+
+        result = KiraIMSentResult(None)
+        status = response.get("status")
+        if status == "failed":
+            retcode = response.get("retcode")
+            result.ok = False
+            if is_group and retcode == 1200:
+                result.err = "禁言中或达到发言频率限制，消息发送失败"
+            else:
+                result.err = f"未知错误，消息发送失败，错误码：{retcode}"
+            return result
+        message_id = (response.get("data", {}) or {}).get("message_id")
+        result.message_id = str(message_id) if message_id is not None else None
+        return result
+
+    async def _send_special_element(
+        self, target_id: AdapterTargetId, element: Any, *, is_group: bool
+    ) -> KiraIMSentResult:
+        if isinstance(element, Poke):
+            if is_group:
+                response = await self.adapter.bot.send_poke(
+                    user_id=element.pid, group_id=target_id
+                )
+            else:
+                response = await self.adapter.bot.send_poke(user_id=element.pid)
+            if response.get("status") == "failed":
+                return KiraIMSentResult(
+                    message_id=None,
+                    ok=False,
+                    err=f"未知错误，消息发送失败，错误码：{response.get('retcode')}",
+                )
+            return KiraIMSentResult(message_id=None, is_notice=True)
+        if isinstance(element, File):
+            return await self._send_file(
+                target_id=target_id, file=element, is_group=is_group
+            )
+        if isinstance(element, Video):
+            return await self._send_video(
+                target_id=target_id, video=element, is_group=is_group
+            )
+        return await self._send_forward(
+            target_id=target_id, forward=element, is_group=is_group
+        )
 
     async def process_incoming_message(self, msg) -> MessageChain:
         """Convert OneBot segments into the shared message format."""
