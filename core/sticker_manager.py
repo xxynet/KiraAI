@@ -11,7 +11,7 @@ from typing import Any
 
 from core.db.service import DatabaseService
 from core.logging_manager import get_logger
-from core.utils.async_utils import run_sync
+from core.utils.async_utils import run_async, run_sync
 from core.utils.path_utils import get_data_path
 
 logger = get_logger("sticker", "orange")
@@ -26,10 +26,23 @@ class StickerManager:
         self._sticker_index: int = 0
         self._on_registered_callbacks: list[Callable] = []
         self._write_lock = asyncio.Lock()
+        # Serializes publish + register (and scanner registration) with the
+        # worker that performs them. Unlike _write_lock this is acquired inside
+        # the shielded commit task, so a caller that gives up waiting cannot
+        # release it while the commit is still publishing.
+        self._publish_lock = asyncio.Lock()
 
     async def init(self) -> None:
         """Load stickers from database into memory cache."""
         os.makedirs(self.sticker_folder, exist_ok=True)
+        # Drop uploads interrupted by a crash; they were never committed. They
+        # live in a dedicated subdirectory so a published sticker can never
+        # collide with the staging name.
+        upload_dir = Path(self.sticker_folder) / ".uploading"
+        if upload_dir.is_dir():
+            for stale in upload_dir.glob("*"):
+                with contextlib.suppress(OSError):
+                    stale.unlink(missing_ok=True)
         await self._load_from_db()
 
     def on_sticker_registered(self, callback: Callable) -> None:
@@ -107,6 +120,22 @@ class StickerManager:
         asyncio.create_task(
             self._fire_registered(sid, {"desc": desc, "path": filename})
         )
+
+    async def register_scanned_sticker(self, filename: str, desc: str) -> bool:
+        """Register a file found by the scanner unless it is already handled.
+
+        Uploads publish and register while holding ``_write_lock`` and
+        ``_publish_lock``; taking the same locks here makes the existence +
+        duplicate checks atomic with the upload commit instead of racing its
+        publish/register window.
+        """
+        async with self._write_lock, self._publish_lock:
+            if filename in self._sticker_paths:
+                return False
+            if not os.path.exists(os.path.join(self.sticker_folder, filename)):
+                return False
+            await self.register_sticker(filename, desc)
+            return True
 
     async def update_sticker_desc(self, sticker_id: str, desc: str):
         sid = str(sticker_id)
@@ -193,16 +222,64 @@ class StickerManager:
             safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name_only)
             if not safe_name or safe_name in (".", ".."):
                 safe_name = "file"
-            filename = f"{safe_name}{ext}"
             os.makedirs(self.sticker_folder, exist_ok=True)
-            file_path = os.path.join(self.sticker_folder, filename)
-            if os.path.exists(file_path):
-                filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
-                file_path = os.path.join(self.sticker_folder, filename)
-            await run_sync(Path(file_path).write_bytes, file_bytes)
-            await self.register_sticker(filename, final_desc, sid)
+            upload_dir = os.path.join(self.sticker_folder, ".uploading")
+            os.makedirs(upload_dir, exist_ok=True)
+            upload_path = os.path.join(upload_dir, uuid.uuid4().hex)
+            try:
+                await run_sync(
+                    Path(upload_path).write_bytes, file_bytes, settle_timeout=10.0
+                )
+                # Publish and register as one unit so a cancellation can never
+                # leave a written file without its database row.
+                filename = await run_async(
+                    self._commit_sticker(upload_path, safe_name, ext, final_desc, sid),
+                    settle_timeout=15.0,
+                )
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    Path(upload_path).unlink(missing_ok=True)
+                raise
             return {
                 "id": sid,
                 "desc": final_desc,
                 "path": filename,
             }
+
+    async def _commit_sticker(
+        self,
+        upload_path: str,
+        safe_name: str,
+        ext: str,
+        desc: str,
+        sid: str,
+    ) -> str:
+        async with self._publish_lock:
+            # A commit abandoned by its caller can still be running after the
+            # lock it was selected under has been released. Re-check the id and
+            # the target name here so it cannot duplicate a row or overwrite a
+            # sticker published in the meantime.
+            if sid in self._sticker_cache:
+                raise ValueError(f"Sticker id {sid} already exists")
+            filename = f"{safe_name}{ext}"
+            file_path = os.path.join(self.sticker_folder, filename)
+            if os.path.exists(file_path):
+                filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
+                file_path = os.path.join(self.sticker_folder, filename)
+            await run_sync(os.replace, upload_path, file_path, settle_timeout=10.0)
+            try:
+                await self.register_sticker(filename, desc, sid)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Only roll the file back when no row references it.
+                if (
+                    sid not in self._sticker_cache
+                    and filename not in self._sticker_paths
+                ):
+                    with contextlib.suppress(OSError):
+                        await run_sync(
+                            os.replace, file_path, upload_path, settle_timeout=10.0
+                        )
+                raise
+            return filename

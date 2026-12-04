@@ -145,3 +145,46 @@ async def test_download_file_enforces_limit_while_streaming(tmp_path, monkeypatc
         await network.download_file("https://example.test/plugin.zip", str(target), max_bytes=5)
 
     assert target.read_bytes() == b"123"
+
+
+@pytest.mark.anyio
+async def test_download_close_error_does_not_mask_stream_error(tmp_path, monkeypatch):
+    class BrokenStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"123"
+            raise RuntimeError("stream broke")
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, stream=BrokenStream())
+    )
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        network.httpx, "AsyncClient",
+        lambda **kwargs: original_client(transport=transport, **kwargs),
+    )
+
+    def open_with_failing_close(path, mode):
+        handle = builtins.open(path, mode)
+
+        class Output:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.close()
+
+            def write(self, chunk):
+                return handle.write(chunk)
+
+            def close(self):
+                handle.close()
+                raise OSError("close failed")
+
+        return Output()
+
+    monkeypatch.setattr(network, "open", open_with_failing_close, raising=False)
+
+    with pytest.raises(RuntimeError, match="stream broke"):
+        await network.download_file(
+            "https://example.test/plugin.zip", str(tmp_path / "plugin.zip")
+        )
