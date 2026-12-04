@@ -1,10 +1,14 @@
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from core.launcher import KiraLauncher
+from webui.app import KiraWebUI
 
 
 @pytest.mark.anyio
@@ -104,7 +108,7 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
 
 
 @pytest.mark.anyio
-async def test_startup_failure_cancels_webui_before_lifecycle_cleanup(monkeypatch):
+async def test_startup_failure_stops_webui_before_lifecycle_cleanup(monkeypatch):
     launcher = KiraLauncher()
     launcher.logger = Mock()
     events = []
@@ -113,18 +117,19 @@ async def test_startup_failure_cancels_webui_before_lifecycle_cleanup(monkeypatc
         await asyncio.sleep(0)
         raise RuntimeError("initialization failed")
 
+    server = SimpleNamespace(should_exit=False, started=True)
+
     async def run_webui(host, port):
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            events.append("webui-cancelled")
-            raise
+        while not server.should_exit:
+            await asyncio.sleep(0)
+        events.append("webui-stopped")
 
     async def stop():
         events.append("stop")
 
     webui = SimpleNamespace(
-        run=run_webui, access_token="test-token", access_token_generated=False
+        run=run_webui, server=server,
+        access_token="test-token", access_token_generated=False,
     )
     monkeypatch.setattr(
         "core.launcher.KiraLifecycle",
@@ -147,7 +152,7 @@ async def test_startup_failure_cancels_webui_before_lifecycle_cleanup(monkeypatc
     finally:
         loop.set_exception_handler(handler)
 
-    assert events == ["webui-cancelled", "stop"]
+    assert events == ["webui-stopped", "stop"]
 
 
 @pytest.mark.anyio
@@ -238,3 +243,171 @@ async def test_startup_failure_preserves_original_error_when_cleanup_fails(monke
         "KiraAI startup failed",
         "KiraAI cleanup failed after startup failure",
     ]
+
+
+@pytest.mark.anyio
+async def test_startup_failure_drains_real_webui_before_lifecycle_cleanup(monkeypatch):
+    events = []
+    request_started = asyncio.Event()
+    release_request = asyncio.Event()
+    cleanup_started = asyncio.Event()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        events.append("webui-shutdown")
+
+    app = FastAPI(lifespan=lifespan)
+
+    @app.get("/probe")
+    async def probe():
+        request_started.set()
+        await release_request.wait()
+        events.append("request-finished")
+        return {"ok": True}
+
+    async def initialize(**kwargs):
+        await request_started.wait()
+        raise RuntimeError("initialization failed")
+
+    async def stop():
+        cleanup_started.set()
+        events.append("lifecycle-stop")
+
+    lifecycle = SimpleNamespace(init_and_run_system=initialize, stop=stop)
+    webui = object.__new__(KiraWebUI)
+    webui.app = app
+    webui.lifecycle = lifecycle
+    webui.is_prod = True
+    webui.access_token = "test-token"
+    webui.access_token_generated = False
+    launcher = KiraLauncher()
+    launcher.logger = Mock()
+    monkeypatch.setattr("core.launcher.KiraLifecycle", lambda **kwargs: lifecycle)
+    monkeypatch.setattr("core.launcher.Statistics", Mock())
+    monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
+    monkeypatch.setattr("core.utils.dist_checker.ensure_dist", AsyncMock())
+    monkeypatch.setattr(
+        "core.launcher._load_webui_config", lambda: {"host": "127.0.0.1", "port": 0}
+    )
+
+    async def wait_until(predicate):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    start_task = asyncio.create_task(launcher.start())
+    request_task = None
+    try:
+        await asyncio.wait_for(
+            wait_until(lambda: hasattr(webui, "server") and webui.server.started),
+            timeout=5,
+        )
+        listener = webui.server.servers[0]
+        port = listener.sockets[0].getsockname()[1]
+        async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+            request_task = asyncio.create_task(
+                client.get(f"http://127.0.0.1:{port}/probe")
+            )
+            await asyncio.wait_for(request_started.wait(), timeout=5)
+            await asyncio.wait_for(
+                wait_until(
+                    lambda: webui.server.should_exit or cleanup_started.is_set()
+                ),
+                timeout=5,
+            )
+            assert webui.server.should_exit
+            assert not cleanup_started.is_set()
+            release_request.set()
+            with pytest.raises(RuntimeError, match="initialization failed"):
+                await asyncio.wait_for(asyncio.shield(start_task), timeout=5)
+            response = await request_task
+            assert response.status_code == 200
+            assert events == ["request-finished", "webui-shutdown", "lifecycle-stop"]
+            assert not listener.is_serving()
+            assert not listener.sockets
+            assert not webui.server.server_state.tasks
+            with pytest.raises(httpx.ConnectError):
+                await client.get(f"http://127.0.0.1:{port}/probe")
+    finally:
+        release_request.set()
+        if hasattr(webui, "server"):
+            webui.server.should_exit = True
+        if not start_task.done():
+            start_task.cancel()
+        await asyncio.gather(start_task, return_exceptions=True)
+        if request_task is not None:
+            await asyncio.gather(request_task, return_exceptions=True)
+        if hasattr(webui, "server") and hasattr(webui.server, "servers"):
+            if any(server.is_serving() for server in webui.server.servers):
+                await asyncio.wait_for(webui.server.shutdown(), timeout=5)
+        loop.set_exception_handler(handler)
+
+
+@pytest.mark.anyio
+async def test_startup_failure_waits_for_webui_startup_before_requesting_exit(
+    monkeypatch,
+):
+    startup_entered = asyncio.Event()
+    release_startup = asyncio.Event()
+    startup_failed = asyncio.Event()
+    events = []
+
+    @asynccontextmanager
+    async def lifespan(app):
+        startup_entered.set()
+        await release_startup.wait()
+        events.append(("startup", webui.server.should_exit))
+        yield
+        events.append("webui-shutdown")
+
+    async def initialize(**kwargs):
+        await startup_entered.wait()
+        raise RuntimeError("initialization failed")
+
+    async def stop():
+        events.append("lifecycle-stop")
+
+    lifecycle = SimpleNamespace(init_and_run_system=initialize, stop=stop)
+    webui = object.__new__(KiraWebUI)
+    webui.app = FastAPI(lifespan=lifespan)
+    webui.lifecycle = lifecycle
+    webui.is_prod = True
+    webui.access_token = "test-token"
+    webui.access_token_generated = False
+    launcher = KiraLauncher()
+    launcher.logger = Mock()
+    monkeypatch.setattr("core.launcher.KiraLifecycle", lambda **kwargs: lifecycle)
+    monkeypatch.setattr("core.launcher.Statistics", Mock())
+    monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
+    monkeypatch.setattr("core.utils.dist_checker.ensure_dist", AsyncMock())
+    monkeypatch.setattr(
+        "core.launcher._load_webui_config", lambda: {"host": "127.0.0.1", "port": 0}
+    )
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    launcher.logger.exception.side_effect = lambda *args: startup_failed.set()
+    start_task = asyncio.create_task(launcher.start())
+    try:
+        await asyncio.wait_for(startup_entered.wait(), timeout=5)
+        await asyncio.wait_for(startup_failed.wait(), timeout=5)
+        release_startup.set()
+        with pytest.raises(RuntimeError, match="initialization failed"):
+            await asyncio.wait_for(asyncio.shield(start_task), timeout=5)
+        assert events == [("startup", False), "webui-shutdown", "lifecycle-stop"]
+        assert all(
+            not server.is_serving() and not server.sockets
+            for server in webui.server.servers
+        )
+    finally:
+        release_startup.set()
+        if hasattr(webui, "server"):
+            webui.server.should_exit = True
+        if not start_task.done():
+            start_task.cancel()
+        await asyncio.gather(start_task, return_exceptions=True)
+        if hasattr(webui, "server") and hasattr(webui.server, "servers"):
+            if any(server.is_serving() for server in webui.server.servers):
+                await asyncio.wait_for(webui.server.shutdown(), timeout=5)
+        loop.set_exception_handler(handler)

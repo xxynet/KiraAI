@@ -98,9 +98,15 @@ class KiraLauncher:
             self.logger.info("✔ Exited KiraAI")
         except Exception:
             self.logger.exception("KiraAI startup failed")
-            for task in (lifecycle_task, webui_task):
-                if not task.done():
-                    task.cancel()
+            if not lifecycle_task.done():
+                lifecycle_task.cancel()
+            if not webui_task.done():
+                server = self.webui.server
+                # Uvicorn 0.35 skips shutdown if exit is requested during startup.
+                while not server.started and not webui_task.done():
+                    await asyncio.sleep(0.01)
+                # Drain HTTP requests before tearing down their shared resources.
+                server.should_exit = True
             await asyncio.gather(lifecycle_task, webui_task, return_exceptions=True)
             try:
                 await self.lifecycle.stop()
