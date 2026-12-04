@@ -1,4 +1,4 @@
-"""SDK adapter regression tests for pagination and connection cleanup."""
+"""SDK adapter regression tests for discovery compatibility and cleanup."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -14,21 +14,27 @@ from core.agent.mcp_mgr import MCPServer
 
 
 @pytest.mark.anyio
-async def test_list_tools_collects_all_pages(monkeypatch):
+@pytest.mark.parametrize("next_cursor", [None, "", "again", "page-two"])
+async def test_list_tools_returns_first_page_like_fastmcp(monkeypatch, next_cursor):
     first = Tool(name="first", inputSchema={})
     second = Tool(name="second", inputSchema={})
     session = AsyncMock()
     session.list_tools.side_effect = [
-        ListToolsResult(tools=[first], nextCursor="page-two"),
-        ListToolsResult(tools=[second]),
+        ListToolsResult(tools=[first], nextCursor=next_cursor),
+        ListToolsResult(tools=[second], nextCursor=next_cursor),
     ]
     client = MCPClient(MCPServer(type="stdio", id="pages", enabled=True, name="pages"))
     monkeypatch.setattr(client, "_get_session", lambda: session)
 
-    assert await client.list_tools() == [first, second]
-    assert [call.kwargs for call in session.list_tools.call_args_list] == [
-        {"cursor": None}, {"cursor": "page-two"},
-    ]
+    assert await client.list_tools() == [first]
+    session.list_tools.assert_awaited_once_with()
+    # A later discovery still makes its own first-page request.
+    assert await client.list_tools() == [second]
+    assert session.list_tools.await_count == 2
+    assert all(
+        not call.args and not call.kwargs
+        for call in session.list_tools.call_args_list
+    )
 
 
 @pytest.mark.anyio

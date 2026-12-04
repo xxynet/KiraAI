@@ -124,15 +124,9 @@ class MCPClient:
         return True
 
     async def list_tools(self) -> list[Tool]:
-        session = self._get_session()
-        tools: list[Tool] = []
-        cursor = None
-        while True:
-            result = await session.list_tools(cursor=cursor)
-            tools.extend(result.tools)
-            if not result.nextCursor:
-                return tools
-            cursor = result.nextCursor
+        # Match FastMCP's single-page discovery behavior.
+        result = await self._get_session().list_tools()
+        return result.tools
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], timeout: float
