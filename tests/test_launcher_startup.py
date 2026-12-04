@@ -508,3 +508,121 @@ async def test_startup_failure_cleans_up_when_webui_never_starts(
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         loop.set_exception_handler(handler)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["startup", "shutdown"])
+@pytest.mark.parametrize("completion", ["graceful", "timeout", "cancel", "resist"])
+async def test_startup_failure_settles_real_lifespan_hooks_before_teardown(
+    monkeypatch, phase, completion
+):
+    hook_entered = asyncio.Event()
+    release_hook = asyncio.Event()
+    startup_failed = asyncio.Event()
+    events = []
+    teardown_states = []
+    startup_error = RuntimeError("initialization failed")
+    app_task = None
+
+    async def run_hook():
+        hook_entered.set()
+        try:
+            await release_hook.wait()
+        except asyncio.CancelledError:
+            events.append("hook-cancelled")
+            if completion != "resist":
+                raise
+            while not release_hook.is_set():
+                try:
+                    await release_hook.wait()
+                except asyncio.CancelledError:
+                    pass
+        finally:
+            if completion != "resist" or release_hook.is_set():
+                events.append("hook-finished")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        nonlocal app_task
+        app_task = asyncio.current_task()
+        if phase == "startup":
+            await run_hook()
+        yield
+        if phase == "shutdown":
+            await run_hook()
+
+    async def initialize(**kwargs):
+        if phase == "startup":
+            await hook_entered.wait()
+        else:
+            while not hasattr(webui, "server") or not webui.server.started:
+                await asyncio.sleep(0.01)
+        raise startup_error
+
+    async def stop():
+        teardown_states.append(app_task.done())
+        events.append("lifecycle-stop")
+
+    lifecycle = SimpleNamespace(init_and_run_system=initialize, stop=stop)
+    webui = object.__new__(KiraWebUI)
+    webui.app = FastAPI(lifespan=lifespan)
+    webui.lifecycle = lifecycle
+    webui.is_prod = True
+    webui.access_token = "test-token"
+    webui.access_token_generated = False
+    launcher = KiraLauncher()
+    launcher.logger = Mock()
+    launcher.logger.exception.side_effect = lambda *args: startup_failed.set()
+    monkeypatch.setattr("core.launcher.KiraLifecycle", lambda **kwargs: lifecycle)
+    monkeypatch.setattr("core.launcher.Statistics", Mock())
+    monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
+    monkeypatch.setattr("core.utils.dist_checker.ensure_dist", AsyncMock())
+    monkeypatch.setattr(
+        "core.launcher._load_webui_config", lambda: {"host": "127.0.0.1", "port": 0}
+    )
+    if completion in ("timeout", "resist"):
+        monkeypatch.setattr("core.launcher.STARTUP_DRAIN_TIMEOUT", 0.2)
+        monkeypatch.setattr("core.launcher.STARTUP_CANCEL_TIMEOUT", 0.05)
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    task = asyncio.create_task(launcher.start())
+    try:
+        await asyncio.wait_for(hook_entered.wait(), timeout=5)
+        await asyncio.wait_for(startup_failed.wait(), timeout=5)
+        if completion == "graceful":
+            release_hook.set()
+        elif completion == "cancel":
+            task.cancel()
+            monkeypatch.setattr("core.launcher.STARTUP_CANCEL_TIMEOUT", 0.05)
+        with pytest.raises(RuntimeError) as error:
+            await asyncio.wait_for(asyncio.shield(task), timeout=5)
+        assert error.value is startup_error
+        if completion == "resist":
+            assert not app_task.done()
+            assert teardown_states == []
+            assert any(
+                "skipping shared lifecycle" in str(call)
+                for call in launcher.logger.error.call_args_list
+            )
+        else:
+            assert app_task.done()
+            assert teardown_states == [True]
+            assert events.index("hook-finished") < events.index("lifecycle-stop")
+            assert ("hook-cancelled" in events) == (completion != "graceful")
+        assert webui.lifespan_task is app_task
+        assert all(
+            not listener.is_serving() and not listener.sockets
+            for listener in getattr(webui.server, "servers", ())
+        )
+    finally:
+        release_hook.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if app_task is not None:
+            await asyncio.wait_for(asyncio.shield(app_task), timeout=5)
+        if hasattr(webui, "server"):
+            webui.server.should_exit = True
+            for listener in getattr(webui.server, "servers", ()):
+                listener.close()
+        loop.set_exception_handler(handler)

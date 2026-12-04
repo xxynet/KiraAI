@@ -110,10 +110,19 @@ class KiraLauncher:
             except Exception:
                 self.logger.exception("KiraAI startup task shutdown failed")
             finally:
-                try:
-                    await self.lifecycle.stop()
-                except (Exception, asyncio.CancelledError):
-                    self.logger.exception("KiraAI cleanup failed after startup failure")
+                lifespan_task = getattr(self.webui, "lifespan_task", None)
+                if lifespan_task is not None and not lifespan_task.done():
+                    self.logger.error(
+                        "WebUI lifespan task is still running; skipping shared lifecycle "
+                        "teardown to avoid racing its hooks"
+                    )
+                else:
+                    try:
+                        await self.lifecycle.stop()
+                    except (Exception, asyncio.CancelledError):
+                        self.logger.exception(
+                            "KiraAI cleanup failed after startup failure"
+                        )
             raise
 
     async def _stop_startup_tasks(
@@ -166,28 +175,44 @@ class KiraLauncher:
                         ", ".join(sorted(task.get_name() for task in pending)),
                     )
             finally:
-                # A cancelled serve() also bypasses the ASGI shutdown event.
-                lifespan = getattr(server, "lifespan", None)
-                shutdown_event = getattr(lifespan, "shutdown_event", None)
-                if lifespan is not None and (
-                    shutdown_event is None or not shutdown_event.is_set()
-                ):
-                    shutdown_task = asyncio.create_task(lifespan.shutdown())
-                    try:
-                        done, _ = await asyncio.wait(
-                            {shutdown_task}, timeout=STARTUP_CANCEL_TIMEOUT
+                try:
+                    # A cancelled serve() also bypasses the ASGI shutdown event.
+                    lifespan = getattr(server, "lifespan", None)
+                    shutdown_event = getattr(lifespan, "shutdown_event", None)
+                    if lifespan is not None and (
+                        shutdown_event is None or not shutdown_event.is_set()
+                    ):
+                        shutdown_task = asyncio.create_task(lifespan.shutdown())
+                        try:
+                            done, _ = await asyncio.wait(
+                                {shutdown_task}, timeout=STARTUP_CANCEL_TIMEOUT
+                            )
+                            if done:
+                                await shutdown_task
+                            else:
+                                self.logger.error(
+                                    "WebUI lifespan shutdown did not finish within %.0fs",
+                                    STARTUP_CANCEL_TIMEOUT,
+                                )
+                        finally:
+                            if not shutdown_task.done():
+                                shutdown_task.cancel()
+                            await asyncio.gather(shutdown_task, return_exceptions=True)
+                finally:
+                    # The shutdown waiter does not own the task executing ASGI hooks.
+                    lifespan_task = getattr(self.webui, "lifespan_task", None)
+                    if lifespan_task is not None and not lifespan_task.done():
+                        lifespan_task.cancel()
+                        _, pending = await asyncio.wait(
+                            {lifespan_task}, timeout=STARTUP_CANCEL_TIMEOUT
                         )
-                        if done:
-                            await shutdown_task
-                        else:
+                        if pending:
                             self.logger.error(
-                                "WebUI lifespan shutdown did not finish within %.0fs",
+                                "WebUI lifespan task %s did not stop after cancellation "
+                                "within %.0fs",
+                                lifespan_task.get_name(),
                                 STARTUP_CANCEL_TIMEOUT,
                             )
-                    finally:
-                        if not shutdown_task.done():
-                            shutdown_task.cancel()
-                        await asyncio.gather(shutdown_task, return_exceptions=True)
 
     def _log_webui_info(self, host: str, port: int):
         self.logger.info(f"WebUI server started at http://{host}:{port}")

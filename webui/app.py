@@ -3,6 +3,7 @@ KiraAI WebUI Application
 Provides a web-based admin panel for managing KiraAI system
 """
 
+import asyncio
 import mimetypes
 import os
 from pathlib import Path
@@ -175,9 +176,16 @@ class KiraWebUI:
         # SPA catch-all must be registered last
         auth_routes.register_spa_fallback()
 
+    async def _run_app(self, scope, receive, send) -> None:
+        if scope["type"] == "lifespan":
+            self.lifespan_task = asyncio.current_task()
+        await self.app(scope, receive, send)
+
     async def run(self, host: str, port: int):
+        self.lifespan_task: asyncio.Task | None = None
         config = uvicorn.Config(
-            self.app,
+            self._run_app,
+            interface="asgi3",
             host=host,
             port=port,
             log_level="warning" if self.is_prod else "info",
