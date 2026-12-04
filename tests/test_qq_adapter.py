@@ -307,6 +307,121 @@ async def test_special_sends_use_native_client_operations(group, kind):
 
 
 @pytest.mark.parametrize("group", [False, True])
+async def test_mixed_chain_dispatches_text_and_attachment(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {"message_id": 789}}
+    upload = adapter.bot.upload_group_file if group else adapter.bot.upload_private_file
+    upload.return_value = {"status": "ok", "data": {"message_id": 790}}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+    file = File("https://example.test/a.txt", name="a.txt")
+
+    result = await sender("123", MessageChain([Text("before"), file, Text("after")]))
+
+    assert result.ok and result.message_id == "789"
+    assert [
+        call.kwargs["msg"].to_list() for call in batch.await_args_list
+    ] == [
+        [{"type": "text", "data": {"text": "before"}}],
+        [{"type": "text", "data": {"text": "after"}}],
+    ]
+    upload.assert_awaited_once()
+    assert upload.await_args.kwargs["file"] == file.file
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_mixed_chain_reports_attachment_failure_without_dropping_text(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {"message_id": 789}}
+    upload = adapter.bot.upload_group_file if group else adapter.bot.upload_private_file
+    upload.return_value = {"status": "failed", "retcode": 1}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+    file = File("https://example.test/a.txt", name="a.txt")
+
+    result = await sender("123", MessageChain([Text("before"), file, Text("after")]))
+
+    assert not result.ok
+    assert result.message_id == "789"
+    assert batch.await_count == 2
+    upload.assert_awaited_once()
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_text_message_id_survives_trailing_attachment(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {"message_id": 789}}
+    upload = adapter.bot.upload_group_file if group else adapter.bot.upload_private_file
+    upload.return_value = {"status": "ok", "data": {"message_id": 790}}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+    file = File("https://example.test/a.txt", name="a.txt")
+
+    result = await sender("123", MessageChain([Text("caption"), file]))
+
+    assert result.ok
+    assert result.message_id == "789"
+    upload.assert_awaited_once()
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_missing_batch_message_id_is_not_reported_as_none_string(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {}}
+    upload = adapter.bot.upload_group_file if group else adapter.bot.upload_private_file
+    upload.return_value = {"status": "ok", "data": {"message_id": 790}}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+    file = File("https://example.test/a.txt", name="a.txt")
+
+    result = await sender("123", MessageChain([Text("caption"), file]))
+    assert result.ok
+    assert result.message_id == "790"
+
+    result = await sender("123", MessageChain([Text("hi")]))
+    assert result.ok
+    assert result.message_id is None
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_poke_failure_does_not_drop_following_text(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    adapter.bot.send_poke.side_effect = ConnectionError("connection closed")
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {"message_id": 789}}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+
+    result = await sender("123", MessageChain([Poke("456"), Text("after")]))
+
+    assert not result.ok
+    batch.assert_awaited_once()
+    assert batch.await_args.kwargs["msg"].to_list() == [
+        {"type": "text", "data": {"text": "after"}},
+    ]
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_trailing_poke_keeps_text_message_id(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {"message_id": 789}}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+
+    result = await sender("123", MessageChain([Text("hi"), Poke("456")]))
+
+    assert result.ok
+    assert result.message_id == "789"
+    assert result.is_notice
+    adapter.bot.send_poke.assert_awaited_once()
+
+
+@pytest.mark.parametrize("group", [False, True])
 async def test_empty_and_failed_sends_keep_error_contract(group):
     adapter = make_adapter()
     adapter.bot = AsyncMock()
