@@ -102,11 +102,11 @@
             {{ $t('adapter.modal_platform_label') }}
           </label>
           <CustomSelect
-            v-model="form.platform"
+            :model-value="form.platform"
             :options="platformOptions"
             :placeholder="$t('adapter.platform_placeholder') || 'Select adapter platform...'"
             :disabled="editMode"
-            @update:model-value="onPlatformChange"
+            @update:model-value="onCreatePlatformChange"
           />
         </div>
         <div class="mb-4">
@@ -203,6 +203,7 @@ import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
 import { useTheme } from '@/composables/useTheme'
 import { notify } from '@/composables/useNotification'
+import { getAvailableName } from '@/utils/availableName'
 import {
   getAdapters, getAdapterPlatforms, getAdapterSchema,
   createAdapter, updateAdapter, deleteAdapter,
@@ -450,6 +451,15 @@ function deepClone<T>(obj: T): T {
   } catch {
     return JSON.parse(JSON.stringify(obj))
   }
+}
+
+function onCreatePlatformChange(platform: string) {
+  if (platform !== form.value.platform) {
+    const baseName = platform.replace(/:/g, '-')
+    form.value.platform = platform
+    form.value.name = platform ? getAvailableName(baseName, adapters.value.map(adapter => adapter.name)) : ''
+  }
+  void onPlatformChange(platform)
 }
 
 async function onPlatformChange(platform: string, preserveConfig = false) {
