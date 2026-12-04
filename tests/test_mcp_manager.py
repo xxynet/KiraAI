@@ -1,6 +1,5 @@
 """Tests for MCPManager persistent connection handling."""
 
-import fastmcp
 import pytest
 from mcp.types import (
     AudioContent,
@@ -21,9 +20,9 @@ from core.chat.session import Session
 
 
 class FakeClient:
-    """Minimal stand-in for fastmcp.Client tracking connect/close calls.
+    """Minimal stand-in for MCPClient tracking connect/close calls.
 
-    Models the real fastmcp contract: `connected` mirrors is_connected(), which
+    Models a stale session: `connected` mirrors is_connected(), which
     only reports that a session object exists and stays True even after the
     transport dies. `alive` is the real transport health, observable only via
     ping() -- tests flip it to simulate a crashed server.
@@ -100,7 +99,7 @@ class FakeFuncToolManager:
 @pytest.fixture
 def manager(monkeypatch, tmp_path):
     monkeypatch.setattr(mcp_mgr, "MCP_CONFIG_PATH", tmp_path / "mcp.json")
-    monkeypatch.setattr(mcp_mgr, "Client", FakeClient)
+    monkeypatch.setattr(mcp_mgr, "MCPClient", FakeClient)
     FakeClient.instances = []
     mgr = MCPManager(FakeFuncToolManager())
     return mgr
@@ -176,7 +175,7 @@ async def test_reconnects_after_connection_drop(manager):
 
 @pytest.mark.anyio
 async def test_dead_transport_is_detected_despite_is_connected(manager):
-    """fastmcp's is_connected() stays True after the transport dies, so the
+    """A cached session can outlive its transport, so the
     manager must fall back to a ping probe to notice."""
     server = _make_server(enabled=True)
     manager.add_server(server)
@@ -503,16 +502,15 @@ def test_load_servers_ignores_invalid_timeout(manager, timeout):
     assert manager.servers[0].timeout == 10.0
 
 
-def test_to_dict_omits_timeout_so_fastmcp_accepts_fractional_seconds():
-    # fastmcp types timeout as int milliseconds; the app-level seconds value
-    # must stay out of the generated config or Client() raises ValidationError.
+def test_to_dict_keeps_call_timeout_separate_from_transport_config():
+    # The call timeout is managed in seconds independently of the transport.
     server = MCPServer(
         type="stdio", id="x", enabled=True, name="x",
         command="echo", args=[], timeout=2.5,
     )
     config = server.to_dict()
     assert "timeout" not in config["mcpServers"]["x"]
-    fastmcp.Client(config)  # real client: construction must not raise
+    assert server.timeout == 2.5
 
 
 @pytest.mark.anyio
