@@ -184,7 +184,7 @@
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.type') }}</label>
           <CustomSelect
-            v-model="createForm.type"
+            :model-value="createForm.type"
             :options="providerTypes.map(type => ({
               value: type.id,
               label: localize(type, 'display_name', type.id),
@@ -344,6 +344,7 @@ import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
 import { useTheme } from '@/composables/useTheme'
 import { notify } from '@/composables/useNotification'
+import { getAvailableName } from '@/utils/availableName'
 import {
   getProviders, getProviderTypes, getProviderSchema,
   createProvider, updateProvider, updateProviderStatus, deleteProvider,
@@ -585,6 +586,12 @@ function openCreateDialog() {
 }
 
 async function onCreateTypeChange(type: string) {
+  if (type !== createForm.value.type) {
+    const providerType = providerTypes.value.find(item => item.id === type)
+    const baseName = localize(providerType, 'display_name', type).trim() || type
+    createForm.value.type = type
+    createForm.value.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
+  }
   if (!type) { ++createTypeChangeId; createSchema.value = null; createForm.value.config = {}; return }
   createSchema.value = null
   createForm.value.config = {}
