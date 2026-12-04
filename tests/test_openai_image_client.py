@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from openai import Timeout
 
 from core.chat.message_elements import Image
 from core.provider.src.openai.model_clients import OpenAIImageClient
@@ -25,6 +26,35 @@ def _configured_client(images_api):
     sdk_client.__aenter__.return_value = sdk_client
     client._build_client = lambda: sdk_client
     return client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model_config, expected_timeout",
+    [({}, 120), ({"timeout": 45.5}, 45.5)],
+)
+async def test_build_client_preserves_sdk_timeout_and_connection_limit(
+    model_config, expected_timeout
+):
+    client = _client()
+    client.model = SimpleNamespace(
+        provider_config={
+            "base_url": "https://example.com/v1",
+            "api_key": "test-api-key",
+        },
+        model_config=model_config,
+    )
+
+    async with client._build_client() as sdk_client:
+        expected = {
+            "connect": 10,
+            "read": expected_timeout,
+            "write": expected_timeout,
+            "pool": expected_timeout,
+        }
+        assert isinstance(sdk_client.timeout, Timeout)
+        assert sdk_client.timeout.as_dict() == expected
+        assert sdk_client._client.timeout.as_dict() == expected
 
 
 def test_extracts_markdown_data_url_from_chat_content():
