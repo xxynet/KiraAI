@@ -55,7 +55,7 @@ class OpenAIImageClient(ImageModelClient):
 
     def _build_client(self) -> AsyncOpenAI:
         """Build the AsyncOpenAI client (shared by both modes)."""
-        from httpx import Timeout
+        from openai import Timeout
 
         section_advanced = self.model.provider_config.get("section_advanced")
         default_headers = (
