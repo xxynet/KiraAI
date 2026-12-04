@@ -392,11 +392,17 @@ class QQIMCapability(IMCapability["QQAdapter"]):
     ) -> KiraIMSentResult:
         if isinstance(element, Poke):
             if is_group:
-                await self.adapter.bot.send_poke(
+                response = await self.adapter.bot.send_poke(
                     user_id=element.pid, group_id=target_id
                 )
             else:
-                await self.adapter.bot.send_poke(user_id=element.pid)
+                response = await self.adapter.bot.send_poke(user_id=element.pid)
+            if response.get("status") == "failed":
+                return KiraIMSentResult(
+                    message_id=None,
+                    ok=False,
+                    err=f"未知错误，消息发送失败，错误码：{response.get('retcode')}",
+                )
             return KiraIMSentResult(message_id=None, is_notice=True)
         if isinstance(element, File):
             return await self._send_file(

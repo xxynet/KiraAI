@@ -328,6 +328,13 @@ async def test_mixed_chain_dispatches_text_and_attachment(group):
     ]
     upload.assert_awaited_once()
     assert upload.await_args.kwargs["file"] == file.file
+    batch_name = "send_group_message" if group else "send_direct_message"
+    upload_name = "upload_group_file" if group else "upload_private_file"
+    assert [call[0] for call in adapter.bot.mock_calls] == [
+        batch_name,
+        upload_name,
+        batch_name,
+    ]
 
 
 @pytest.mark.parametrize("group", [False, True])
@@ -388,6 +395,23 @@ async def test_missing_batch_message_id_is_not_reported_as_none_string(group):
 
 
 @pytest.mark.parametrize("group", [False, True])
+async def test_failed_poke_response_is_reported_without_dropping_text(group):
+    adapter = make_adapter()
+    adapter.bot = AsyncMock()
+    adapter.bot.send_poke.return_value = {"status": "failed", "retcode": 1}
+    batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
+    batch.return_value = {"status": "ok", "data": {"message_id": 789}}
+    sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
+
+    result = await sender("123", MessageChain([Poke("456"), Text("after")]))
+
+    assert not result.ok
+    assert "1" in result.err
+    assert result.message_id == "789"
+    batch.assert_awaited_once()
+
+
+@pytest.mark.parametrize("group", [False, True])
 async def test_poke_failure_does_not_drop_following_text(group):
     adapter = make_adapter()
     adapter.bot = AsyncMock()
@@ -409,6 +433,7 @@ async def test_poke_failure_does_not_drop_following_text(group):
 async def test_trailing_poke_keeps_text_message_id(group):
     adapter = make_adapter()
     adapter.bot = AsyncMock()
+    adapter.bot.send_poke.return_value = {"status": "ok"}
     batch = adapter.bot.send_group_message if group else adapter.bot.send_direct_message
     batch.return_value = {"status": "ok", "data": {"message_id": 789}}
     sender = adapter.im.send_group_message if group else adapter.im.send_direct_message
