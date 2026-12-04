@@ -79,8 +79,10 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
         raise RuntimeError("initialization failed")
 
     webui = SimpleNamespace(run=AsyncMock(), access_token="test-token", access_token_generated=True)
+    stop = AsyncMock()
     monkeypatch.setattr("core.launcher.KiraLifecycle", lambda **kwargs: SimpleNamespace(
         init_and_run_system=initialize,
+        stop=stop,
     ))
     monkeypatch.setattr("core.launcher.Statistics", Mock())
     monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
@@ -95,5 +97,7 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
         loop.set_exception_handler(handler)
 
     launcher.logger.info.assert_not_called()
+    launcher.logger.exception.assert_called_once_with("KiraAI startup failed")
+    stop.assert_awaited_once()
     webui.run.assert_awaited_once()
     assert capsys.readouterr().out == ""

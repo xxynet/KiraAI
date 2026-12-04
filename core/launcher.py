@@ -96,6 +96,10 @@ class KiraLauncher:
             self.logger.info("✨ Exiting KiraAI...")
             await self.lifecycle.stop()
             self.logger.info("✔ Exited KiraAI")
+        except Exception:
+            self.logger.exception("KiraAI startup failed")
+            await self.lifecycle.stop()
+            raise
 
     def _log_webui_info(self, host: str, port: int):
         self.logger.info(f"WebUI server started at http://{host}:{port}")
