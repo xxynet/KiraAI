@@ -11,6 +11,7 @@ from typing import Any
 
 from core.db.service import DatabaseService
 from core.logging_manager import get_logger
+from core.utils.async_utils import run_sync
 from core.utils.path_utils import get_data_path
 
 logger = get_logger("sticker", "orange")
@@ -198,7 +199,7 @@ class StickerManager:
             if os.path.exists(file_path):
                 filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
                 file_path = os.path.join(self.sticker_folder, filename)
-            await asyncio.to_thread(Path(file_path).write_bytes, file_bytes)
+            await run_sync(Path(file_path).write_bytes, file_bytes)
             await self.register_sticker(filename, final_desc, sid)
             return {
                 "id": sid,

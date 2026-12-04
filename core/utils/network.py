@@ -1,10 +1,11 @@
-import asyncio
 import time
+from contextlib import ExitStack
 from typing import Any
 
 import httpx
 
 from core.logging_manager import get_logger
+from core.utils.async_utils import run_sync
 
 logger = get_logger("network", "cyan")
 
@@ -43,15 +44,21 @@ async def download_file(
                     raise ValueError(f"Download exceeds the {max_bytes} byte limit")
 
             downloaded_bytes = 0
-            f = await asyncio.to_thread(open, path, "wb")
+            output_stack = ExitStack()
+
+            def open_output():
+                return output_stack.enter_context(open(path, "wb"))
+
             try:
+                # Register cleanup before the file handle crosses the await.
+                f = await run_sync(open_output)
                 async for chunk in resp.aiter_bytes():
                     downloaded_bytes += len(chunk)
                     if max_bytes is not None and downloaded_bytes > max_bytes:
                         raise ValueError(f"Download exceeds the {max_bytes} byte limit")
-                    await asyncio.to_thread(f.write, chunk)
+                    await run_sync(f.write, chunk)
             finally:
-                await asyncio.to_thread(f.close)
+                await run_sync(output_stack.close)
         return resp
 
 
