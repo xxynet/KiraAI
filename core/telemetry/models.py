@@ -27,6 +27,7 @@ class TelemetryEvent:
     client_uuid: str | None = None
     signature: str | None = None
     _on_success: Callable[[], Any] | None = field(default=None, repr=False)
+    _on_complete: Callable[[], None] | None = field(default=None, repr=False)
 
     def to_payload(self) -> dict[str, Any]:
         payload = {

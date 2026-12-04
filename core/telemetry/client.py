@@ -6,6 +6,7 @@ import json
 import os
 import platform as sys_platform
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -84,6 +85,9 @@ class TelemetryClient:
         self._shutdown_event = asyncio.Event()
         self._report_lock = asyncio.Lock()
         self._init_task: asyncio.Task | None = None
+        self._inflight_message_ids: set[str] = set()
+        self._inflight_llm_ids: set[str] = set()
+        self._pending_on_complete: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -155,8 +159,8 @@ class TelemetryClient:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await self._init_task
 
-            # Cancel stats/heartbeat first — stats_loop finally block
-            # guarantees _report_lock is released on cancellation.
+            # Cancel stats/heartbeat first — _report_stats uses async with
+            # _report_lock, so cancellation releases the lock if held.
             for task in (self._heartbeat_task, self._stats_task):
                 if task and not task.done():
                     task.cancel()
@@ -239,11 +243,41 @@ class TelemetryClient:
             client_uuid=self.client_uuid,
             timestamp=datetime.now(timezone.utc).isoformat(),
             _on_success=on_success,
+            _on_complete=self._pending_on_complete,
         )
         try:
             self._send_queue.put_nowait(event)
         except asyncio.QueueFull:
             logger.warning("Telemetry send queue is full; dropping event.")
+        else:
+            self._pending_on_complete = None
+
+    def _enqueue_stats_event(
+        self,
+        event_type: str,
+        data: dict[str, Any],
+        ids: list[str],
+        inflight: set[str],
+        mark_reported: Callable[[list[str]], Any],
+    ) -> bool:
+        def _release() -> None:
+            inflight.difference_update(ids)
+
+        self._pending_on_complete = _release
+        try:
+            self.send_event(
+                event_type,
+                data,
+                on_success=lambda ids=ids: mark_reported(ids),
+            )
+        finally:
+            consumed = self._pending_on_complete is None
+            self._pending_on_complete = None
+
+        if consumed:
+            inflight.update(ids)
+            return True
+        return False
 
     async def toggle_telemetry(self, enabled: bool) -> bool:
         """
@@ -424,6 +458,8 @@ class TelemetryClient:
                 payload["signature"] = self._sign_payload(payload)
             except Exception as e:
                 logger.error(f"Failed to sign telemetry event: {e}")
+                if event._on_complete:
+                    event._on_complete()
                 continue
 
             try:
@@ -454,6 +490,9 @@ class TelemetryClient:
                 logger.warning(
                     f"Failed to send telemetry event: {type(e).__name__}: {e}"
                 )
+            finally:
+                if event._on_complete:
+                    event._on_complete()
 
     # ------------------------------------------------------------------
     # Convenience helpers for common events
@@ -495,24 +534,22 @@ class TelemetryClient:
     # ------------------------------------------------------------------
     async def _stats_loop(self) -> None:
         """Background loop that aggregates and reports telemetry data every 30 minutes."""
-        try:
-            while not self._shutdown_event.is_set():
-                try:
-                    await asyncio.wait_for(self._shutdown_event.wait(), timeout=1800.0)
-                except asyncio.TimeoutError:
-                    pass
-                else:
-                    break
+        while not self._shutdown_event.is_set():
+            try:
+                await asyncio.wait_for(self._shutdown_event.wait(), timeout=1800.0)
+            except asyncio.TimeoutError:
+                pass
+            else:
+                break
 
-                await self._report_stats()
-        finally:
-            # Guarantee the lock is released if this task is cancelled while inside _report_stats
-            if self._report_lock.locked():
-                self._report_lock.release()
+            await self._report_stats()
 
     async def _report_stats(self) -> None:
         """Aggregate unreported records and queue for sending. Marking is done by the worker on success."""
-        await self._report_lock.acquire()
+        async with self._report_lock:
+            await self._report_stats_locked()
+
+    async def _report_stats_locked(self) -> None:
         try:
             since_ts = int(time.time()) - 12 * 3600
             event_count = 0
@@ -526,6 +563,8 @@ class TelemetryClient:
                 by_hour: dict[int, dict[str, int]] = {}
                 msg_ids_by_hour: dict[int, list[str]] = {}
                 for row in msg_rows:
+                    if row["id"] in self._inflight_message_ids:
+                        continue
                     platforms = by_hour.setdefault(row["hour_ts"], {})
                     platforms[row["platform"]] = platforms.get(row["platform"], 0) + 1
                     msg_ids_by_hour.setdefault(row["hour_ts"], []).append(row["id"])
@@ -533,7 +572,7 @@ class TelemetryClient:
                     ids = msg_ids_by_hour.get(hour_ts, [])
                     if not ids:
                         continue
-                    self.send_event(
+                    if self._enqueue_stats_event(
                         TelemetryEventType.MESSAGE_STATS,
                         {
                             "hour": datetime.fromtimestamp(
@@ -543,11 +582,11 @@ class TelemetryClient:
                             "messages_by_platform": platforms,
                             "time_window_minutes": 60,
                         },
-                        on_success=lambda ids=ids: (
-                            self.db.mark_telemetry_messages_by_ids(ids)
-                        ),
-                    )
-                    event_count += 1
+                        ids,
+                        self._inflight_message_ids,
+                        self.db.mark_telemetry_messages_by_ids,
+                    ):
+                        event_count += 1
 
             # LLM usage stats — one event per hour, models nested. Same single-snapshot
             # approach: aggregate measures and collect ids from the same rows.
@@ -556,6 +595,8 @@ class TelemetryClient:
                 llm_by_hour: dict[int, list[dict]] = {}
                 llm_ids_by_hour: dict[int, list[str]] = {}
                 for row in llm_rows:
+                    if row["id"] in self._inflight_llm_ids:
+                        continue
                     llm_by_hour.setdefault(row["hour_ts"], []).append(row)
                     llm_ids_by_hour.setdefault(row["hour_ts"], []).append(row["id"])
                 for hour_ts, rows in llm_by_hour.items():
@@ -591,7 +632,7 @@ class TelemetryClient:
                     total_output = sum(m["output"] for m in per_model.values())
                     total_cached = sum(m["cached"] for m in per_model.values())
                     total_resp_ms = sum(m["resp_ms"] for m in per_model.values())
-                    self.send_event(
+                    if self._enqueue_stats_event(
                         TelemetryEventType.LLM_USAGE,
                         {
                             "hour": datetime.fromtimestamp(
@@ -612,11 +653,11 @@ class TelemetryClient:
                                 for source, source_models in per_source.items()
                             },
                         },
-                        on_success=lambda ids=ids: self.db.mark_telemetry_llm_by_ids(
-                            ids
-                        ),
-                    )
-                    event_count += 1
+                        ids,
+                        self._inflight_llm_ids,
+                        self.db.mark_telemetry_llm_by_ids,
+                    ):
+                        event_count += 1
 
             if event_count:
                 logger.info(f"Queued {event_count} hourly stats events for sending.")
@@ -627,6 +668,3 @@ class TelemetryClient:
 
         except Exception as e:
             logger.warning(f"Failed to report hourly stats: {e}")
-        finally:
-            if self._report_lock.locked():
-                self._report_lock.release()
