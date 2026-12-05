@@ -214,14 +214,21 @@ async def test_startup_failure_cancels_lifecycle_before_cleanup_when_webui_fails
         with pytest.raises(RuntimeError, match="webui failed"):
             await asyncio.wait_for(launcher.start(), timeout=2)
         if ignore_cancellation:
-            launcher.logger.error.assert_called_once()
+            assert any(
+                "skipping shared lifecycle" in str(call)
+                for call in launcher.logger.error.call_args_list
+           )
     finally:
         release_lifecycle.set()
         if lifecycle_task is not None:
             await asyncio.gather(lifecycle_task, return_exceptions=True)
         loop.set_exception_handler(handler)
 
-    assert events == ["lifecycle-cancelled", "stop"]
+    assert events == (
+        ["lifecycle-cancelled"]
+        if ignore_cancellation
+        else ["lifecycle-cancelled", "stop"]
+    )
 
 
 @pytest.mark.anyio
