@@ -96,7 +96,7 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
     finally:
         loop.set_exception_handler(handler)
 
-    launcher.logger.info.assert_not_called()
+    assert not any("Access Token:" in str(call) for call in launcher.logger.info.call_args_list)
     launcher.logger.exception.assert_called_once_with("KiraAI startup failed")
     stop.assert_awaited_once()
     webui.run.assert_awaited_once()
@@ -104,7 +104,7 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
 
 
 @pytest.mark.anyio
-async def test_startup_failure_cancels_webui_before_lifecycle_cleanup(monkeypatch):
+async def test_startup_failure_stops_webui_before_lifecycle_cleanup(monkeypatch):
     launcher = KiraLauncher()
     launcher.logger = Mock()
     events = []
@@ -114,17 +114,16 @@ async def test_startup_failure_cancels_webui_before_lifecycle_cleanup(monkeypatc
         raise RuntimeError("initialization failed")
 
     async def run_webui(host, port):
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            events.append("webui-cancelled")
-            raise
+        while not server.should_exit:
+            await asyncio.sleep(0)
+        events.append("webui-stopped")
 
     async def stop():
         events.append("stop")
 
+    server = SimpleNamespace(started=True, should_exit=False)
     webui = SimpleNamespace(
-        run=run_webui, access_token="test-token", access_token_generated=False
+        run=run_webui, server=server, access_token="test-token", access_token_generated=False
     )
     monkeypatch.setattr(
         "core.launcher.KiraLifecycle",
@@ -147,11 +146,11 @@ async def test_startup_failure_cancels_webui_before_lifecycle_cleanup(monkeypatc
     finally:
         loop.set_exception_handler(handler)
 
-    assert events == ["webui-cancelled", "stop"]
+    assert events == ["webui-stopped", "stop"]
 
 
 @pytest.mark.anyio
-async def test_startup_failure_cancels_lifecycle_before_cleanup_when_webui_fails(
+async def test_webui_failure_cancels_initialization_without_unsafe_shared_cleanup(
     monkeypatch,
 ):
     launcher = KiraLauncher()
@@ -196,7 +195,8 @@ async def test_startup_failure_cancels_lifecycle_before_cleanup_when_webui_fails
     finally:
         loop.set_exception_handler(handler)
 
-    assert events == ["lifecycle-cancelled", "stop"]
+    assert events == ["lifecycle-cancelled"]
+    assert "cleanup failed" in str(launcher.logger.exception.call_args_list[-1])
 
 
 @pytest.mark.anyio

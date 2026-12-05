@@ -1,6 +1,7 @@
 import asyncio
 import socket
 import sys
+from collections.abc import Callable
 
 import psutil
 
@@ -25,7 +26,7 @@ class KiraLauncher:
         self.disable_webui_auth = disable_webui_auth
         self.logger = get_logger("launcher", "blue")
 
-    async def start(self) -> None:
+    async def start(self, *, on_failure: Callable[[], None] | None = None) -> None:
         # Silence harmless "ConnectionResetError [WinError 10054]" noise from the
         # Windows ProactorEventLoop when clients drop the TCP connection before
         # the server finishes draining the socket. The transport is already
@@ -97,16 +98,49 @@ class KiraLauncher:
             await self.lifecycle.stop()
             self.logger.info("✔ Exited KiraAI")
         except Exception:
+            if on_failure is not None:
+                on_failure()
             self.logger.exception("KiraAI startup failed")
-            for task in (lifecycle_task, webui_task):
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(lifecycle_task, webui_task, return_exceptions=True)
-            try:
-                await self.lifecycle.stop()
-            except Exception:
-                self.logger.exception("KiraAI cleanup failed after startup failure")
+            cleanup = asyncio.create_task(
+                self._stop_after_failure(lifecycle_task, webui_task),
+                name="failure_cleanup",
+            )
+            # Keep ownership through interruptions; the child enforces the deadline.
+            while True:
+                try:
+                    await asyncio.shield(cleanup)
+                    break
+                except asyncio.CancelledError:
+                    if cleanup.cancelled():
+                        self.logger.exception("KiraAI failure cleanup was cancelled")
+                        break
+                    self.logger.info(
+                        "Waiting for KiraAI failure cleanup after interruption"
+                    )
+                except Exception:
+                    self.logger.exception("KiraAI cleanup failed after startup failure")
+                    break
             raise
+
+    async def _stop_after_failure(
+        self, lifecycle_task: asyncio.Task, webui_task: asyncio.Task
+    ) -> None:
+        self.logger.info("KiraAI failure cleanup: stopping initialization and WebUI")
+        if not lifecycle_task.done():
+            lifecycle_task.cancel()
+        if not webui_task.done():
+            server = self.webui.server
+            # Uvicorn 0.35 skips shutdown if exit is requested during startup.
+            while not server.started and not webui_task.done():
+                await asyncio.sleep(0.01)
+            server.should_exit = True
+        await asyncio.gather(lifecycle_task, return_exceptions=True)
+        # Let Uvicorn finish requests and lifespan hooks using its own shutdown path.
+        # If serve() fails, shared teardown is unsafe and process exit is the fallback.
+        await webui_task
+        self.logger.info("KiraAI failure cleanup: stopping shared lifecycle resources")
+        await self.lifecycle.stop()
+        self.logger.info("KiraAI failure cleanup complete")
 
     def _log_webui_info(self, host: str, port: int):
         self.logger.info(f"WebUI server started at http://{host}:{port}")
