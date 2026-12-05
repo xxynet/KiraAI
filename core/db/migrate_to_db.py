@@ -34,8 +34,9 @@ async def migrate_stickers(db_service: DatabaseService) -> None:
         return
 
     try:
-        with open(sticker_path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(
+            await asyncio.to_thread(sticker_path.read_text, encoding="utf-8")
+        )
     except Exception as e:
         logger.error(f"Failed to read sticker JSON: {e}")
         return
@@ -64,8 +65,9 @@ async def migrate_image_desc_cache(db_service: DatabaseService) -> None:
         return
 
     try:
-        with open(cache_path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(
+            await asyncio.to_thread(cache_path.read_text, encoding="utf-8")
+        )
     except Exception as e:
         logger.error(f"Failed to read image desc cache JSON: {e}")
         return

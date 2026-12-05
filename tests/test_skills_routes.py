@@ -1,12 +1,15 @@
 """Regression coverage for skill preview and editing."""
 
 import asyncio
+import io
 import os
 import stat
+import threading
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException
+from starlette.datastructures import UploadFile
 from starlette.testclient import TestClient
 
 from core.agent import skills_mgr
@@ -371,3 +374,45 @@ def test_saving_script_preserves_executable_permissions(skill_setup):
 def test_file_listing_and_download_require_authentication(skill_setup, url):
     skill_setup.client.app.dependency_overrides.clear()
     assert skill_setup.client.get(url).status_code == 401
+
+
+@pytest.fixture
+def upload_routes(tmp_path, monkeypatch):
+    monkeypatch.setattr(skills_mgr, 'get_data_path', lambda: tmp_path)
+    monkeypatch.setattr(skills_mgr, 'get_config_path', lambda: tmp_path)
+    (tmp_path / 'skills').mkdir(parents=True, exist_ok=True)
+    manager = skills_mgr.SkillsManager()
+    return SkillsRoutes(FastAPI(), SimpleNamespace(skills_manager=manager))
+
+
+@pytest.mark.anyio
+async def test_cancelled_upload_settles_copy_before_temp_cleanup(
+    upload_routes, monkeypatch,
+):
+    from webui.routes import skills as skills_module
+
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    original_save = skills_module._save_upload_file
+
+    def delayed_save(path, source):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(10), 'Timed out waiting to release upload copy'
+        return original_save(path, source)
+
+    monkeypatch.setattr(skills_module, '_save_upload_file', delayed_save)
+    zip_file = UploadFile(file=io.BytesIO(b'not-a-zip'), filename='skill.zip')
+    task = asyncio.create_task(upload_routes.upload_skill(file=zip_file))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done(), 'upload returned before the copy settled'
+    finally:
+        release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
