@@ -169,7 +169,13 @@ export interface QRCodeLoginPollResponse {
   message: string
 }
 
+export interface AdapterError {
+  message: string
+  traceback: string
+}
+
 export interface AdapterResponse extends AdapterBase {
+  error: AdapterError | null
   id: string
   platform_display_name: string
   platform_locales: Record<string, Record<string, string>>

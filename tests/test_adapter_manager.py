@@ -65,7 +65,7 @@ class _DelayedFailingAdapter(BaseAdapter):
         return None
 
 
-def test_delayed_adapter_start_failure_disables_the_adapter():
+def test_delayed_adapter_start_failure_preserves_enabled_state_and_records_error():
     adapter_id = "delayed-failure"
     info = AdapterInfo(
         enabled=True,
@@ -91,8 +91,9 @@ def test_delayed_adapter_start_failure_disables_the_adapter():
 
     assert info.name not in manager._adapters
     assert info.name not in manager._adapter_tasks
-    assert manager.kira_config["adapters"][adapter_id]["enabled"] is False
-    assert manager.kira_config.save_count == 1
+    assert manager.kira_config["adapters"][adapter_id]["enabled"] is True
+    assert manager.kira_config.save_count == 0
+    assert "RuntimeError: startup failed" in manager._adapter_errors[adapter_id].traceback
 
 
 class _CancellationResistantStartAdapter:
@@ -150,3 +151,94 @@ async def test_delete_adapter_uses_bounded_stop(monkeypatch):
     assert "blocked" not in manager._adapters
     assert adapter_id not in manager.kira_config["adapters"]
     assert manager.kira_config.save_count == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_adapter_remains_enabled_in_api_and_can_recover(monkeypatch):
+    from types import SimpleNamespace
+
+    from webui.routes.adapters import AdaptersRoutes
+
+    class RecoverableAdapter(BaseAdapter):
+        failure = True
+
+        async def start(self):
+            if self.failure:
+                raise RuntimeError("actual connection failure")
+            await asyncio.Event().wait()
+
+        async def stop(self):
+            pass
+
+        def get_client(self):
+            return None
+
+    manager = AdapterManager.__new__(AdapterManager)
+    manager._adapters = {}
+    manager._adapter_tasks = {}
+    manager.event_queue = asyncio.Queue()
+    manager.kira_config = _SavingConfig({"adapters": {"test": {
+        "enabled": False, "name": "test", "platform": "test", "config": {},
+    }}})
+    manager.adas_config = manager.kira_config["adapters"]
+    monkeypatch.setattr(manager, "get_adapter_class", lambda _: RecoverableAdapter)
+    routes = AdaptersRoutes(None, SimpleNamespace(
+        adapter_manager=manager, kira_config=manager.kira_config,
+    ))
+
+    info = await manager.update_adapter("test", status="active")
+    assert info.enabled
+    assert info.error.message == "RuntimeError: actual connection failure"
+    assert "Traceback (most recent call last)" in info.error.traceback
+    assert not manager._adapters
+    listed = await routes.list_adapters()
+    fetched = await routes.get_adapter("test")
+    assert listed[0].status == fetched.status == "active"
+    assert listed[0].error == fetched.error == info.error
+    assert fetched.model_dump()["error"]["message"] == info.error.message
+    assert fetched.model_dump()["error"]["traceback"] == info.error.traceback
+    assert manager.kira_config["adapters"]["test"]["enabled"] is True
+
+    RecoverableAdapter.failure = False
+    try:
+        recovered = await manager.update_adapter("test", status="active")
+        assert recovered.enabled and recovered.error is None
+        assert manager.get_adapter("test") is not None
+        assert (await routes.list_adapters())[0].error is None
+    finally:
+        await manager.update_adapter("test", status="inactive")
+    assert manager.get_adapter_info("test").error is None
+    assert not manager._adapter_tasks
+
+
+@pytest.mark.asyncio
+async def test_disabling_and_deleting_failed_adapter_clear_runtime_error():
+    manager = AdapterManager.__new__(AdapterManager)
+    manager._adapters = {}
+    manager._adapter_tasks = {}
+    manager.kira_config = _SavingConfig({"adapters": {"test": {
+        "enabled": True, "name": "test", "platform": "test",
+    }}})
+    manager.adas_config = manager.kira_config["adapters"]
+    manager._adapter_errors["test"] = "failure"
+    await manager.update_adapter("test", status="inactive")
+    assert manager.get_adapter_info("test").error is None
+    manager._adapter_errors["test"] = "failure"
+    assert await manager.delete_adapter("test")
+    assert "test" not in manager._adapter_errors
+
+
+def test_error_summary_preserves_multiline_message_and_traceback_preserves_cause():
+    manager = AdapterManager.__new__(AdapterManager)
+    try:
+        try:
+            raise ConnectionError("upstream unavailable")
+        except ConnectionError as cause:
+            raise RuntimeError("Could not connect\nPlease check the endpoint") from cause
+    except RuntimeError as error:
+        manager._record_adapter_error("test", "test", error)
+    recorded = manager._adapter_errors["test"]
+    assert recorded.message == "RuntimeError: Could not connect\nPlease check the endpoint"
+    assert "ConnectionError: upstream unavailable" in recorded.traceback
+    assert "The above exception was the direct cause" in recorded.traceback
+    assert recorded.message in recorded.traceback

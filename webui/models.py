@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from core.adapter.adapter_info import AdapterError
+
 # Re-export for webui.routes.plugin_store; kept as an aliased import so linters treat it as intentional.
 from core.plugin.store import PluginStoreItemResponse as PluginStoreItemResponse  # noqa: PLC0414
 
@@ -157,6 +159,7 @@ class AdapterBase(BaseModel):
 
 
 class AdapterResponse(AdapterBase):
+    error: AdapterError | None = None
     id: str
     platform_display_name: str = ""
     platform_locales: dict[str, dict[str, str]] = Field(default_factory=dict)
