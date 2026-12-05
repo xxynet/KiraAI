@@ -79,8 +79,10 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
         raise RuntimeError("initialization failed")
 
     webui = SimpleNamespace(run=AsyncMock(), access_token="test-token", access_token_generated=True)
+    stop = AsyncMock()
     monkeypatch.setattr("core.launcher.KiraLifecycle", lambda **kwargs: SimpleNamespace(
         init_and_run_system=initialize,
+        stop=stop,
     ))
     monkeypatch.setattr("core.launcher.Statistics", Mock())
     monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
@@ -94,6 +96,145 @@ async def test_failed_initialization_does_not_log_generated_token(monkeypatch, c
     finally:
         loop.set_exception_handler(handler)
 
-    launcher.logger.info.assert_not_called()
+    assert not any("Access Token:" in str(call) for call in launcher.logger.info.call_args_list)
+    launcher.logger.exception.assert_called_once_with("KiraAI startup failed")
+    stop.assert_awaited_once()
     webui.run.assert_awaited_once()
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.anyio
+async def test_startup_failure_stops_webui_before_lifecycle_cleanup(monkeypatch):
+    launcher = KiraLauncher()
+    launcher.logger = Mock()
+    events = []
+
+    async def initialize(**kwargs):
+        await asyncio.sleep(0)
+        raise RuntimeError("initialization failed")
+
+    async def run_webui(host, port):
+        while not server.should_exit:
+            await asyncio.sleep(0)
+        events.append("webui-stopped")
+
+    async def stop():
+        events.append("stop")
+
+    server = SimpleNamespace(started=True, should_exit=False)
+    webui = SimpleNamespace(
+        run=run_webui, server=server, access_token="test-token", access_token_generated=False
+    )
+    monkeypatch.setattr(
+        "core.launcher.KiraLifecycle",
+        lambda **kwargs: SimpleNamespace(
+            init_and_run_system=initialize,
+            stop=stop,
+        ),
+    )
+    monkeypatch.setattr("core.launcher.Statistics", Mock())
+    monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
+    monkeypatch.setattr("core.utils.dist_checker.ensure_dist", AsyncMock())
+    monkeypatch.setattr(
+        "core.launcher._load_webui_config", lambda: {"host": "127.0.0.1", "port": 5267}
+    )
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    try:
+        with pytest.raises(RuntimeError, match="initialization failed"):
+            await launcher.start()
+    finally:
+        loop.set_exception_handler(handler)
+
+    assert events == ["webui-stopped", "stop"]
+
+
+@pytest.mark.anyio
+async def test_webui_failure_cancels_initialization_without_unsafe_shared_cleanup(
+    monkeypatch,
+):
+    launcher = KiraLauncher()
+    launcher.logger = Mock()
+    events = []
+
+    async def initialize(**kwargs):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("lifecycle-cancelled")
+            raise
+
+    async def run_webui(host, port):
+        await asyncio.sleep(0)
+        raise RuntimeError("webui failed")
+
+    async def stop():
+        events.append("stop")
+
+    webui = SimpleNamespace(
+        run=run_webui, access_token="test-token", access_token_generated=False
+    )
+    monkeypatch.setattr(
+        "core.launcher.KiraLifecycle",
+        lambda **kwargs: SimpleNamespace(
+            init_and_run_system=initialize,
+            stop=stop,
+        ),
+    )
+    monkeypatch.setattr("core.launcher.Statistics", Mock())
+    monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
+    monkeypatch.setattr("core.utils.dist_checker.ensure_dist", AsyncMock())
+    monkeypatch.setattr(
+        "core.launcher._load_webui_config", lambda: {"host": "127.0.0.1", "port": 5267}
+    )
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    try:
+        with pytest.raises(RuntimeError, match="webui failed"):
+            await launcher.start()
+    finally:
+        loop.set_exception_handler(handler)
+
+    assert events == ["lifecycle-cancelled"]
+    assert "cleanup failed" in str(launcher.logger.exception.call_args_list[-1])
+
+
+@pytest.mark.anyio
+async def test_startup_failure_preserves_original_error_when_cleanup_fails(monkeypatch):
+    launcher = KiraLauncher()
+    launcher.logger = Mock()
+
+    async def initialize(**kwargs):
+        raise RuntimeError("initialization failed")
+
+    async def stop():
+        raise RuntimeError("cleanup failed")
+
+    webui = SimpleNamespace(
+        run=AsyncMock(), access_token="test-token", access_token_generated=False
+    )
+    monkeypatch.setattr(
+        "core.launcher.KiraLifecycle",
+        lambda **kwargs: SimpleNamespace(
+            init_and_run_system=initialize,
+            stop=stop,
+        ),
+    )
+    monkeypatch.setattr("core.launcher.Statistics", Mock())
+    monkeypatch.setattr("core.launcher.KiraWebUI", lambda **kwargs: webui)
+    monkeypatch.setattr("core.utils.dist_checker.ensure_dist", AsyncMock())
+    monkeypatch.setattr(
+        "core.launcher._load_webui_config", lambda: {"host": "127.0.0.1", "port": 5267}
+    )
+    loop = asyncio.get_running_loop()
+    handler = loop.get_exception_handler()
+    try:
+        with pytest.raises(RuntimeError, match="initialization failed"):
+            await launcher.start()
+    finally:
+        loop.set_exception_handler(handler)
+
+    assert [call.args[0] for call in launcher.logger.exception.call_args_list] == [
+        "KiraAI startup failed",
+        "KiraAI cleanup failed after startup failure",
+    ]
