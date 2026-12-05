@@ -62,9 +62,18 @@
         <p v-if="adapter.description" class="text-sm text-theme-supporting mb-4 break-words line-clamp-3">
           {{ adapter.description }}
         </p>
-        <div class="flex justify-end space-x-3 mt-4">
+        <div class="flex items-center gap-3 mt-auto pt-4">
           <button
-            class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+            v-if="adapter.error"
+            type="button"
+            class="shrink-0 px-2 py-0.5 text-xs rounded-full border border-red-300 bg-red-50 text-red-800 dark:border-red-400/40 dark:bg-red-500/15 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/25 transition-colors"
+            :aria-label="$t('adapter.error_details')"
+            @click="selectedError = adapter.error; errorDialogVisible = true"
+          >
+            {{ $t('adapter.error_label') }}
+          </button>
+          <button
+            class="ml-auto px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
             @click="openEditDialog(adapter)"
           >
             {{ $t('adapter.edit') }}
@@ -78,6 +87,22 @@
         </div>
       </div>
     </div>
+
+    <Modal
+      v-model="errorDialogVisible"
+      content-class="max-w-3xl"
+      :title="$t('adapter.error_details')"
+    >
+      <div class="px-6 py-4 overflow-y-auto">
+        <p class="whitespace-pre-wrap break-words text-sm text-theme-body">{{ selectedError?.message }}</p>
+        <div v-if="selectedError?.traceback" class="markdown-body text-sm">
+          <div class="md-code-block">
+            <div class="md-code-head">{{ $t('adapter.error_traceback') }}</div>
+            <pre class="md-code-body"><code>{{ selectedError.traceback }}</code></pre>
+          </div>
+        </div>
+      </div>
+    </Modal>
 
     <!-- Create/Edit Modal -->
     <Modal
@@ -218,7 +243,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { IconPlus, IconTerminal } from '@/components/icons'
-import type { AdapterPlatform, AdapterResponse, QRCodeLoginStatus } from '@/types'
+import type { AdapterError, AdapterPlatform, AdapterResponse, QRCodeLoginStatus } from '@/types'
 
 const { t, te } = useI18n()
 const { localize } = useLocalized()
@@ -226,6 +251,12 @@ const { isDark } = useTheme()
 
 const configFormRef = ref<InstanceType<typeof ConfigForm>>()
 const confirmModalRef = ref<InstanceType<typeof ConfirmModal>>()
+
+const errorDialogVisible = ref(false)
+const selectedError = ref<AdapterError | null>(null)
+let adapterRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
+let adapterLoadId = 0
 
 const adapters = ref<AdapterResponse[]>([])
 const platforms = ref<string[]>([])
@@ -380,12 +411,15 @@ async function startQRCodeLogin() {
   }
 }
 
-async function loadAdapters() {
+async function loadAdapters(silent = false) {
+  const requestId = ++adapterLoadId
   try {
     const res = await getAdapters()
+    if (disposed || requestId !== adapterLoadId) return
     adapters.value = Array.isArray(res.data) ? res.data : []
   } catch (e) {
-    notify(t('adapter.load_failed'), 'error')
+    if (disposed || requestId !== adapterLoadId) return
+    if (!silent) notify(t('adapter.load_failed'), 'error')
     console.error('Failed to load adapters:', e)
   }
 }
@@ -570,10 +604,19 @@ watch(dialogVisible, (visible) => {
   if (!visible) void disposeQRCodeLogin()
 })
 
+async function refreshAdapters() {
+  await loadAdapters(true)
+  if (!disposed) adapterRefreshTimer = setTimeout(refreshAdapters, 5000)
+}
+
 onBeforeUnmount(() => {
+  disposed = true
+  if (adapterRefreshTimer) clearTimeout(adapterRefreshTimer)
   void disposeQRCodeLogin()
 })
 onMounted(() => {
-  loadAdapters()
+  void loadAdapters().then(() => {
+    if (!disposed) adapterRefreshTimer = setTimeout(refreshAdapters, 5000)
+  })
 })
 </script>

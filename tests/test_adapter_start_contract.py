@@ -209,9 +209,10 @@ async def test_manager_handles_normal_exit_and_failure_without_claiming_startup_
     await asyncio.sleep(0)
     assert adapter.cleaned
     assert not manager._adapters and not manager._adapter_tasks
-    assert manager.kira_config["adapters"][info.adapter_id]["enabled"] is (error is None)
+    assert manager.kira_config["adapters"][info.adapter_id]["enabled"] is True
     assert "Started adapter" not in str(logger.mock_calls)
-    assert "private-token" not in str(logger.mock_calls)
+    assert ("private-token" in str(logger.mock_calls)) is (error is not None)
+    assert bool(manager._adapter_errors.get(info.adapter_id)) is (error is not None)
 
 
 @pytest.mark.asyncio
@@ -290,15 +291,16 @@ async def test_unrecoverable_platform_failure_reaches_manager_after_cleanup(runn
         assert_closed(case)
         assert name not in manager._adapters
         assert name not in manager._adapter_tasks
-        assert manager.kira_config["adapters"][adapter.info.adapter_id]["enabled"] is False
-        assert manager.kira_config.save_count == 1
+        assert manager.kira_config["adapters"][adapter.info.adapter_id]["enabled"] is True
+        assert manager.kira_config.save_count == 0
+        assert "RuntimeError: private-token" in manager._adapter_errors[adapter.info.adapter_id].traceback
     finally:
         await adapter.stop()
         await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
-async def test_immediate_registration_failure_is_persisted_once(monkeypatch):
+async def test_immediate_registration_failure_keeps_enabled_and_records_details(monkeypatch):
     class FailingAdapter(LifetimeAdapter):
         async def start(self):
             raise ValueError("invalid credentials")
@@ -311,8 +313,9 @@ async def test_immediate_registration_failure_is_persisted_once(monkeypatch):
         await manager.register_adapter(info)
     await asyncio.sleep(0)
     assert not manager._adapters and not manager._adapter_tasks
-    assert manager.kira_config["adapters"][info.adapter_id]["enabled"] is False
-    assert manager.kira_config.save_count == 1
+    assert manager.kira_config["adapters"][info.adapter_id]["enabled"] is True
+    assert manager.kira_config.save_count == 0
+    assert "ValueError: invalid credentials" in manager._adapter_errors[info.adapter_id].traceback
 
 @pytest.mark.asyncio
 async def test_bilibili_listener_failure_cancels_other_owned_listeners(monkeypatch):

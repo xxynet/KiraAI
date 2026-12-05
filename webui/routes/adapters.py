@@ -305,6 +305,7 @@ class AdaptersRoutes(Routes):
             name=info.name,
             platform=info.platform,
             status=status_value,
+            error=info.error,
             description=info.description,
             config=info.config,
             locales=self._get_adapter_locales(info.platform),
@@ -329,14 +330,9 @@ class AdaptersRoutes(Routes):
             try:
                 adapter_mgr = self.lifecycle.adapter_manager
                 adapters_info = adapter_mgr.get_adapters_info()
-                running_adapters = set(adapter_mgr.get_adapters().keys())
                 adapters: list[AdapterResponse] = []
                 for info in adapters_info:
-                    adapter_status = (
-                        "active"
-                        if info.enabled and info.name in running_adapters
-                        else "inactive"
-                    )
+                    adapter_status = "active" if info.enabled else "inactive"
                     adapters.append(self._adapter_response(info, adapter_status))
                 return adapters
             except Exception as e:
@@ -364,12 +360,7 @@ class AdaptersRoutes(Routes):
                     raise HTTPException(
                         status_code=500, detail="Failed to create adapter"
                     )
-                running_adapters = set(adapter_mgr.get_adapters().keys())
-                status_value = (
-                    "active"
-                    if info.enabled and info.name in running_adapters
-                    else "inactive"
-                )
+                status_value = "active" if info.enabled else "inactive"
                 return self._adapter_response(info, status_value)
             except HTTPException:
                 raise
@@ -392,12 +383,7 @@ class AdaptersRoutes(Routes):
                 info = adapter_mgr.get_adapter_info(adapter_id)
                 if not info:
                     raise HTTPException(status_code=404, detail="Adapter not found")
-                running_adapters = set(adapter_mgr.get_adapters().keys())
-                adapter_status = (
-                    "active"
-                    if info.enabled and info.name in running_adapters
-                    else "inactive"
-                )
+                adapter_status = "active" if info.enabled else "inactive"
                 return self._adapter_response(info, adapter_status)
             except HTTPException:
                 raise
@@ -422,12 +408,7 @@ class AdaptersRoutes(Routes):
                 )
                 if not info:
                     raise HTTPException(status_code=404, detail="Adapter not found")
-                running_adapters = set(adapter_mgr.get_adapters().keys())
-                status_value = (
-                    "active"
-                    if info.enabled and info.name in running_adapters
-                    else "inactive"
-                )
+                status_value = "active" if info.enabled else "inactive"
                 return self._adapter_response(info, status_value)
             except HTTPException:
                 raise

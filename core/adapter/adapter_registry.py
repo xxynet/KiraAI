@@ -5,6 +5,7 @@ import inspect
 import json
 import os
 import sys
+import traceback
 import types
 import uuid
 from functools import cached_property
@@ -18,7 +19,7 @@ from core.config.config_field import BaseConfigField, build_fields
 from core.logging_manager import get_logger
 from core.utils.path_utils import resolve_manifest_icon_path
 
-from .adapter_info import AdapterInfo
+from .adapter_info import AdapterError, AdapterInfo
 from .base import BaseAdapter
 from .context import AdapterContext
 
@@ -43,6 +44,10 @@ class AdapterManager:
 
         src_dir = os.path.join(os.path.dirname(__file__), "src")
         self.scan_adapters(src_dir)
+
+    @cached_property
+    def _adapter_errors(self) -> dict[str, AdapterError]:
+        return {}
 
     @cached_property
     def capability_registry(self) -> AdapterCapabilityRegistry:
@@ -146,6 +151,7 @@ class AdapterManager:
             platform=platform,
             description=description,
             config=config,
+            error=self._adapter_errors.get(adapter_id),
         )
 
     @deprecated("get_adapter_infos deprecated, use get_adapters_info instead")
@@ -176,6 +182,7 @@ class AdapterManager:
                     platform=platform,
                     description=description,
                     config=config,
+                    error=self._adapter_errors.get(adapter_id),
                 )
             )
 
@@ -405,10 +412,11 @@ class AdapterManager:
                     raise RuntimeError(f"Failed to read adapter info for {adapter_id}")
                 await self.register_adapter(info)
             except Exception:
-                adapters_config[adapter_id] = old_entry
-                self.kira_config["adapters"] = adapters_config
-                self.adas_config = adapters_config
-                raise
+                if adapter_id not in self._adapter_errors:
+                    adapters_config[adapter_id] = old_entry
+                    self.kira_config["adapters"] = adapters_config
+                    self.adas_config = adapters_config
+                    raise
 
         adapters_config[adapter_id] = config_entry
         self.kira_config["adapters"] = adapters_config
@@ -480,10 +488,11 @@ class AdapterManager:
                     raise RuntimeError(f"Failed to read adapter info for {adapter_id}")
                 await self.register_adapter(info)
             except Exception:
-                adapters_config[adapter_id] = old_entry
-                self.kira_config["adapters"] = adapters_config
-                self.adas_config = adapters_config
-                raise
+                if adapter_id not in self._adapter_errors:
+                    adapters_config[adapter_id] = old_entry
+                    self.kira_config["adapters"] = adapters_config
+                    self.adas_config = adapters_config
+                    raise
 
         adapters_config[adapter_id] = config_entry
         self.kira_config["adapters"] = adapters_config
@@ -503,7 +512,12 @@ class AdapterManager:
             config_changed = config and new_config != old_config
             name_changed = old_name != name_for_runtime
             desc_changed = old_desc != new_desc
-            if config_changed or name_changed or desc_changed:
+            if (
+                config_changed
+                or name_changed
+                or desc_changed
+                or name_for_runtime not in self._adapters
+            ):
                 try:
                     await self.stop_adapter(old_name)
                     info = self.get_adapter_info(adapter_id)
@@ -521,6 +535,9 @@ class AdapterManager:
             except Exception as e:
                 logger.error(f"Failed to stop adapter {adapter_id} after update: {e}")
 
+        if not new_enabled:
+            self._adapter_errors.pop(adapter_id, None)
+
         info = self.get_adapter_info(adapter_id)
         if not info:
             logger.error(f"Failed to read adapter info after updating {adapter_id}")
@@ -533,28 +550,23 @@ class AdapterManager:
         adapter: BaseAdapter,
         error: BaseException,
     ) -> None:
-        """Remove a failed adapter and persist it as disabled when possible."""
+        """Record the failed run without changing the configured enabled state."""
         if self._adapters.get(name) is not adapter:
             return
         self._adapters.pop(name, None)
 
-        adapter_id = getattr(getattr(adapter, "info", None), "adapter_id", None)
-        if not adapter_id:
-            return
-        adapters_config = self.kira_config.get("adapters", {}) or {}
-        config_entry = adapters_config.get(adapter_id)
-        if not isinstance(config_entry, dict):
-            return
-        config_entry["enabled"] = False
-        adapters_config[adapter_id] = config_entry
-        self.kira_config["adapters"] = adapters_config
-        self.adas_config = adapters_config
-        try:
-            self.kira_config.save_config()
-        except Exception as exc:
-            logger.error(f"Failed to persist disabled adapter {adapter_id}: {exc}")
+        self._record_adapter_error(adapter.info.adapter_id, name, error)
+
+    def _record_adapter_error(
+        self, adapter_id: str, name: str, error: BaseException
+    ) -> None:
+        self._adapter_errors[adapter_id] = AdapterError(
+            message="".join(traceback.format_exception_only(error)).strip(),
+            traceback="".join(traceback.format_exception(error)),
+        )
         logger.error(
-            f"Adapter {name} stopped after a run failure ({type(error).__name__})"
+            f"Adapter {name} failed: {error}",
+            exc_info=(type(error), error, error.__traceback__),
         )
 
     def _handle_adapter_run_completion(
@@ -592,6 +604,7 @@ class AdapterManager:
         builtin_names = getattr(self, "_builtin_names", ())
         if name in builtin_names:
             raise ValueError("Cannot replace an application-owned adapter")
+        self._adapter_errors.pop(info.adapter_id, None)
         if not platform:
             raise ValueError(f"Adapter {name} has no platform configured")
 
@@ -607,6 +620,7 @@ class AdapterManager:
                 AdapterContext(info=info, event_queue=self.event_queue)
             )
         except Exception as e:
+            self._record_adapter_error(info.adapter_id, name, e)
             raise RuntimeError(f"Failed to instantiate adapter {name}") from e
 
         if name in self._adapters:
@@ -617,7 +631,12 @@ class AdapterManager:
                 raise ValueError("Cannot replace an application-owned adapter")
             self._adapters[name] = instance
             await self.start_adapter(name)
-        except BaseException:
+        except asyncio.CancelledError:
+            await self._cleanup_failed_adapter(name, instance)
+            raise
+        except Exception as exc:
+            if info.adapter_id not in self._adapter_errors:
+                self._record_adapter_error(info.adapter_id, name, exc)
             await self._cleanup_failed_adapter(name, instance)
             raise
 
@@ -630,6 +649,7 @@ class AdapterManager:
         existing = self._adapter_tasks.get(name)
         if existing and not existing.done():
             return
+        self._adapter_errors.pop(adapter.info.adapter_id, None)
         task = asyncio.create_task(self._run_adapter(adapter), name=f"adapter:{name}")
         self._adapter_tasks[name] = task
         task.add_done_callback(
@@ -731,6 +751,7 @@ class AdapterManager:
             return False
 
         self.adas_config = adapters_config
+        self._adapter_errors.pop(adapter_id, None)
         logger.info(f"Deleted adapter: {name_value}")
         return True
 
