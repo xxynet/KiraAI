@@ -3,12 +3,14 @@ import base64
 import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from bilibili_api import comment, dynamic
 
 from core.adapter import FeedCapability, FeedItem, FeedRef
+from core.adapter.src.bilibili import client as bilibili_client
 from core.chat import KiraCommentEvent, MessageChain
 from core.chat.message_elements import At, Emoji, Image, Text, Video
 from tests.test_bilibili_adapter import make_adapter, sdk_client
@@ -137,6 +139,8 @@ async def test_image_only_comment_is_supported(monkeypatch):
 @pytest.mark.parametrize("mode", ["failure", "cancel", "timeout"])
 async def test_comment_image_upload_cleanup_on_failure_cancel_and_timeout(monkeypatch, sdk_client, mode):
     paths = []
+    send_started = asyncio.Event()
+    send_cancelled = asyncio.Event()
     adapter = make_adapter(sessdata="session", bili_jct="csrf")
 
     async def send(**kwargs):
@@ -146,18 +150,40 @@ async def test_comment_image_upload_cleanup_on_failure_cancel_and_timeout(monkey
             raise RuntimeError("private-post-and-cookie")
         if mode == "cancel":
             raise asyncio.CancelledError()
-        await asyncio.Event().wait()
+        send_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            send_cancelled.set()
+            raise
 
     monkeypatch.setattr(comment, "send_comment", send)
     if mode == "timeout":
-        adapter.get_client().timeout = 0.1
+        async def wait_for_send(awaitable, timeout):
+            assert timeout == adapter.get_client().timeout
+            request = asyncio.create_task(awaitable)
+            try:
+                # Expire the real request only after upload files are prepared.
+                await asyncio.wait_for(send_started.wait(), timeout=10)
+                return await asyncio.wait_for(request, timeout=0)
+            finally:
+                request.cancel()
+                await asyncio.gather(request, return_exceptions=True)
+
+        client_asyncio = SimpleNamespace(**vars(asyncio))
+        client_asyncio.wait_for = wait_for_send
+        monkeypatch.setattr(bilibili_client, "asyncio", client_asyncio)
     error = asyncio.CancelledError if mode == "cancel" else TimeoutError if mode == "timeout" else RuntimeError
     image = base64.b64encode(image_bytes()).decode()
     with pytest.raises(error) as caught:
         await adapter.feed.send_comment(MessageChain([Image(image), Image(image)]), FeedRef("video", "42"))
     if mode == "failure":
         assert str(caught.value) == "private-post-and-cookie"
-    assert paths and all(not path.parent.exists() for path in paths)
+    if mode == "timeout":
+        assert send_cancelled.is_set()
+        assert "Bilibili comment reply timed out" in str(caught.value)
+    assert len(paths) == 2
+    assert all(not path.parent.exists() for path in paths)
 
 
 def test_public_feed_comment_signature_uses_message_chain():
