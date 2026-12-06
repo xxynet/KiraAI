@@ -1,21 +1,20 @@
 import asyncio
 import base64
 import importlib
-import threading
 from html import escape
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
 import httpx
+import pytest
 from fastapi import HTTPException
 from PIL import Image as PILImage
 
-from core.agent.tool import ToolSet
 from core.agent.config import ToolExecutionConfig
 from core.agent.im_tool_executor import IMToolExecutor
+from core.agent.tool import ToolSet
 from core.chat import Session
 from core.chat.message_elements import Image
 from core.config.default import DEFAULT_CONFIG
@@ -34,10 +33,23 @@ tools = importlib.import_module("core.plugin.builtin_plugins.kira-ai.tools")
 
 
 @pytest.fixture
-def generated_image(tmp_path):
+def generated_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "get_data_path", lambda: tmp_path)
     path = tmp_path / "generated.png"
     PILImage.new("RGB", (2, 2)).save(path)
     return Image(image=str(path))
+
+
+@pytest.mark.anyio
+async def test_image_outside_data_directory_keeps_usable_absolute_path(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(tools, "get_data_path", lambda: tmp_path / "data")
+    path = tmp_path / "provider-output.png"
+    PILImage.new("RGB", (2, 2)).save(path)
+    assert await tools._materialize_images([Image(image=str(path))]) == [
+        str(path.resolve())
+    ]
 
 
 def make_plugin(capabilities=None, supported_elements=None, generation_mode=None):
@@ -268,7 +280,7 @@ async def test_image_tools_return_paths_without_sending(
         "the character at the beach",
         path=["data/files/ref.png"] if use_references else [],
     )
-    assert result == f"image_paths:\n- {image.file}"
+    assert result == "image_paths:\n- data/generated.png"
     plugin.ctx.send_message_chain.assert_not_awaited()
     plugin.ctx.publish_notice.assert_not_awaited()
     if selfie or use_references:
@@ -362,7 +374,7 @@ async def test_background_returns_before_completion_and_notifies_original_sessio
     )
     if failure == "materialization":
 
-        def fail_materialization(images):
+        async def fail_materialization(images):
             raise OSError("image save failure detail")
 
         monkeypatch.setattr(tools, "_materialize_images", fail_materialization)
@@ -392,7 +404,7 @@ async def test_background_returns_before_completion_and_notifies_original_sessio
         assert expected[failure] in chain[0].text
     else:
         completed = chain[0].text
-        assert f"image_paths:\n- {image.file}\n" in completed
+        assert "image_paths:\n- data/generated.png\n" in completed
         assert "message_id" not in completed
         assert "history_id" not in completed
     plugin.ctx.send_message_chain.assert_not_awaited()
@@ -411,18 +423,19 @@ async def test_tool_result_path_can_be_sent_with_img_tag_without_regenerating(
     content = output.getvalue()
     elements = importlib.import_module("core.chat.message_elements")
     monkeypatch.setattr(elements, "get_data_path", lambda: tmp_path)
+    monkeypatch.setattr(tools, "get_data_path", lambda: tmp_path)
     policy = importlib.import_module(
         "core.plugin.builtin_plugins.kira-ai.file_send_policy"
     )
     monkeypatch.setattr(policy, "get_data_path", lambda: tmp_path)
     monkeypatch.setattr(policy, "read_agent_file_access", lambda: {})
-    main_thread = threading.get_ident()
+    current_loop = asyncio.get_running_loop()
     download_count = 0
 
     async def download(url, path):
         nonlocal download_count
         download_count += 1
-        assert threading.get_ident() != main_thread
+        assert asyncio.get_running_loop() is current_loop
         Path(path).write_bytes(content)
         return SimpleNamespace(headers={"Content-Type": "image/png"})
 
@@ -454,17 +467,19 @@ async def test_tool_result_path_can_be_sent_with_img_tag_without_regenerating(
             asyncio.gather(*plugin._background_image_tasks), timeout=3
         )
         result = plugin.ctx.publish_notice.call_args.args[1][0].text
-    stored_path = Path(
-        next(line[2:] for line in result.splitlines() if line.startswith("- "))
+    returned_path = next(
+        line[2:] for line in result.splitlines() if line.startswith("- ")
     )
-    assert stored_path.is_absolute()
+    assert returned_path.startswith("data/temp/")
+    assert not Path(returned_path).is_absolute()
+    stored_path = tmp_path / returned_path.removeprefix("data/")
     assert stored_path.read_bytes() == content
     plugin.ctx.send_message_chain.assert_not_awaited()
     assert "message_id" not in result
     tag_set = TagSet()
     await plugin.inject_builtin_tags(event, LLMRequest(), tag_set)
     messages = await MessageDeliveryService.parse_xml(
-        f"<msg><img>{escape(str(stored_path))}</img></msg>", tag_set
+        f"<msg><img>{escape(returned_path)}</img></msg>", tag_set
     )
     assert len(messages) == 1
     assert len(messages[0]) == 1
@@ -490,7 +505,7 @@ async def test_foreground_result_contains_only_paths(
         AsyncMock(return_value=[generated_image, Image(image=str(second_path))]),
     )
     result = await tools.GenerateImageTool(plugin).execute(event, "a square")
-    assert result == f"image_paths:\n- {generated_image.file}\n- {second_path}"
+    assert result == "image_paths:\n- data/generated.png\n- data/second.png"
     plugin.ctx.send_message_chain.assert_not_awaited()
 
 
@@ -545,7 +560,7 @@ async def test_foreground_wait_hands_off_same_generation_and_notifies_once(
         plugin.ctx.send_message_chain.assert_not_awaited()
     else:
         plugin.ctx.send_message_chain.assert_not_awaited()
-        assert f"- {generated_image.file}" in chain[0].text
+        assert "- data/generated.png" in chain[0].text
         assert "message_id" not in chain[0].text
     assert len(requests) == 1
     assert not plugin._background_image_tasks
@@ -570,7 +585,7 @@ async def test_foreground_completion_at_wait_boundary_returns_result_without_not
         AsyncMock(return_value=[generated_image]),
     )
     result = await tools.GenerateImageTool(plugin).execute(event, "a beach")
-    assert result == f"image_paths:\n- {generated_image.file}"
+    assert result == "image_paths:\n- data/generated.png"
     plugin.ctx.send_message_chain.assert_not_awaited()
     plugin.ctx.publish_notice.assert_not_awaited()
     assert not plugin._background_image_tasks

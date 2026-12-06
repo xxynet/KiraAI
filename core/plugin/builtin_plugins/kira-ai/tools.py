@@ -9,6 +9,7 @@ from httpx import HTTPStatusError, ResponseNotRead
 from core.chat import MessageChain
 from core.chat.message_elements import Image, Text
 from core.plugin import logger
+from core.utils.path_utils import get_data_path
 from core.utils.tool_utils import BaseTool
 
 from .image_generation import ImageGenerationService
@@ -22,9 +23,19 @@ IMAGE_RESPONSE_GUIDANCE = (
 FOREGROUND_WAIT_SECONDS = 30
 
 
-def _materialize_images(images: list[Image]) -> list[str]:
-    """Run media conversion and its file IO in a worker and return local paths."""
-    return [str(Path(asyncio.run(image.to_path())).absolute()) for image in images]
+async def _materialize_images(images: list[Image]) -> list[str]:
+    """Await media conversion and return local paths."""
+    paths = []
+    data_root = get_data_path().resolve()
+    for image in images:
+        path = Path(await image.to_path()).resolve()
+        try:
+            relative_path = path.relative_to(data_root)
+        except ValueError:
+            paths.append(str(path))
+        else:
+            paths.append((Path("data") / relative_path).as_posix())
+    return paths
 
 
 class GenerateImageTool(BaseTool):
@@ -78,7 +89,7 @@ class GenerateImageTool(BaseTool):
             images = await asyncio.wait_for(self._generate(prompt, path), timeout=300)
             if not images:
                 raise ValueError("Image generation returned an empty image list")
-            paths = await asyncio.to_thread(_materialize_images, images)
+            paths = await _materialize_images(images)
             return "\n".join(
                 [
                     "image_paths:",
