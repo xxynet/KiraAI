@@ -1,120 +1,148 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { createAgent, deleteAgent, interruptAgent, sendAgentMessage, subscribeAgents, type AgentUpdate } from '@/api/agentChat'
 
 export interface AgentChatMessage {
   id: string
   text: string
-  createdAt: number
   role: 'user' | 'assistant'
   reasoning?: string
+  source?: 'agent' | 'user'
   status?: 'streaming' | 'complete' | 'stopped' | 'error'
 }
-
 export interface AgentConversation {
   id: string
   title: string
   presetId: string | null
   draft: string
   messages: AgentChatMessage[]
+  status: string
+  error: string
+  result: string
 }
 
-const STORAGE_KEY = 'agent_chat_drafts'
-
-function draftId() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export function parseAgentDrafts(value: string | null): AgentConversation[] {
-  if (!value) return []
-  const parsed: unknown = JSON.parse(value)
-  if (!Array.isArray(parsed)) throw new Error('Agent drafts must be an array')
-  const ids = new Set<string>()
-  return parsed.map(item => {
-    if (item && typeof item === 'object' && !Array.isArray(item.messages) && Array.isArray(item.tasks)) {
-      return { ...item, messages: item.tasks.map((task: Record<string, unknown> | null) => task && ({ ...task, role: 'user' })) }
-    }
-    return item
-  }).filter((item): item is AgentConversation => {
-    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id
-      || ids.has(item.id) || typeof item.title !== 'string'
-      || !(item.presetId === null || typeof item.presetId === 'string')
-      || typeof item.draft !== 'string' || !Array.isArray(item.messages)) return false
-    const messageIds = new Set<string>()
-    if (!item.messages.every((message: AgentChatMessage) => {
-      if (!message || typeof message.id !== 'string' || !message.id || messageIds.has(message.id)
-        || typeof message.text !== 'string' || !['user', 'assistant'].includes(message.role)
-        || (message.reasoning !== undefined && typeof message.reasoning !== 'string')
-        || (message.status !== undefined && !['streaming', 'complete', 'stopped', 'error'].includes(message.status))
-        || typeof message.createdAt !== 'number' || !Number.isFinite(message.createdAt)) return false
-      if (message.status === 'streaming') message.status = 'stopped'
-      messageIds.add(message.id)
-      return true
-    })) return false
-    ids.add(item.id)
-    return true
-  })
-}
+const STORAGE_KEY = 'agent_chat_inputs'
+const running = new Set(['queued', 'running', 'stopping'])
 
 export const useAgentChatStore = defineStore('agentChat', () => {
   const conversations = ref<AgentConversation[]>([])
   const activeId = ref<string | null>(null)
   const storageError = ref(false)
+  const error = ref('')
+  const connected = ref(false)
+  const busy = ref(false)
+  let drafts: Record<string, string> = {}
   try {
-    conversations.value = parseAgentDrafts(localStorage.getItem(STORAGE_KEY))
-  } catch (error) {
-    storageError.value = true
-    console.error('Failed to load Agent chat drafts:', error)
-  }
+    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      drafts = Object.fromEntries(Object.entries(saved).filter(([, value]) => typeof value === 'string'))
+    }
+  } catch (cause) { storageError.value = true; console.error('Failed to load Agent input drafts:', cause) }
   const active = computed(() => conversations.value.find(item => item.id === activeId.value) ?? null)
+  const isRunning = computed(() => !!active.value && running.has(active.value.status))
+  watch(() => JSON.stringify(Object.fromEntries(conversations.value.map(item => [item.id, item.draft]))), value => {
+    Object.assign(drafts, JSON.parse(value))
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts)); storageError.value = false }
+    catch (cause) { storageError.value = true; console.error('Failed to save Agent input drafts:', cause) }
+  })
 
-  watch(conversations, () => {
+  function report(cause: unknown) {
+    const detail = (cause as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    error.value = typeof detail === 'string' ? detail : cause instanceof Error ? cause.message : String(cause)
+    console.error('Agent conversation request failed:', cause)
+  }
+  function receive(update: AgentUpdate) {
+    const existing = new Map(conversations.value.map(item => [item.id, item]))
+    conversations.value = update.agents.map(item => ({
+      presetId: null, draft: drafts[item.id] || '', messages: [], ...existing.get(item.id), ...item,
+    }))
+    const snapshot = update.conversation
+    if (snapshot) {
+      const conversation = conversations.value.find(item => item.id === snapshot.id)
+      if (conversation) {
+        conversation.presetId = snapshot.preset_id
+        conversation.messages = snapshot.messages.map(message => ({
+          id: message._extra.llm_message_id,
+          role: message.role,
+          text: typeof message.content === 'string' ? message.content : Array.isArray(message.content)
+            ? message.content.filter(part => part.type === 'text').map(part => String(part.text || '')).join('\n') : '',
+          reasoning: message.reasoning_content || '',
+          source: message._extra.subagent_input?.source,
+          status: (message._extra.status || 'complete') as AgentChatMessage['status'],
+        }))
+      }
+    }
+    if (activeId.value && !conversations.value.some(item => item.id === activeId.value)) activeId.value = null
+    connected.value = true
+    error.value = ''
+  }
+  async function create(title: string, presetId: string) {
+    if (busy.value) return false
+    busy.value = true
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations.value))
-      storageError.value = false
-    } catch (error) {
-      storageError.value = true
-      console.error('Failed to save Agent chat drafts:', error)
+      const { data } = await createAgent(title.trim(), presetId)
+      conversations.value.unshift({ ...data, presetId, draft: '', messages: [] })
+      activeId.value = data.id
+      error.value = ''
+      return true
+    } catch (cause) { report(cause); return false }
+    finally { busy.value = false }
+  }
+  async function remove(id: string) {
+    try {
+      await deleteAgent(id)
+      conversations.value = conversations.value.filter(item => item.id !== id)
+      delete drafts[id]
+      if (activeId.value === id) activeId.value = null
+      error.value = ''
+    } catch (cause) { report(cause) }
+  }
+  async function sendMessage() {
+    const conversation = active.value
+    if (!conversation?.draft.trim() || busy.value) return
+    const draft = conversation.draft
+    busy.value = true
+    try {
+      await sendAgentMessage(conversation.id, draft.trim())
+      if (conversation.draft === draft) conversation.draft = ''
+      // The stream may have replaced the conversation while the request was pending.
+      const current = conversations.value.find(item => item.id === conversation.id)
+      if (current?.draft === draft) current.draft = ''
+      error.value = ''
+    } catch (cause) { report(cause) }
+    finally { busy.value = false }
+  }
+  async function interrupt(id: string) {
+    try { await interruptAgent(id); error.value = '' }
+    catch (cause) { report(cause) }
+  }
+  let controller: AbortController | null = null
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let generation = 0
+  function disconnect() {
+    generation++
+    controller?.abort()
+    controller = null
+    clearTimeout(retry)
+    connected.value = false
+  }
+  function connect() {
+    disconnect()
+    const current = generation
+    const attempt = async () => {
+      controller = new AbortController()
+      try {
+        await subscribeAgents(activeId.value, controller.signal, update => {
+          if (generation === current) receive(update)
+        })
+      } catch (cause) {
+        if (generation !== current) return
+        connected.value = false
+        report(cause)
+        retry = setTimeout(attempt, 2000)
+      }
     }
-  }, { deep: true })
-
-  function create(title: string, presetId: string | null) {
-    const conversation: AgentConversation = {
-      id: draftId(), title: title.trim(), presetId, draft: '', messages: [],
-    }
-    conversations.value.unshift(conversation)
-    activeId.value = conversation.id
+    void attempt()
   }
-
-  function remove(id: string) {
-    conversations.value = conversations.value.filter(item => item.id !== id)
-    if (activeId.value === id) activeId.value = null
-  }
-
-  function sendMessage() {
-    if (!active.value?.draft.trim()) return
-    active.value.messages.push({ id: draftId(), text: active.value.draft.trim(), createdAt: Date.now(), role: 'user' })
-    active.value.draft = ''
-  }
-
-  function appendDelta(conversationId: string, messageId: string, text: string, reasoning = '') {
-    const conversation = conversations.value.find(item => item.id === conversationId)
-    if (!conversation) return
-    let message = conversation.messages.find(item => item.id === messageId)
-    if (!message) {
-      message = { id: messageId, role: 'assistant', text: '', reasoning: '', createdAt: Date.now(), status: 'streaming' }
-      conversation.messages.push(message)
-      message = conversation.messages[conversation.messages.length - 1]!
-    }
-    if (message.role !== 'assistant' || (message.status && message.status !== 'streaming')) return
-    message.text += text
-    message.reasoning = (message.reasoning || '') + reasoning
-    message.status = 'streaming'
-  }
-
-  function finishResponse(conversationId: string, messageId: string, status: 'complete' | 'stopped' | 'error' = 'complete') {
-    const message = conversations.value.find(item => item.id === conversationId)?.messages.find(item => item.id === messageId)
-    if (message?.role === 'assistant') message.status = status
-  }
-
-  return { conversations, activeId, active, storageError, create, remove, sendMessage, appendDelta, finishResponse }
+  return { conversations, activeId, active, isRunning, storageError, error, connected, busy, create, remove, sendMessage, interrupt, connect, disconnect, receive }
 })

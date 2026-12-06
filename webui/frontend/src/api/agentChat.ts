@@ -1,0 +1,59 @@
+import apiClient from './client'
+import type { SubagentPreset } from './subagents'
+
+export interface AgentInfo {
+  id: string
+  title: string
+  status: string
+  error: string
+  result: string
+}
+export interface AgentSnapshot extends AgentInfo {
+  preset_id: string | null
+  messages: {
+    role: 'user' | 'assistant'
+    content: string | Record<string, unknown>[] | null
+    reasoning_content?: string
+    _extra: { llm_message_id: string; status?: string; subagent_input?: { source: 'agent' | 'user' } }
+  }[]
+}
+export interface AgentUpdate { agents: AgentInfo[]; conversation: AgentSnapshot | null }
+
+export const getAgentPresets = () => apiClient.get<{ presets: SubagentPreset[] }>('/webchat/agents/presets')
+export const createAgent = (title: string, preset_id: string) => apiClient.post<AgentInfo>('/webchat/agents', { title, preset_id })
+export const deleteAgent = (id: string) => apiClient.delete(`/webchat/agents/${encodeURIComponent(id)}`)
+export const sendAgentMessage = (id: string, text: string) => apiClient.post(`/webchat/agents/${encodeURIComponent(id)}/messages`, { text })
+export const interruptAgent = (id: string) => apiClient.post(`/webchat/agents/${encodeURIComponent(id)}/interrupt`)
+
+export async function subscribeAgents(id: string | null, signal: AbortSignal, receive: (update: AgentUpdate) => void) {
+  const token = localStorage.getItem('jwt_token')
+  const query = id ? `?agent_id=${encodeURIComponent(id)}` : ''
+  const response = await fetch(`/api/webchat/agents/events${query}`, {
+    signal, headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  if (response.status === 401) {
+    localStorage.removeItem('jwt_token')
+    window.location.href = '/login'
+  }
+  if (!response.ok || !response.body) throw new Error(await response.text() || `HTTP ${response.status}`)
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error('Agent event stream closed')
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n')
+      let end: number
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        const event = buffer.slice(0, end)
+        buffer = buffer.slice(end + 2)
+        const data = event.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
+        if (data) receive(JSON.parse(data))
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}

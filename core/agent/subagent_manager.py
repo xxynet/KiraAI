@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal
 from weakref import WeakValueDictionary
 
@@ -26,7 +26,7 @@ from core.provider import LLMModelClient, LLMRequest, ModelType, ProviderManager
 from core.utils.media_refs import MEDIA_REF_TYPE
 from core.utils.path_utils import get_data_path
 
-from .base_agent_executor import AgentStepResult
+from .base_agent_executor import AgentStepResult, AgentStreamDelta
 from .config import AgentExecutionConfig, SubAgentConfig, ToolExecutionConfig
 from .message import OpenAIMessage
 from .skills_mgr import SkillsManager
@@ -66,6 +66,9 @@ class _Agent:
     result: str = ""
     error: str = ""
     turn: int = 0
+    pending: dict[str, OpenAIMessage] = field(default_factory=dict)
+    partial: OpenAIMessage | None = None
+    partial_step: int = 0
 
 
 class SubAgentManager:
@@ -107,6 +110,7 @@ class SubAgentManager:
         self._agents: dict[str, _Agent] = {}
         self._closing = False
         self._creation_lock = asyncio.Lock()
+        self.updates = asyncio.Event()
 
     async def initialize(self) -> None:
         """Retain history after restart without replaying unfinished external calls."""
@@ -285,7 +289,7 @@ class SubAgentManager:
 
     async def spawn(
         self,
-        task: str | OpenAIMessage,
+        task: str | OpenAIMessage | None,
         *,
         parent_id: str | None = None,
         permission_session: Session | str | None = None,
@@ -324,7 +328,7 @@ class SubAgentManager:
         task,
         **options,
     ) -> dict:
-        """Create a durable conversation and return after submitting its first turn."""
+        """Create a durable conversation and optionally submit its first turn."""
         parent_id = options["parent_id"]
         permission_session = options["permission_session"]
         config = options["config"]
@@ -333,7 +337,8 @@ class SubAgentManager:
         model_group = options["model_group"]
         preset_id = options["preset_id"]
         title = options["title"]
-        SubAgentExecutor._copy_user_message(task)
+        if task is not None:
+            SubAgentExecutor._copy_user_message(task)
         self._reserve()
         if permission_session is None and parent_id is not None:
             permission_session = parent_id
@@ -352,7 +357,9 @@ class SubAgentManager:
                 "Subagent preset is not allowed for the calling session"
             )
         title = title or (task if isinstance(task, str) else "Subagent")[:100]
-        task = self._input_message(task, options["source"])
+        task = (
+            self._input_message(task, options["source"]) if task is not None else None
+        )
         config = config or SubAgentConfig()
         parent_tools = self._copy_tools(parent_tools)
         custom_tools = self._copy_tools(tools if tools is not None else parent_tools)
@@ -365,7 +372,7 @@ class SubAgentManager:
             else self._models(model_group)
         )
         metadata = {
-            "status": "queued",
+            "status": "queued" if task is not None else "idle",
             "scope_id": scope.internal_id if scope else None,
             "scope_sid": scope.sid if scope else None,
             "settings": self._settings(config),
@@ -389,15 +396,22 @@ class SubAgentManager:
             config=config,
             parent_tools=parent_tools,
             custom_tools=custom_tools,
+            status=metadata["status"],
         )
         self._build_executor(agent, scope or agent.session, models)
         agent.executor.context.event.set_source_batch(options["source_event"])
         self._agents[agent.session.internal_id] = agent
-        self._track(agent, agent.executor.queue(task))
+        if task is not None:
+            agent.pending[task.extra["llm_message_id"]] = task
+            self._track(agent, agent.executor.queue(task))
+        self._changed()
         return self._info(agent.session, agent)
 
-    @staticmethod
-    def _track(agent: _Agent, task: asyncio.Task | None) -> None:
+    def _changed(self) -> None:
+        self.updates.set()
+        self.updates = asyncio.Event()
+
+    def _track(self, agent: _Agent, task: asyncio.Task | None) -> None:
         if task is None or task is agent.task:
             return
         agent.task = task
@@ -411,6 +425,9 @@ class SubAgentManager:
                 agent.error = str(completed.exception())
             elif agent.status == "stopping":
                 agent.status = "stopped"
+
+            agent.pending.clear()
+            self._changed()
 
         task.add_done_callback(finished)
 
@@ -488,6 +505,7 @@ class SubAgentManager:
             if ctx.event.source_session is not None:
                 ctx.event.source_session = current_scope
             agent.status = "running"
+            agent.partial = None
             agent.step = None
             agent.result = ""
             agent.error = ""
@@ -521,11 +539,29 @@ class SubAgentManager:
             ]
             if instruction is not None:
                 ctx.messages.insert(0, instruction)
+            self._changed()
             preset_id = metadata.get("preset_id")
             return self._preset_models(preset_id) if preset_id is not None else None
 
+        async def delta(item: AgentStreamDelta) -> None:
+            if agent.partial is None or agent.partial_step != item.step_index:
+                agent.partial = OpenAIMessage(role="assistant", content="")
+                agent.partial.extra["subagent_turn"] = agent.turn
+                agent.partial.extra["status"] = "streaming"
+                agent.partial.to_memory_dict()
+                agent.partial_step = item.step_index
+            agent.partial.content += item.chunk.delta_text
+            agent.partial.reasoning_content += item.chunk.delta_reasoning
+            self._changed()
+
         async def result(step: AgentStepResult) -> None:
+            if step.assistant_message is not None and agent.partial is not None:
+                step.assistant_message.extra["llm_message_id"] = agent.partial.extra[
+                    "llm_message_id"
+                ]
+                agent.partial = None
             agent.step = step
+            self._changed()
             if step.assistant_message is not None and step.assistant_message.content:
                 agent.result = step.assistant_message.content
             if step.err:
@@ -567,6 +603,14 @@ class SubAgentManager:
                 agent.status = "error"
             else:
                 agent.status = "done"
+            if agent.partial is not None:
+                agent.partial.extra["status"] = (
+                    "error" if agent.status == "error" else "stopped"
+                )
+                context.append_messages(agent.partial)
+                agent.partial = None
+            for message in context.new_messages:
+                agent.pending.pop(message.extra.get("llm_message_id"), None)
             metadata = dict(agent.session.data["subagent"])
             metadata.update(
                 status=agent.status,
@@ -586,6 +630,7 @@ class SubAgentManager:
             if saved:
                 await self._archive(agent, context)
             agent.session.data["subagent"] = metadata
+            self._changed()
             if error is not None and not isinstance(error, asyncio.CancelledError):
                 logger.error(
                     "Subagent %s failed",
@@ -638,6 +683,7 @@ class SubAgentManager:
             on_turn_start=begin,
             on_turn_end=finish,
             on_result=result,
+            on_delta=delta if scope.sid == "webchat:dm:admin" else None,
         )
 
     async def _archive(self, agent: _Agent, context: SubAgentExecutionContext) -> None:
@@ -766,6 +812,36 @@ class SubAgentManager:
             for session in sessions
         ]
 
+    async def conversation(self, target: str, *, caller_id: str) -> dict:
+        session = await self._session(target, caller_id)
+        agent = self._agents.get(session.internal_id)
+        messages = [OpenAIMessage(**item) for item in session.flatten_content()]
+        if agent is not None:
+            messages.extend(agent.executor.context.messages)
+            if agent.partial is not None:
+                messages.append(agent.partial)
+            included = {message.extra.get("llm_message_id") for message in messages}
+            messages.extend(
+                message
+                for identity, message in agent.pending.items()
+                if identity not in included
+            )
+        visible = {}
+        for message in messages:
+            if message.role not in {"user", "assistant"}:
+                continue
+            if not message.content and not message.reasoning_content:
+                continue
+            value = message.to_memory_dict()
+            identity = value["_extra"]["llm_message_id"]
+            visible[identity] = value
+        state = session.data.get("subagent", {})
+        return {
+            **self._info(session, agent),
+            "preset_id": state.get("preset_id"),
+            "messages": list(visible.values()),
+        }
+
     @staticmethod
     def _input_message(message, source: Literal["agent", "user"]) -> OpenAIMessage:
         if source not in {"agent", "user"}:
@@ -862,9 +938,11 @@ class SubAgentManager:
         agent.executor.context.event.set_source_batch(source_event)
         agent.executor.semaphore = self._semaphore_for(session.parent_id)
         if steer and agent.executor.steer(message):
+            self._changed()
             return self._info(session, agent)
         agent.error = ""
         task = agent.executor.queue(message)
+        agent.pending[message.extra["llm_message_id"]] = message
         self._track(agent, task)
         if agent.executor.state != "running" or agent.status in {
             "done",
@@ -873,6 +951,7 @@ class SubAgentManager:
             "interrupted",
         }:
             agent.status = "queued"
+        self._changed()
         return self._info(session, agent)
 
     async def interrupt(
@@ -882,6 +961,7 @@ class SubAgentManager:
         agent = self._agents.get(session.internal_id)
         if agent is not None and agent.executor.abort():
             agent.status = "stopping"
+            self._changed()
         return self._info(session, agent)
 
     async def wait(
@@ -919,6 +999,7 @@ class SubAgentManager:
                     agent.task.cancel()
                 await asyncio.gather(agent.task, return_exceptions=True)
         await self.presets.remove_session_from_scopes(sid)
+        self._changed()
 
     async def shutdown(self, timeout: float = 5) -> None:
         async with self._creation_lock:

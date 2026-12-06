@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+
+function setup(fetch) {
+  const exports = {}, location = { href: '/webchat' }
+  const source = readFileSync(new URL('../src/api/agentChat.ts', import.meta.url), 'utf8')
+  runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
+    exports, fetch, TextDecoder, Error,
+    localStorage: { getItem: () => 'test-jwt', removeItem() {} },
+    window: { location }, require: () => ({}),
+  })
+  return { ...exports, location }
+}
+
+test('authenticated SSE decodes fragmented UTF-8 and split CRLF without duplicating snapshots', async () => {
+  const frames = [
+    ': heartbeat\r\n\r\n',
+    `data: ${JSON.stringify({ agents: [{ id: 'child', title: '中文' }], conversation: null })}\r\n\r\n`,
+    `data: ${JSON.stringify({ agents: [], conversation: null })}\n\n`,
+  ].join('')
+  const bytes = new TextEncoder().encode(frames)
+  const stream = new ReadableStream({ start(controller) {
+    for (let i = 0; i < bytes.length; i++) controller.enqueue(bytes.slice(i, i + 1))
+    controller.close()
+  } })
+  let request
+  const { subscribeAgents } = setup(async (url, options) => {
+    request = { url, ...options }
+    return new Response(stream)
+  })
+  const updates = [], controller = new AbortController()
+  await assert.rejects(subscribeAgents('child', controller.signal, update => updates.push(update)), /stream closed/)
+  assert.equal(request.headers.Authorization, 'Bearer test-jwt')
+  assert.equal(request.url, '/api/webchat/agents/events?agent_id=child')
+  assert.equal(updates.length, 2)
+  assert.equal(updates[0].agents[0].title, '中文')
+  assert.equal(updates[1].agents.length, 0)
+})
+
+test('expired authentication returns to login and HTTP failures keep server error details', async () => {
+  const { subscribeAgents, location } = setup(async () => new Response('Token expired', { status: 401 }))
+  await assert.rejects(subscribeAgents(null, new AbortController().signal, () => {}), /Token expired/)
+  assert.equal(location.href, '/login')
+})

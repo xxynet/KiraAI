@@ -1,7 +1,7 @@
 <template>
   <section v-if="conversation" class="flex min-h-0 flex-1 flex-col">
     <header class="flex shrink-0 items-center justify-between gap-3 border-b border-divider px-5 py-4">
-      <div class="min-w-0"><h2 class="truncate text-lg font-semibold text-theme-strong">{{ conversation.title }}</h2></div>
+      <div class="min-w-0"><h2 class="truncate text-lg font-semibold text-theme-strong">{{ conversation.title }}</h2><p class="mt-1 text-xs text-theme-subtle">{{ t(`agent_chat.status_${conversation.status}`) }}</p></div>
       <div class="flex shrink-0 gap-2">
         <button type="button" class="rounded-lg border border-control p-2 text-theme-subtle" :aria-label="t('agent_chat.details')" :aria-expanded="detailsOpen" aria-controls="agent-details" @click="detailsOpen = !detailsOpen"><InfoFilled class="h-4 w-4" aria-hidden="true" /></button>
         <button type="button" class="rounded-lg border border-control p-2 text-theme-subtle" :aria-label="t('agent_chat.delete_title')" @click="$emit('delete')"><Delete class="h-4 w-4" aria-hidden="true" /></button>
@@ -23,6 +23,7 @@
           <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
           <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
         </section>
+        <p v-if="conversation.error" role="alert" class="whitespace-pre-wrap text-sm text-status-danger">{{ conversation.error }}</p>
         <div v-if="!conversation.messages.length" class="py-8 sm:py-12">
           <IconRobot class="h-9 w-9 text-theme-faint" />
           <h3 class="mt-5 text-xl font-semibold text-theme-strong">{{ t('agent_chat.empty_title') }}</h3>
@@ -32,7 +33,7 @@
           </div>
         </div>
         <article v-for="message in conversation.messages" :key="message.id" class="flex" :class="message.role === 'user' ? 'justify-end' : 'justify-start'">
-          <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6">{{ message.text }}</div>
+          <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6"><span v-if="message.source === 'agent'" class="mb-1 block text-xs opacity-70">{{ t('agent_chat.from_agent') }}</span>{{ message.text }}</div>
           <div v-else class="min-w-0 w-full py-2 text-theme-body" :aria-busy="message.status === 'streaming'">
             <details v-if="message.reasoning" class="mb-4 text-sm text-theme-subtle">
               <summary class="cursor-pointer">{{ t('agent_chat.reasoning') }}</summary>
@@ -51,8 +52,8 @@
         <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" />
         <div class="mt-3 flex items-center justify-between gap-3">
           <button type="button" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" :aria-expanded="detailsOpen" aria-controls="agent-details" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors" @click="detailsOpen = !detailsOpen"><Setting class="h-5 w-5" aria-hidden="true" /></button>
-          <button v-if="streamingMessage" type="button" :aria-label="t('agent_chat.stop')" :title="t('agent_chat.stop')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full" @click="store.finishResponse(conversation.id, streamingMessage.id, 'stopped')"><VideoPause class="h-5 w-5" aria-hidden="true" /></button>
-          <button v-else type="submit" :disabled="!conversation.draft.trim()" :aria-label="t('webchat.send')" :title="t('webchat.send')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"><Top class="h-5 w-5" aria-hidden="true" /></button>
+          <button v-if="store.isRunning" type="button" :aria-label="t('agent_chat.stop')" :title="t('agent_chat.stop')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full" :disabled="conversation.status === 'stopping'" @click="store.interrupt(conversation.id)"><VideoPause class="h-5 w-5" aria-hidden="true" /></button>
+          <button type="submit" :disabled="store.busy || !store.connected || !conversation.draft.trim()" :aria-label="t('webchat.send')" :title="t('webchat.send')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"><Top class="h-5 w-5" aria-hidden="true" /></button>
         </div>
       </div>
     </form>
@@ -78,7 +79,6 @@ const preset = computed(() => props.presets.find(item => item.id === conversatio
 const detailsOpen = ref(false)
 const messageList = ref<HTMLElement>()
 const composerTextarea = ref<InstanceType<typeof UiTextarea>>()
-const streamingMessage = computed(() => conversation.value?.messages.slice().reverse().find(message => message.status === 'streaming'))
 const suggestions = ['research', 'plan', 'code'] as const
 let followLatest = true
 function onScroll() {
@@ -90,8 +90,8 @@ async function scrollToLatest() {
   if (followLatest && messageList.value) messageList.value.scrollTop = messageList.value.scrollHeight
 }
 function send() {
-  if (streamingMessage.value) return
-  store.sendMessage()
+  if (!store.connected) return
+  void store.sendMessage()
   followLatest = true
   void scrollToLatest()
 }

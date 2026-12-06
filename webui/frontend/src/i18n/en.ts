@@ -1,5 +1,16 @@
 export default {
   agent_chat: {
+    connection_error: "Agent conversation request failed. Reconnecting or retry the request:",
+    from_agent: "Message from the main agent",
+    status_idle: "Waiting for a message",
+    status_queued: "Queued",
+    status_running: "Running",
+    status_stopping: "Stopping",
+    status_stopped: "Stopped",
+    status_done: "Completed",
+    status_error: "Failed",
+    status_interrupted: "Interrupted",
+
     conversations: "Conversations",
     new: "New Agent conversation",
     im_title: "Instant messaging",
@@ -16,7 +27,7 @@ export default {
     delete_title: "Delete Agent conversation",
     delete_hint: "This conversation and its message history will be deleted.",
     details: "Conversation configuration",
-    storage_error: "Unable to save the conversation. Check browser storage space and permissions.",
+    storage_error: "Unable to save input drafts. Check browser storage and permissions.",
     unavailable_preset: "Preset unavailable",
     model: "Model",
     default_model: "Use default model",

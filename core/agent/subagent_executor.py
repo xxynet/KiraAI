@@ -185,6 +185,7 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
             [SubAgentExecutionContext, BaseException | None], Awaitable[None]
         ],
         on_turn_start: Callable[[], Awaitable[list[LLMModelClient] | None]],
+        on_delta: Callable[[AgentStreamDelta], Awaitable[None]] | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -195,10 +196,34 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
             or SubAgentToolExecutor(context),
             **kwargs,
         )
+        self.on_delta = on_delta
         self.semaphore = semaphore
         self.on_turn_end = on_turn_end
         self.on_turn_start = on_turn_start
         context.event._on_stop = self.abort
+
+    async def _run_background(
+        self, ctx: SubAgentExecutionContext, run_state: _AgentRunState
+    ) -> AgentStepResult | None:
+        if self.on_delta is None:
+            return await super()._run_background(ctx, run_state)
+        run_state.streaming = True
+        iterator = self._iterate_run(ctx, run_state)
+        last_step = None
+        try:
+            async for item in iterator:
+                if isinstance(item, AgentStreamDelta):
+                    await self.on_delta(item)
+                else:
+                    last_step = item
+                    if self.on_result is not None:
+                        await self.on_result(item)
+            return last_step
+        finally:
+            try:
+                await iterator.aclose()
+            finally:
+                self._release_run(run_state)
 
     @staticmethod
     def _append_messages(
@@ -245,6 +270,8 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
                     yield step
             except BaseException as exc:
                 error = exc
+                if self.on_delta is not None:
+                    self._apply_steering(ctx, run_state)
                 raise
             finally:
                 for pending in (slot, stopped):

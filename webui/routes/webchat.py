@@ -15,6 +15,7 @@ from core.chat.message_elements import Image, _infer_mime_from_bytes
 from core.utils.path_utils import is_within_directory
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
+from webui.routes.webchat_agents import WebChatAgentRoutes
 
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENTS = 10
@@ -61,7 +62,7 @@ class WebChatRoutes(Routes):
                 ("/messages/upload", "POST", self.send_with_attachments),
                 ("/messages/{message_id}/media", "GET", self.media),
             ]
-        ]
+        ] + WebChatAgentRoutes(self.app, self.lifecycle).get_routes()
 
     @property
     def service(self):

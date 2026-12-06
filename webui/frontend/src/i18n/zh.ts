@@ -1,5 +1,16 @@
 export default {
   agent_chat: {
+    connection_error: "Agent 会话请求失败，正在重新连接或请重试：",
+    from_agent: "主代理消息",
+    status_idle: "等待消息",
+    status_queued: "排队中",
+    status_running: "正在执行",
+    status_stopping: "正在停止",
+    status_stopped: "已停止",
+    status_done: "已完成",
+    status_error: "执行失败",
+    status_interrupted: "执行已中断",
+
     conversations: "会话",
     new: "新建 Agent 会话",
     im_title: "即时通讯",
@@ -16,7 +27,7 @@ export default {
     delete_title: "删除 Agent 会话",
     delete_hint: "此会话及其消息记录将被删除。",
     details: "会话配置",
-    storage_error: "无法保存会话，请检查浏览器存储空间与权限。",
+    storage_error: "无法保存输入草稿，请检查浏览器存储空间与权限。",
     unavailable_preset: "预设已不可用",
     model: "模型",
     default_model: "使用默认模型",
