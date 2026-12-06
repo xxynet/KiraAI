@@ -212,6 +212,9 @@ class LLMStreamChunk:
     """Token usage — only populated on the final chunk"""
     usage: dict | None = None
 
+    """Original response when a non-streaming client supplies the fallback chunk."""
+    response: LLMResponse | None = None
+
 
 @dataclass
 class RerankResult:

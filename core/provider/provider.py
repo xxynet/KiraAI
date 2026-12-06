@@ -119,6 +119,7 @@ class LLMModelClient(BaseModelClient):
                 "cached_tokens": resp.cached_tokens,
             }
         yield LLMStreamChunk(
+            response=resp,
             delta_text=resp.text_response,
             delta_reasoning=resp.reasoning_content,
             tool_calls_delta=resp.tool_calls,

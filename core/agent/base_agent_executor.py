@@ -11,10 +11,12 @@ from asyncio import (
 )
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import count
+from time import perf_counter
 from typing import Generic, Literal, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError
@@ -27,6 +29,7 @@ from core.provider import (
     LLMModelClient,
     LLMRequest,
     LLMResponse,
+    LLMStreamChunk,
     ModelInfo,
     ProviderAPIError,
 )
@@ -73,6 +76,15 @@ class AgentStepResult:
     assistant_message: OpenAIMessage | None = None
 
 
+@dataclass
+class AgentStreamDelta:
+    """Provisional model delta; only a completed step commits it to history."""
+
+    chunk: LLMStreamChunk
+    model: ModelInfo
+    step_index: int
+
+
 ContextT = TypeVar("ContextT", bound=BaseAgentExecutionContext)
 AgentExecutorState = Literal["idle", "running", "stopping", "done"]
 
@@ -87,6 +99,7 @@ class _AgentRunState:
     abort_requested: Event = field(default_factory=Event)
     step_index: int = 0
     model: ModelInfo | None = None
+    streaming: bool = False
 
 
 class BaseAgentExecutor(Generic[ContextT]):
@@ -430,8 +443,22 @@ class BaseAgentExecutor(Generic[ContextT]):
         on_result is reserved for the start() task driver. The context and optional
         request are supplied when constructing the executor.
         """
+        async with aclosing(self._run_session(streaming=False)) as iterator:
+            async for result in iterator:
+                yield result
+
+    async def run_stream(self) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
+        """Yield model deltas and completed agent steps."""
+        async with aclosing(self._run_session(streaming=True)) as iterator:
+            async for result in iterator:
+                yield result
+
+    async def _run_session(
+        self, *, streaming: bool
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         ctx = self.context
         run_state = self._begin_run()
+        run_state.streaming = streaming
         iterator = self._iterate_run(ctx, run_state)
         try:
             async for result in iterator:
@@ -446,7 +473,7 @@ class BaseAgentExecutor(Generic[ContextT]):
         self,
         ctx: ContextT,
         run_state: _AgentRunState,
-    ) -> AsyncIterator[AgentStepResult]:
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         iterator = None
         if ctx.new_messages is self._last_turn_messages:
             # Keep caller-added inputs while leaving previous results intact.
@@ -456,6 +483,9 @@ class BaseAgentExecutor(Generic[ContextT]):
                 iterator = self._run(ctx, run_state)
                 last_step = None
                 async for result in iterator:
+                    if isinstance(result, AgentStreamDelta):
+                        yield result
+                        continue
                     last_step = result
                     if result.is_final:
                         run_state.accepting_steering = False
@@ -482,7 +512,9 @@ class BaseAgentExecutor(Generic[ContextT]):
                 ) or not self._queued_messages:
                     return
                 message = self._queued_messages.popleft()
+                streaming = run_state.streaming
                 run_state = self._create_run_state()
+                run_state.streaming = streaming
                 ctx.new_messages = []
                 run_state.pending_messages.append(message)
                 self._run_state = run_state
@@ -500,7 +532,7 @@ class BaseAgentExecutor(Generic[ContextT]):
         self,
         ctx: ContextT,
         run_state: _AgentRunState,
-    ) -> AsyncIterator[AgentStepResult]:
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         request = run_state.request
         model_group = run_state.model_group
         config = run_state.config
@@ -562,7 +594,74 @@ class BaseAgentExecutor(Generic[ContextT]):
                     await self.hooks.on_llm_request(ctx, request)
                     if run_state.abort_requested.is_set():
                         return
-                    llm_resp = await model.chat(request)
+                    if not run_state.streaming:
+                        llm_resp = await model.chat(request)
+                    else:
+                        started = perf_counter()
+                        text_parts: list[str] = []
+                        reasoning_parts: list[str] = []
+                        tool_fragments: dict[int, dict] = {}
+                        complete_tools: list[dict] = []
+                        usage: dict = {}
+                        final_received = False
+                        fallback_response = None
+                        async with aclosing(model.chat_stream(request)) as stream:
+                            async for chunk in stream:
+                                if run_state.abort_requested.is_set():
+                                    return
+                                text_parts.append(chunk.delta_text)
+                                reasoning_parts.append(chunk.delta_reasoning)
+                                for fragment in chunk.tool_calls_delta:
+                                    if "index" not in fragment:
+                                        complete_tools.append(deepcopy(fragment))
+                                        continue
+                                    tool = tool_fragments.setdefault(
+                                        fragment["index"],
+                                        {
+                                            "id": "",
+                                            "type": "function",
+                                            "function": {"name": "", "arguments": ""},
+                                        },
+                                    )
+                                    if fragment.get("id"):
+                                        tool["id"] = fragment["id"]
+                                    function = fragment.get("function") or {}
+                                    tool["function"]["name"] += (
+                                        function.get("name") or ""
+                                    )
+                                    tool["function"]["arguments"] += (
+                                        function.get("arguments") or ""
+                                    )
+                                if chunk.usage is not None:
+                                    usage.update(chunk.usage)
+                                final_received |= chunk.is_final
+                                if chunk.response is not None:
+                                    fallback_response = chunk.response
+                                yield AgentStreamDelta(
+                                    chunk=chunk,
+                                    model=model.model,
+                                    step_index=step_index,
+                                )
+                                if run_state.abort_requested.is_set():
+                                    return
+                        if not final_received:
+                            raise ProviderAPIError(
+                                "LLM stream ended without a final chunk"
+                            )
+                        # Read through EOF: usage can arrive after the finish marker.
+                        llm_resp = fallback_response or LLMResponse(
+                            text_response="".join(text_parts),
+                            reasoning_content="".join(reasoning_parts),
+                            tool_calls=complete_tools
+                            + [
+                                tool_fragments[index]
+                                for index in sorted(tool_fragments)
+                            ],
+                            input_tokens=usage.get("input_tokens"),
+                            output_tokens=usage.get("output_tokens"),
+                            cached_tokens=usage.get("cached_tokens"),
+                            time_consumed=perf_counter() - started,
+                        )
                     if model_idx > 0:
                         llm_logger.info(
                             f"[{sid}] Successfully switched to model: {model_name} ({provider_name})"
