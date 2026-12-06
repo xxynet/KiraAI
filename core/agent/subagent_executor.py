@@ -206,6 +206,9 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         run_state: _AgentRunState,
         *messages: OpenAIMessage,
     ) -> None:
+        if (turn := ctx.event.extra.get("turn")) is not None:
+            for message in messages:
+                message.extra["subagent_turn"] = turn
         BaseAgentExecutor._append_messages(ctx, run_state, *messages)
         for message in messages:
             if message.role == "user":

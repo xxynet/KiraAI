@@ -78,6 +78,7 @@ class SubAgentRoute:
             session,
             content,
             caller_id=caller_id,
+            source="agent" if isinstance(message, SubAgentEvent) else "user",
         )
 
     async def send_message_chain(
@@ -91,5 +92,6 @@ class SubAgentRoute:
         await self.manager.followup(
             session,
             await self._message(chain),
+            source="user",
         )
         return KiraIMSentResult(message_id=f"input_{uuid4().hex}")

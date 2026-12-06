@@ -5,6 +5,7 @@ import json
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from typing import Literal
 from weakref import WeakValueDictionary
 
 from core.chat.message_elements import Image, Text
@@ -296,6 +297,7 @@ class SubAgentManager:
         preset_id: str | None = None,
         source_event: KiraMessageBatchEvent | None = None,
         session_retention_hours: int | None = None,
+        source: Literal["agent", "user"] = "agent",
     ) -> dict:
         if session_retention_hours is not None and (
             type(session_retention_hours) is not int or session_retention_hours < 0
@@ -314,6 +316,7 @@ class SubAgentManager:
                 preset_id=preset_id,
                 source_event=source_event,
                 session_retention_hours=session_retention_hours,
+                source=source,
             )
 
     async def _spawn(
@@ -348,6 +351,8 @@ class SubAgentManager:
             raise PermissionError(
                 "Subagent preset is not allowed for the calling session"
             )
+        title = title or (task if isinstance(task, str) else "Subagent")[:100]
+        task = self._input_message(task, options["source"])
         config = config or SubAgentConfig()
         parent_tools = self._copy_tools(parent_tools)
         custom_tools = self._copy_tools(tools if tools is not None else parent_tools)
@@ -375,7 +380,7 @@ class SubAgentManager:
         if session_retention_hours is not None:
             metadata["session_retention_hours"] = session_retention_hours
         session = await self.session_manager.create_subagent_session(
-            title=title or (task if isinstance(task, str) else "Subagent")[:100],
+            title=title,
             parent_id=parent_id,
             data={"subagent": metadata},
         )
@@ -487,6 +492,7 @@ class SubAgentManager:
             agent.result = ""
             agent.error = ""
             agent.turn += 1
+            ctx.event.extra["turn"] = agent.turn
             metadata = dict(stored_session.data["subagent"])
             metadata.update(
                 status="running",
@@ -590,7 +596,19 @@ class SubAgentManager:
                 current = await self.session_manager.get_session(
                     agent.session.sid, include_content=False
                 )
-                if current is not None and current.parent_id is not None:
+                notify = any(
+                    message.role == "user"
+                    and isinstance(origin := message.extra.get("subagent_input"), dict)
+                    and origin.get("source") == "agent"
+                    for message in context.new_messages
+                )
+                target = (
+                    current.parent_id
+                    or current.data.get("subagent", {}).get("scope_id")
+                    if current is not None
+                    else None
+                )
+                if notify and target is not None:
                     try:
                         await self.event_bus.publish(
                             KiraCustomEvent(
@@ -748,6 +766,15 @@ class SubAgentManager:
             for session in sessions
         ]
 
+    @staticmethod
+    def _input_message(message, source: Literal["agent", "user"]) -> OpenAIMessage:
+        if source not in {"agent", "user"}:
+            raise ValueError("Unknown subagent input source")
+        message = SubAgentExecutor._copy_user_message(message)
+        message.extra["subagent_input"] = {"source": source}
+        message.to_memory_dict()
+        return message
+
     async def followup(
         self,
         target: str | Session,
@@ -757,6 +784,7 @@ class SubAgentManager:
         parent_tools: ToolSet | None = None,
         tools: ToolSet | None = None,
         steer: bool = False,
+        source: Literal["agent", "user"] = "agent",
         source_event: KiraMessageBatchEvent | None = None,
     ) -> dict:
         async with self._creation_lock:
@@ -767,16 +795,26 @@ class SubAgentManager:
                 parent_tools=parent_tools,
                 tools=tools,
                 steer=steer,
+                source=source,
                 source_event=source_event,
             )
 
     async def _followup(
-        self, target, message, *, caller_id, parent_tools, tools, steer, source_event
+        self,
+        target,
+        message,
+        *,
+        caller_id,
+        parent_tools,
+        tools,
+        steer,
+        source,
+        source_event,
     ) -> dict:
-        SubAgentExecutor._copy_user_message(message)
         if self._closing:
             raise RuntimeError("Subagent manager is shutting down")
         session = await self._session(target, caller_id)
+        message = self._input_message(message, source)
         agent = self._agents.get(session.internal_id)
         if agent is None:
             self._reserve()
