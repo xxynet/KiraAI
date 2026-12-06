@@ -1,0 +1,114 @@
+<template>
+  <section class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div class="flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2 lg:hidden">
+      <button type="button" class="flex items-center gap-2 rounded-lg border border-control px-3 py-2 text-sm text-theme-body" :aria-expanded="listOpen" aria-controls="chat-conversations" @click="listOpen = !listOpen">
+        <Menu class="h-4 w-4" aria-hidden="true" />{{ t('agent_chat.conversations') }}
+      </button>
+      <span class="truncate text-sm text-theme-subtle">{{ store.active?.title || mainName || t('agent_chat.im_title') }}</span>
+    </div>
+    <div class="flex min-h-0 flex-1">
+      <aside id="chat-conversations" class="w-72 shrink-0 flex-col border-r border-divider bg-white/40 dark:bg-gray-900/30" :class="listOpen ? 'flex max-lg:w-full' : 'hidden lg:flex'" :aria-label="t('agent_chat.conversations')">
+        <div class="flex items-center justify-between gap-2 px-4 py-4">
+          <h2 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.conversations') }}</h2>
+          <button type="button" class="rounded-lg p-2 text-theme-subtle hover:bg-gray-100 dark:hover:bg-gray-800" :aria-label="t('agent_chat.new')" @click="openCreate"><Plus class="h-4 w-4" aria-hidden="true" /></button>
+        </div>
+        <nav class="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+          <button type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="!store.active ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="!store.active ? 'true' : undefined" @click="select(null)">
+            <ConversationAvatar :image="mainImage" />
+            <span class="min-w-0 flex-1"><span class="block truncate text-base font-semibold text-theme-strong">{{ mainName || t('agent_chat.im_title') }}</span><span class="mt-1 block truncate text-sm text-theme-subtle">{{ t('agent_chat.im_hint') }}</span></span>
+          </button>
+          <p class="px-3 pb-1 pt-5 text-xs font-medium text-theme-subtle">{{ t('agent_chat.agents') }}</p>
+          <p v-if="!store.conversations.length" class="px-3 py-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.no_conversations') }}</p>
+          <button v-for="conversation in store.conversations" :key="conversation.id" type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="store.activeId === conversation.id ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="store.activeId === conversation.id ? 'true' : undefined" @click="select(conversation.id)">
+            <ConversationAvatar />
+            <span class="min-w-0 flex-1"><span class="block truncate text-base font-semibold text-theme-strong">{{ conversation.title }}</span><span class="mt-1 block truncate text-sm text-theme-subtle">{{ conversation.draft || conversation.messages.at(-1)?.text || t('agent_chat.start_chat') }}</span></span>
+          </button>
+        </nav>
+        <button type="button" class="mx-3 mb-4 flex items-center justify-center gap-2 rounded-lg border border-control px-3 py-2.5 text-sm text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800" @click="openCreate"><Plus class="h-4 w-4" aria-hidden="true" />{{ t('agent_chat.new') }}</button>
+      </aside>
+      <div class="min-w-0 flex-1 flex-col" :class="listOpen ? 'hidden lg:flex' : 'flex'">
+        <AgentChatPanel v-if="store.active" :key="store.active.id" :presets="presets" :loading-presets="loadingPresets" :preset-error="presetError" @retry-presets="loadPresets" @delete="deleteModal?.open()" />
+        <KeepAlive><WebChatView v-if="!store.active" /></KeepAlive>
+      </div>
+    </div>
+    <Modal v-model="creating" :title="t('agent_chat.new')" content-class="max-w-lg">
+      <form class="space-y-5 px-6 py-5" @submit.prevent="create">
+        <p class="text-sm leading-6 text-theme-subtle">{{ t('agent_chat.create_hint') }}</p>
+        <label class="block text-sm text-theme-body" for="agent-title">{{ t('agent_chat.title') }}</label>
+        <UiInput id="agent-title" v-model="title" required maxlength="100" class="w-full rounded-lg px-3 py-2" :placeholder="t('agent_chat.title_placeholder')" />
+        <span id="agent-preset-label" class="block text-sm text-theme-body">{{ t('agent_chat.preset') }}</span>
+        <CustomSelect v-model="presetId" :options="presetOptions" :placeholder="t('agent_chat.select_preset')" :disabled="loadingPresets" aria-labelledby="agent-preset-label" />
+        <p v-if="presetError" role="alert" class="text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="loadPresets">{{ t('common.refresh') }}</button></p>
+        <div class="flex justify-end gap-3"><UiButton variant="secondary" @click="creating = false">{{ t('common.cancel') }}</UiButton><UiButton type="submit" :disabled="!title.trim() || loadingPresets || !presetOptions.some(item => item.value === presetId)">{{ t('agent_chat.create') }}</UiButton></div>
+      </form>
+    </Modal>
+    <ConfirmModal ref="deleteModal" :title="t('agent_chat.delete_title')" :message="t('agent_chat.delete_hint')" :cancel-text="t('common.cancel')" :confirm-text="t('common.delete')" @confirm="remove" />
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Menu, Plus } from '@element-plus/icons-vue'
+import { getActivePersona, getPersonaReferenceImage } from '@/api/persona'
+import { getSubagentPresets, type SubagentPreset } from '@/api/subagents'
+import { useAgentChatStore } from '@/stores/agentChat'
+import AgentChatPanel from '@/components/agentchat/AgentChatPanel.vue'
+import WebChatView from './WebChatView.vue'
+import Modal from '@/components/common/Modal.vue'
+import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import UiInput from '@/components/ui/UiInput.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
+import ConversationAvatar from '@/components/webchat/ConversationAvatar.vue'
+
+const { t } = useI18n()
+const store = useAgentChatStore()
+const listOpen = ref(false)
+const creating = ref(false)
+const title = ref('')
+const presetId = ref('')
+const presets = ref<SubagentPreset[]>([])
+const loadingPresets = ref(false)
+const presetError = ref(false)
+const deleteModal = ref<InstanceType<typeof ConfirmModal>>()
+const mainName = ref('')
+const mainImage = ref('')
+let disposed = false
+const presetOptions = computed(() => presets.value.filter(item => item.enabled).map(item => ({ value: item.id, label: item.name })))
+
+function select(id: string | null) { store.activeId = id; listOpen.value = false }
+function openCreate() { title.value = ''; presetId.value = ''; creating.value = true }
+function create() {
+  if (!title.value.trim() || loadingPresets.value || !presetOptions.value.some(item => item.value === presetId.value)) return
+  store.create(title.value, presetId.value)
+  creating.value = false
+  listOpen.value = false
+}
+function remove() { if (store.activeId) store.remove(store.activeId) }
+async function loadPresets() {
+  if (loadingPresets.value) return
+  loadingPresets.value = true
+  presetError.value = false
+  try { presets.value = (await getSubagentPresets()).data.presets }
+  catch { presetError.value = true }
+  finally { loadingPresets.value = false }
+}
+onMounted(loadPresets)
+onMounted(async () => {
+  try {
+    const { data: persona } = await getActivePersona()
+    if (disposed || !persona) return
+    mainName.value = persona.name
+    if (!persona.reference_image_path) return
+    const { data } = await getPersonaReferenceImage(persona.id)
+    if (!disposed) mainImage.value = URL.createObjectURL(data)
+  } catch (error) {
+    console.error('Failed to load WebChat persona avatar:', error)
+  }
+})
+onBeforeUnmount(() => {
+  disposed = true
+  if (mainImage.value) URL.revokeObjectURL(mainImage.value)
+})
+</script>
