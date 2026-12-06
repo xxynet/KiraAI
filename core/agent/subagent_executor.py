@@ -13,6 +13,7 @@ from core.utils.media_refs import session_media_scope
 
 from .base_agent_executor import (
     AgentStepResult,
+    AgentStreamDelta,
     BaseAgentExecutionContext,
     BaseAgentExecutor,
 )
@@ -214,7 +215,7 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         self,
         ctx: SubAgentExecutionContext,
         run_state: _AgentRunState,
-    ) -> AsyncIterator[AgentStepResult]:
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         async with session_media_scope():
             error = None
             iterator = None
