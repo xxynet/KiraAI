@@ -241,6 +241,9 @@ export default {
     health_check_failed: 'Health check failed',
   },
   adapter: {
+    error_traceback: 'Traceback',
+    error_label: 'Error',
+    error_details: 'Adapter error details',
     title: 'Adapters',
     add: 'Add Adapter',
     no_adapters: 'No adapters configured',

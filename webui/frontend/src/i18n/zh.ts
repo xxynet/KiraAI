@@ -241,6 +241,9 @@ export default {
     health_check_failed: '健康检查失败',
   },
   adapter: {
+    error_traceback: '调用栈',
+    error_label: '运行异常',
+    error_details: '适配器报错详情',
     title: '适配器',
     add: '添加适配器',
     no_adapters: '未配置适配器',
