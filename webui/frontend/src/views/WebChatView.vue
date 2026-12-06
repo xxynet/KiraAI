@@ -168,7 +168,7 @@ const form = reactive<WebChatProfile>({ nickname: '', peer_nickname: '', descrip
 const messages = ref<WebChatMessage[]>([])
 const loaded = ref(false)
 const editing = ref(false)
-const chatMarkdownEnabled = ref(localStorage.getItem('chat_markdown_render') === '1')
+const chatMarkdownEnabled = ref(readLocalStorage('chat_markdown_render') === '1')
 const saving = ref(false)
 const adapterConfig = ref<WebChatConfig>({ allow_file_tools: true, allow_exec: false })
 const savingConfig = ref(false)
@@ -185,6 +185,37 @@ const loadingOlder = ref(false)
 const hasOlder = ref(false)
 const error = ref('')
 const draft = ref('')
+// WebChatAdapter.SID is fixed; the WebChat API has no conversation/persona selector.
+const draftStorageKey = 'kira.webchat.draft.webchat:dm:admin'
+const maxDraftLength = 16000
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+function readLocalStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function persistDraft() {
+  if (draftTimer !== undefined) clearTimeout(draftTimer)
+  draftTimer = undefined
+  try {
+    if (draft.value.trim()) localStorage.setItem(draftStorageKey, draft.value.slice(0, maxDraftLength))
+    else localStorage.removeItem(draftStorageKey)
+  } catch {
+    // Storage may be blocked or full; keep the current draft in memory.
+  }
+}
+function restoreDraft() {
+  draft.value = (readLocalStorage(draftStorageKey) || '').slice(0, maxDraftLength)
+}
+function onDraftVisibilityChange() {
+  if (document.visibilityState === 'hidden') persistDraft()
+}
+watch(draft, () => {
+  if (draftTimer !== undefined) clearTimeout(draftTimer)
+  draftTimer = setTimeout(persistDraft, 300)
+}, { flush: 'sync' })
 const replyTarget = ref<WebChatMessage | null>(null)
 function selectReply(message: WebChatMessage) {
   replyTarget.value = message
@@ -299,7 +330,10 @@ function removeAttachment(id: string) {
 }
 function clearSubmission(submission: NonNullable<typeof pending>) {
   if (replyTarget.value?.id === submission.replyTo) replyTarget.value = null
-  if (draft.value.trim() === submission.text) draft.value = ''
+  if (draft.value.trim() === submission.text) {
+    draft.value = ''
+    persistDraft()
+  }
   submission.attachments.forEach(item => removeAttachment(item.id))
   if (pending?.id === submission.id) pending = null
 }
@@ -575,10 +609,16 @@ function onComposerKey(event: KeyboardEvent) {
   }
 }
 onMounted(() => {
+  restoreDraft()
+  window.addEventListener('pagehide', persistDraft)
+  document.addEventListener('visibilitychange', onDraftVisibilityChange)
   document.addEventListener('pointerdown', onAttachmentMenuOutsideClick)
   void refresh()
 })
 onBeforeUnmount(() => {
+  persistDraft()
+  window.removeEventListener('pagehide', persistDraft)
+  document.removeEventListener('visibilitychange', onDraftVisibilityChange)
   messageObserver?.disconnect()
   composerObserver?.disconnect()
   controller.abort()
