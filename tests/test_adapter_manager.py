@@ -15,32 +15,6 @@ def test_adapter_name_rejects_colon():
 def test_adapter_name_allows_regular_name():
     AdapterManager._validate_adapter_name("my-adapter")
 
-class _NoSaveConfig(dict):
-    def save_config(self):
-        raise AssertionError("An unavailable adapter platform must not be persisted")
-
-
-def test_update_rejects_enabling_an_unregistered_adapter_platform():
-    manager = object.__new__(AdapterManager)
-    manager.kira_config = _NoSaveConfig(
-        {
-            "adapters": {
-                "plugin-adapter": {
-                    "enabled": False,
-                    "name": "plugin-adapter",
-                    "platform": "plugin-platform-that-is-not-registered",
-                    "config": {},
-                }
-            }
-        }
-    )
-    manager.adas_config = manager.kira_config["adapters"]
-
-    with pytest.raises(ValueError, match="No adapter registered"):
-        asyncio.run(manager.update_adapter("plugin-adapter", status="active"))
-
-    assert manager.kira_config["adapters"]["plugin-adapter"]["enabled"] is False
-
 class _SavingConfig(dict):
     def __init__(self, value):
         super().__init__(value)
@@ -242,3 +216,54 @@ def test_error_summary_preserves_multiline_message_and_traceback_preserves_cause
     assert "ConnectionError: upstream unavailable" in recorded.traceback
     assert "The above exception was the direct cause" in recorded.traceback
     assert recorded.message in recorded.traceback
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_unavailable_platform_preserves_enabled_state_and_exposes_error(enabled):
+    from types import SimpleNamespace
+
+    from webui.routes.adapters import AdaptersRoutes
+
+    platform = "plugin-platform-that-is-not-registered"
+    manager = AdapterManager.__new__(AdapterManager)
+    manager._adapters = {}
+    manager._adapter_tasks = {}
+    manager.kira_config = _SavingConfig({"adapters": {"plugin-adapter": {
+        "enabled": enabled, "name": "plugin-adapter", "platform": platform,
+        "config": {},
+    }}})
+    manager.adas_config = manager.kira_config["adapters"]
+    manager._record_adapter_error("plugin-adapter", "plugin-adapter", RuntimeError("old failure"))
+    routes = AdaptersRoutes(None, SimpleNamespace(
+        adapter_manager=manager, kira_config=manager.kira_config,
+    ))
+
+    info = await manager.update_adapter("plugin-adapter", status="active")
+
+    assert info.enabled
+    assert info.error.message == f"ValueError: No adapter registered for platform {platform}"
+    assert "Traceback (most recent call last)" in info.error.traceback
+    assert "old failure" not in info.error.message
+    assert manager.kira_config["adapters"]["plugin-adapter"]["enabled"] is True
+    assert manager.kira_config.save_count == 1
+    assert not manager._adapters and not manager._adapter_tasks
+    response = await routes.get_adapter("plugin-adapter")
+    assert response.status == "active"
+    assert response.error == info.error
+    assert (await routes.list_adapters())[0].error == info.error
+
+    await manager.update_adapter("plugin-adapter", status="inactive")
+    assert manager.get_adapter_info("plugin-adapter").error is None
+
+
+@pytest.mark.asyncio
+async def test_unavailable_platform_records_registration_error_but_skips_disabled_adapter():
+    manager = AdapterManager.__new__(AdapterManager)
+    info = AdapterInfo(True, "missing", "missing", "unregistered-test-platform")
+    with pytest.raises(ValueError, match="No adapter registered"):
+        await manager.register_adapter(info)
+    assert "No adapter registered" in manager._adapter_errors[info.adapter_id].message
+    info.enabled = False
+    await manager.register_adapter(info)
+    assert info.adapter_id not in manager._adapter_errors

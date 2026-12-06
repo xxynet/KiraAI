@@ -605,15 +605,18 @@ class AdapterManager:
         if name in builtin_names:
             raise ValueError("Cannot replace an application-owned adapter")
         self._adapter_errors.pop(info.adapter_id, None)
-        if not platform:
-            raise ValueError(f"Adapter {name} has no platform configured")
-
-        adapter_cls = self.get_adapter_class(platform)
-        if not adapter_cls:
-            raise ValueError(f"No adapter registered for platform {platform}")
-
         if not info.enabled:
             return
+
+        try:
+            if not platform:
+                raise ValueError(f"Adapter {name} has no platform configured")
+            adapter_cls = self.get_adapter_class(platform)
+            if not adapter_cls:
+                raise ValueError(f"No adapter registered for platform {platform}")
+        except ValueError as exc:
+            self._record_adapter_error(info.adapter_id, name, exc)
+            raise
 
         try:
             instance = adapter_cls(
