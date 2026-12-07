@@ -8,6 +8,7 @@ over to KiraLauncher.
 import argparse
 import asyncio
 import contextlib
+import faulthandler
 import os
 import signal
 
@@ -51,6 +52,45 @@ def _install_child_signal_handlers() -> None:
             continue
         with contextlib.suppress(ValueError, OSError):
             signal.signal(sig, _on_stop)
+
+
+def _run_launcher(launcher) -> None:
+    """Keep a fatal-error deadline armed through asyncio and executor teardown."""
+    from core.logging_manager import get_logger
+
+    from .supervisor import STOP_GRACE_SECONDS
+
+    logger = get_logger("launcher", "blue")
+    armed = False
+
+    def arm_failure_exit() -> None:
+        nonlocal armed
+        if not armed:
+            # The native watchdog also works if the event loop or logging blocks.
+            faulthandler.dump_traceback_later(STOP_GRACE_SECONDS, exit=True)
+            armed = True
+            logger.error(
+                "KiraAI failed; allowing %.1fs total for cleanup. On timeout, "
+                "thread stacks will be written to stderr and the process will exit "
+                "with code 1 even if cleanup is incomplete.",
+                STOP_GRACE_SECONDS,
+            )
+
+    async def start() -> None:
+        try:
+            await launcher.start(on_failure=arm_failure_exit)
+        except Exception:
+            # Preparation can fail before the launcher's task-cleanup handler exists.
+            arm_failure_exit()
+            raise
+
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(start())
+    finally:
+        # asyncio.run() has now joined pending tasks and the default executor.
+        if armed:
+            faulthandler.cancel_dump_traceback_later()
 
 
 def run_child(args: argparse.Namespace) -> None:
@@ -100,5 +140,4 @@ def run_child(args: argparse.Namespace) -> None:
         disable_webui_auth=args.disable_webui_auth,
     )
 
-    with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(launcher.start())
+    _run_launcher(launcher)
