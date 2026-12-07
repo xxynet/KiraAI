@@ -1,5 +1,14 @@
 export default {
   agent_chat: {
+    tool_pending: "等待执行",
+    tool_running: "执行中",
+    tool_complete: "已完成",
+    tool_error: "执行失败",
+    tool_stopped: "已停止",
+    tool_skipped: "已跳过",
+    tool_arguments: "参数",
+    tool_result: "返回结果",
+
     connection_error: "Agent 会话请求失败，正在重新连接或请重试：",
     from_agent: "主代理消息",
     status_idle: "等待消息",

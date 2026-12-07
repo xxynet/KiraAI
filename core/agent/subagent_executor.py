@@ -4,11 +4,12 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 from core.persona.persona_manager import PersonaManager
 from core.plugin.handlers import EventType, event_handler_reg
-from core.provider import LLMModelClient, LLMRequest
+from core.provider import LLMModelClient, LLMRequest, LLMResponse
 from core.utils.media_refs import session_media_scope
 
 from .base_agent_executor import (
@@ -56,10 +57,12 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
         config: SubAgentConfig | None = None,
         persona_manager: PersonaManager | None = None,
         skills_manager: SkillsManager | None = None,
+        on_response: Callable[[LLMResponse], Awaitable[None]] | None = None,
     ):
         self.config = config or SubAgentConfig()
         self.persona_manager = persona_manager
         self.skills_manager = skills_manager
+        self._on_response = on_response
         self._persona_message: OpenAIMessage | None = None
         self._request_system_message: OpenAIMessage | None = None
 
@@ -147,6 +150,13 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
             if ctx.result is not None:
                 return
 
+    async def on_llm_response(
+        self, ctx: SubAgentExecutionContext, response: LLMResponse
+    ) -> bool:
+        if self._on_response is not None:
+            await self._on_response(response)
+        return False
+
 
 class SubAgentConcurrency:
     """Admit turns in arrival order using the current concurrency limit."""
@@ -186,6 +196,7 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         ],
         on_turn_start: Callable[[], Awaitable[list[LLMModelClient] | None]],
         on_delta: Callable[[AgentStreamDelta], Awaitable[None]] | None = None,
+        on_tool_update: Callable[[dict], Awaitable[None]] | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -197,10 +208,28 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
             **kwargs,
         )
         self.on_delta = on_delta
+        self.on_tool_update = on_tool_update
         self.semaphore = semaphore
         self.on_turn_end = on_turn_end
         self.on_turn_start = on_turn_start
         context.event._on_stop = self.abort
+
+    async def _execute_tools(
+        self,
+        ctx: SubAgentExecutionContext,
+        response: LLMResponse,
+        run_state: _AgentRunState,
+    ) -> None:
+        """Attach subagent presentation updates to the shared tool execution."""
+        await self.tool_executor.execute_tools(
+            response,
+            tool_set=run_state.request.tool_set,
+            config=run_state.config.tool_config,
+            on_tool_call=partial(self._await_tool_call_hook, ctx, run_state),
+            on_tool_result=partial(self.hooks.on_tool_result, ctx),
+            on_tool_update=self.on_tool_update,
+            should_stop=run_state.abort_requested.is_set,
+        )
 
     async def _run_background(
         self, ctx: SubAgentExecutionContext, run_state: _AgentRunState

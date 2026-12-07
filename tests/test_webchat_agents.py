@@ -53,6 +53,8 @@ async def test_authenticated_scoped_routes_create_empty_chat_send_restore_and_de
         assert response.status_code == 200
         identity = response.json()["id"]
         assert response.json()["status"] == "idle"
+        assert response.json()["parent_id"] == scope.internal_id
+        assert not manager._can_manage(await sessions.resolve_session(identity), "foreign")
         assert (await client.get(f"/api/webchat/agents/{identity}")).json()["messages"] == []
         assert manager._agents[identity].task is None
         assert (await client.post(f"/api/webchat/agents/{identity}/messages", json={"text": "Hi", "source": "agent"})).status_code == 422
@@ -234,3 +236,319 @@ async def test_provider_disabled_after_creation_is_visible_in_conversation(web_a
     snapshot = await manager.conversation(info["id"], caller_id=scope.internal_id)
     assert snapshot["error"] == "Provider disabled is disabled"
     assert snapshot["messages"][0]["content"] == "Hi"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("with_text", [False, True])
+async def test_agent_attachments_reach_model_restore_and_scope_media(
+    web_agents, tmp_path, monkeypatch, with_text
+):
+    import io
+    import base64
+    from unittest.mock import MagicMock
+    from PIL import Image
+    from core.chat import message_elements, message_history
+    from core.provider.openai_compatible import OpenAICompatibleLLMClient
+    from core.utils import media_refs
+    import webui.routes.webchat_agents as route_module
+
+    for module in (message_elements, message_history, media_refs, route_module):
+        monkeypatch.setattr(module, "get_data_path", lambda: tmp_path)
+    routes, manager, _, scope, preset, model = web_agents
+    requests = []
+    provider = OpenAICompatibleLLMClient(model.model)
+    sdk = MagicMock()
+    sdk.__aenter__ = AsyncMock(return_value=sdk)
+    sdk.__aexit__ = AsyncMock(return_value=False)
+
+    async def events():
+        yield SimpleNamespace(
+            choices=[SimpleNamespace(
+                delta=SimpleNamespace(content="Read", tool_calls=None),
+                finish_reason="stop",
+            )],
+        )
+
+    async def create(**payload):
+        requests.append(payload["messages"])
+        return events()
+
+    sdk.chat.completions.create = AsyncMock(side_effect=create)
+    monkeypatch.setattr(provider, "_build_client", lambda: sdk)
+    model.chat_stream = provider.chat_stream
+    buffer = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(buffer, format="PNG")
+    image = buffer.getvalue()
+    routes.app.dependency_overrides[require_auth] = lambda: "admin"
+    async with AsyncClient(
+        transport=ASGITransport(routes.app), base_url="http://test"
+    ) as client:
+        info = (
+            await client.post(
+                "/api/webchat/agents",
+                json={"title": "Files", "preset_id": preset["id"]},
+            )
+        ).json()
+        identity = info["id"]
+        upload = await client.post(
+            f"/api/webchat/agents/{identity}/messages/upload",
+            data={
+                "text": "Read these" if with_text else "",
+                "kinds": ["image", "file"],
+            },
+            files=[
+                ("files", ("sample.png", image, "image/png")),
+                ("files", ("notes.txt", b"actual file contents", "text/plain")),
+            ],
+        )
+        assert upload.status_code == 200, upload.text
+        assert (await manager.wait(identity, timeout=2))["status"] == "done"
+        content = next(
+            message["content"] for message in requests[0] if message["role"] == "user"
+        )
+        image_url = next(
+            part for part in content if part["type"] == "image_url"
+        )["image_url"]["url"]
+        assert image_url == "data:image/png;base64," + base64.b64encode(image).decode()
+        image_text = next(
+            part["text"] for part in content
+            if part["type"] == "text" and part["text"].startswith("[Image,")
+        )
+        image_path = f"data/workspaces/webchat_dm_admin/attachments/{identity}/sample.png"
+        assert image_text == f"[Image, file_path: {image_path}]"
+        assert (tmp_path / image_path.removeprefix("data/")).read_bytes() == image
+        file_text = next(
+            part["text"]
+            for part in content
+            if part["type"] == "text" and part["text"].startswith("[File name:")
+        )
+        cached_path = file_text.split("file_path: ")[1][:-1]
+        assert cached_path == f"data/workspaces/webchat_dm_admin/attachments/{identity}/notes.txt"
+        assert (
+            tmp_path / cached_path.removeprefix("data/")
+        ).read_bytes() == b"actual file contents"
+        snapshot = (await client.get(f"/api/webchat/agents/{identity}")).json()
+        message = snapshot["messages"][0]
+        assert message["_extra"]["display_text"] == ("Read these" if with_text else "")
+        assert [item["type"] for item in message["_extra"]["attachments"]] == [
+            "image",
+            "file",
+        ]
+        message_id = message["_extra"]["llm_message_id"]
+        base = f"/api/webchat/agents/{identity}/messages/{message_id}/media"
+        assert (await client.get(base, params={"element_path": "0"})).content == image
+        assert (
+            await client.get(base, params={"element_path": "1"})
+        ).content == b"actual file contents"
+        assert (await client.get(base, params={"element_path": "2"})).status_code == 404
+        assert (
+            await client.get(base, params={"element_path": "../0"})
+        ).status_code == 400
+        other = await manager.spawn(None, permission_session=scope)
+        assert (
+            await client.get(
+                base.replace(identity, other["id"]), params={"element_path": "0"}
+            )
+        ).status_code == 404
+        manager._agents.clear()
+        assert (await client.get(f"/api/webchat/agents/{identity}")).json() == snapshot
+        assert (
+            await client.get(base, params={"element_path": "1"})
+        ).content == b"actual file contents"
+    manager.event_bus.publish.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_agent_upload_validation_does_not_submit_input(web_agents, monkeypatch):
+    import webui.routes.webchat_media as media
+
+    routes, manager, sessions, scope, _, _ = web_agents
+    info = await manager.spawn(None, permission_session=scope)
+    other = await sessions.get_session("test:dm:private", ensure_session=True)
+    foreign = await manager.spawn(None, permission_session=other)
+    routes.app.dependency_overrides[require_auth] = lambda: "admin"
+    async with AsyncClient(
+        transport=ASGITransport(routes.app), base_url="http://test"
+    ) as client:
+        path = f"/api/webchat/agents/{info['id']}/messages/upload"
+        files = [("files", ("a.txt", b"hello", "text/plain"))]
+        assert (await client.post(path, data={"kinds": "image"}, files=files)).json()[
+            "detail"
+        ] == "invalid_image"
+        assert (
+            await client.post(path, data={"kinds": "file"}, files=files * 2)
+        ).status_code == 400
+        assert (
+            await client.post(path, data={"kinds": "other"}, files=files)
+        ).status_code == 422
+        assert (
+            await client.post(
+                path.replace(info["id"], foreign["id"]),
+                data={"kinds": "file"},
+                files=files,
+            )
+        ).status_code == 404
+        monkeypatch.setattr(media, "MAX_ATTACHMENT_BYTES", 3)
+        assert (
+            await client.post(path, data={"kinds": "file"}, files=files)
+        ).status_code == 413
+    assert (await manager.conversation(info["id"], caller_id=scope.internal_id))[
+        "messages"
+    ] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stop", [False, True])
+async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
+    routes, manager, _, scope, _, model = web_agents
+    entered, release = asyncio.Event(), asyncio.Event()
+    tool = RecordingTool()
+
+    async def execute(event):
+        entered.set()
+        await release.wait()
+        return "First result"
+
+    tool.execute = execute
+    calls = 0
+
+    async def stream(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield LLMStreamChunk(
+                tool_calls_delta=[
+                    {
+                        "id": "first-call",
+                        "type": "function",
+                        "function": {"name": "record", "arguments": "{}"},
+                    },
+                    {
+                        "id": "second-call",
+                        "type": "function",
+                        "function": {
+                            "name": "missing",
+                            "arguments": '{"key": "value"}',
+                        },
+                    },
+                ],
+                is_final=True,
+            )
+        else:
+            yield LLMStreamChunk(delta_text="Finished", is_final=True)
+
+    model.chat_stream = stream
+    info = await manager.spawn(
+        "Use tools",
+        parent_id=scope.internal_id,
+        parent_tools=ToolSet([tool]),
+        source="user",
+    )
+    await asyncio.wait_for(entered.wait(), 2)
+    live = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    partial = live["messages"][-1]
+    activity = partial["_extra"]["tool_activity"]
+    assert [(call["id"], call["status"]) for call in activity] == [
+        ("first-call", "running"),
+        ("second-call", "pending"),
+    ]
+    if stop:
+        await manager.interrupt(info["id"], caller_id=scope.internal_id)
+    release.set()
+    assert (await manager.wait(info["id"], timeout=2))["status"] == (
+        "stopped" if stop else "done"
+    )
+    snapshot = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    assistant = next(
+        message for message in snapshot["messages"] if message["role"] == "assistant"
+    )
+    assert assistant["_extra"]["llm_message_id"] == partial["_extra"]["llm_message_id"]
+    activity = assistant["_extra"]["tool_activity"]
+    assert activity[0]["status"] == "complete"
+    assert activity[0]["result"] == "First result"
+    assert activity[1]["status"] == ("stopped" if stop else "error")
+    if not stop:
+        assert "not implemented" in activity[1]["result"]
+    assert len(
+        [message for message in snapshot["messages"] if message["role"] == "tool"]
+    ) == (1 if stop else 2)
+    manager._agents.clear()
+    assert (
+        await manager.conversation(info["id"], caller_id=scope.internal_id) == snapshot
+    )
+    manager.event_bus.publish.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_agent_attachment_workspace_names_and_deletion(web_agents, tmp_path, monkeypatch):
+    from core.chat import message_elements, message_history
+    from core.event_bus import EventBus
+    from core.utils import media_refs
+    from tests.image_samples import PNG_BYTES
+    import webui.routes.webchat_agents as route_module
+
+    for module in (message_elements, message_history, media_refs, route_module):
+        monkeypatch.setattr(module, "get_data_path", lambda: tmp_path)
+    routes, manager, sessions, scope, preset, _ = web_agents
+    bus = EventBus(Mock(), asyncio.Queue())
+    sessions.event_bus = bus
+    bus.subscribe("session_deleted", manager.on_session_deleted)
+    bus.subscribe("session_deleted", manager.message_history.on_session_deleted)
+    routes.app.dependency_overrides[require_auth] = lambda: "admin"
+    (tmp_path / "temp").mkdir()
+    (tmp_path / "temp" / "sample.png").write_bytes(b"existing temp file")
+
+    async def dispatch():
+        await asyncio.gather(*tuple(sessions._background_tasks))
+        while not bus.event_queue.empty():
+            await bus._process_event(await bus.event_queue.get())
+
+    async with AsyncClient(transport=ASGITransport(routes.app), base_url="http://test") as client:
+        identities = []
+        for index in range(2):
+            response = await client.post("/api/webchat/agents", json={"title": str(index), "preset_id": preset["id"]})
+            identities.append(response.json()["id"])
+        first, second = identities
+        async def upload(identity):
+            return await client.post(
+                f"/api/webchat/agents/{identity}/messages/upload",
+                data={"text": "Inspect", "kinds": "image"},
+                files=[("files", ("sample.png", PNG_BYTES, "image/png"))],
+            )
+        for response in await asyncio.gather(upload(first), upload(first), upload(second)):
+            assert response.status_code == 200, response.text
+        for identity in identities:
+            assert (await manager.wait(identity, timeout=2))["status"] == "done"
+        workspace = tmp_path / "workspaces/webchat_dm_admin/attachments"
+        assert sorted(path.name for path in (workspace / first).iterdir()) == ["sample.png", "sample_1.png"]
+        assert sorted(path.name for path in (workspace / second).iterdir()) == ["sample.png"]
+        for path in workspace.glob("*/*.png"):
+            assert path.read_bytes() == PNG_BYTES
+        assert (tmp_path / "temp/sample.png").read_bytes() == b"existing temp file"
+
+        response = await client.post(
+            f"/api/webchat/agents/{first}/messages/upload",
+            data={"kinds": "file"},
+            files=[("files", ("notes.txt", b"private attachment", "text/plain"))],
+        )
+        assert response.status_code == 200
+        await manager.wait(first, timeout=2)
+        snapshot = (await client.get(f"/api/webchat/agents/{first}")).json()
+        messages = [item for item in snapshot["messages"] if item["role"] == "user"]
+        shared = tmp_path / messages[0]["_extra"]["attachments"][0]["file"]
+        private = tmp_path / messages[-1]["_extra"]["attachments"][0]["file"]
+        assert shared.is_file() and private.is_file()
+        # Simulate restoration without resident upload ownership or executors.
+        manager._agents.clear()
+        manager.message_history._uploaded_media.clear()
+        assert (await client.delete(f"/api/webchat/agents/{first}")).status_code == 200
+        await dispatch()
+        assert shared.is_file()
+        assert not private.exists()
+        other = (await client.get(f"/api/webchat/agents/{second}")).json()
+        message_id = other["messages"][0]["_extra"]["llm_message_id"]
+        media = await client.get(f"/api/webchat/agents/{second}/messages/{message_id}/media", params={"element_path": "0"})
+        assert media.content == PNG_BYTES
+        assert (await client.delete(f"/api/webchat/agents/{second}")).status_code == 200
+        await dispatch()
+        assert not shared.exists()

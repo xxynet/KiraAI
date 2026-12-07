@@ -142,26 +142,9 @@ class MessageHistoryCleanup:
                 max_messages_per_session=settings["max_messages_per_session"],
                 protected=protected,
             )
-            retained = set()
-            async with self.history.db.stream_message_chains() as chains:
-                async for chain in chains:
-                    # Collect references from all nested message components.
-                    pending = [chain]
-                    while pending:
-                        item = pending.pop()
-                        if isinstance(item, list):
-                            pending.extend(item)
-                        elif isinstance(item, dict):
-                            if item.get("file_type") == "archive" and isinstance(
-                                item.get("file"), str
-                            ):
-                                retained.add(item["file"])
-                            pending.extend(
-                                value
-                                for value in item.values()
-                                if isinstance(value, (dict, list))
-                            )
-            removed, freed = await asyncio.to_thread(self._cleanup_media, retained)
+            async with self.history.session_manager.maintenance():
+                retained = await self.history.retained_archive_media()
+                removed, freed = await asyncio.to_thread(self._cleanup_media, retained)
             result.update(deleted_files=removed, freed_bytes=freed)
             return result
 

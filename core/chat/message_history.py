@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 import weakref
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -37,11 +37,47 @@ from core.chat.message_elements import (
 from core.chat.message_utils import MessageChain
 from core.db.service import DatabaseService
 from core.logging_manager import get_logger
-from core.utils.media_refs import MEDIA_ROOT_NAME
+from core.utils.media_refs import MEDIA_ROOT_NAME, collect_media_reference_paths
 from core.utils.network import download_file
 from core.utils.path_utils import get_data_path, is_within_directory
 
 logger = get_logger("message_history", "cyan")
+
+
+def collect_archive_media_paths(value: object) -> set[str]:
+    """Collect archive references from both message chains and model memory."""
+    paths = collect_media_reference_paths(value)
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            if item.get("file_type") == "archive" and isinstance(item.get("file"), str):
+                paths.add(item["file"])
+            pending.extend(
+                child for child in item.values() if isinstance(child, (dict, list))
+            )
+    return {
+        path
+        for path in paths
+        if re.fullmatch(rf"{MEDIA_ROOT_NAME}/archive/[0-9a-f]{{64}}", path)
+    }
+
+
+def _remove_archive_media(paths: set[str]) -> None:
+    """Delete only the selected, unreferenced files inside the archive root."""
+    data_root = get_data_path().resolve()
+    root = data_root / MEDIA_ROOT_NAME / "archive"
+    if root.is_symlink() or not is_within_directory(data_root, root):
+        return
+    for relative in paths:
+        if not re.fullmatch(rf"{MEDIA_ROOT_NAME}/archive/[0-9a-f]{{64}}", relative):
+            continue
+        target = data_root / relative
+        if target.is_symlink() or not is_within_directory(root, target):
+            continue
+        target.unlink(missing_ok=True)
 
 
 def _archive_media(file: str, file_type: str, archive_root: Path | None = None) -> str:
@@ -90,7 +126,9 @@ def _archive_media(file: str, file_type: str, archive_root: Path | None = None) 
                 digest.update(data)
                 output.write(data)
         target = root / digest.hexdigest()
-        os.replace(temporary, target)
+        # Publish immutable content without replacing files held by active readers.
+        with suppress(FileExistsError):
+            os.link(temporary, target)
         return (
             target.name
             if archive_root is not None
@@ -369,8 +407,46 @@ class MessageHistoryService:
         self.db = db
         self.session_manager = session_manager
         self._archive_gate = asyncio.Lock()
-        self._archive_tasks: set[asyncio.Task] = set()
+        self._archive_tasks: set[asyncio.Future] = set()
+        self._uploaded_media: dict[str, set[str]] = {}
         self._incoming_records: dict[int, tuple[weakref.ReferenceType, str]] = {}
+
+    @asynccontextmanager
+    async def attachment_upload(self, session_id: str, chain):
+        """Protect uploaded media until submission, including queued agent inputs."""
+        completed = asyncio.get_running_loop().create_future()
+        async with self._archive_gate:
+            if await self.session_manager.get_session(session_id) is None:
+                raise ValueError("The attachment session no longer exists")
+            self._archive_tasks.add(completed)
+        task = asyncio.create_task(serialize_message_chain(chain))
+        try:
+            try:
+                archived = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                archived = await task
+                self._uploaded_media.setdefault(session_id, set()).update(
+                    collect_archive_media_paths(archived)
+                )
+                raise
+            self._uploaded_media.setdefault(session_id, set()).update(
+                collect_archive_media_paths(archived)
+            )
+            yield archived
+        finally:
+            if not completed.done():
+                completed.set_result(None)
+            self._archive_tasks.discard(completed)
+
+    async def retained_archive_media(self) -> set[str]:
+        """Inspect all live archive owners while the caller holds maintenance gates."""
+        retained = set().union(*self._uploaded_media.values())
+        async with self.db.stream_message_chains() as chains:
+            async for chain in chains:
+                retained.update(collect_archive_media_paths(chain))
+        for session in await self.session_manager.get_sessions():
+            retained.update(collect_archive_media_paths(session.content))
+        return retained
 
     async def record_incoming_safely(self, message, session_id, platform):
         """Preserve message processing when incoming archival fails."""
@@ -498,9 +574,13 @@ class MessageHistoryService:
         )
 
     async def on_session_deleted(self, event) -> None:
-        await self.delete_session_messages(event.payload["session"])
+        await self.delete_session_messages(
+            event.payload["session"], old_memory=event.payload.get("old_memory")
+        )
 
-    async def delete_session_messages(self, session_id: str) -> None:
+    async def delete_session_messages(
+        self, session_id: str, *, old_memory=None
+    ) -> None:
         """Delete a session's archive after its outstanding archive writes finish."""
 
         async def remove() -> None:
@@ -509,7 +589,20 @@ class MessageHistoryService:
                     await asyncio.gather(
                         *tuple(self._archive_tasks), return_exceptions=True
                     )
+                candidates = set(self._uploaded_media.get(session_id, set()))
+                if session_id.startswith("subagent:"):
+                    candidates.update(collect_archive_media_paths(old_memory))
+                    async with self.db.stream_message_chains(session_id) as chains:
+                        async for chain in chains:
+                            candidates.update(collect_archive_media_paths(chain))
                 await self.db.delete_session_message_records(session_id)
+                self._uploaded_media.pop(session_id, None)
+                if candidates:
+                    async with self.session_manager.maintenance():
+                        retained = await self.retained_archive_media()
+                        await asyncio.to_thread(
+                            _remove_archive_media, candidates - retained
+                        )
                 # Keep live receive identities so a buffered message cannot be re-archived.
 
         task = asyncio.create_task(remove())

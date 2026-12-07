@@ -1,5 +1,15 @@
 import apiClient from './client'
 import type { SubagentPreset } from './subagents'
+import type { WebChatAttachment } from './webchat'
+import type { MessageElement } from '@/types'
+
+export interface AgentToolCall {
+  id: string
+  name: string
+  arguments: string
+  status: 'pending' | 'running' | 'complete' | 'error' | 'stopped' | 'skipped'
+  result?: unknown
+}
 
 export interface AgentInfo {
   id: string
@@ -11,10 +21,12 @@ export interface AgentInfo {
 export interface AgentSnapshot extends AgentInfo {
   preset_id: string | null
   messages: {
-    role: 'user' | 'assistant'
+    role: 'user' | 'assistant' | 'tool'
     content: string | Record<string, unknown>[] | null
+    tool_call_id?: string
+    tool_calls?: { id: string; function: { name: string; arguments: string } }[]
     reasoning_content?: string
-    _extra: { llm_message_id: string; status?: string; subagent_input?: { source: 'agent' | 'user' } }
+    _extra: { llm_message_id: string; status?: string; attachments?: MessageElement[]; display_text?: string; tool_activity?: AgentToolCall[]; subagent_input?: { source: 'agent' | 'user' } }
   }[]
 }
 export interface AgentUpdate { agents: AgentInfo[]; conversation: AgentSnapshot | null }
@@ -22,7 +34,14 @@ export interface AgentUpdate { agents: AgentInfo[]; conversation: AgentSnapshot 
 export const getAgentPresets = () => apiClient.get<{ presets: SubagentPreset[] }>('/webchat/agents/presets')
 export const createAgent = (title: string, preset_id: string) => apiClient.post<AgentInfo>('/webchat/agents', { title, preset_id })
 export const deleteAgent = (id: string) => apiClient.delete(`/webchat/agents/${encodeURIComponent(id)}`)
-export const sendAgentMessage = (id: string, text: string) => apiClient.post(`/webchat/agents/${encodeURIComponent(id)}/messages`, { text })
+export function sendAgentMessage(id: string, text: string, attachments: WebChatAttachment[] = []) {
+  const path = `/webchat/agents/${encodeURIComponent(id)}/messages`
+  if (!attachments.length) return apiClient.post(path, { text })
+  const form = new FormData()
+  form.append('text', text)
+  attachments.forEach(({ file, kind }) => { form.append('files', file); form.append('kinds', kind) })
+  return apiClient.post(`${path}/upload`, form)
+}
 export const interruptAgent = (id: string) => apiClient.post(`/webchat/agents/${encodeURIComponent(id)}/interrupt`)
 
 export async function subscribeAgents(id: string | null, signal: AbortSignal, receive: (update: AgentUpdate) => void) {

@@ -1,11 +1,18 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { createAgent, deleteAgent, interruptAgent, sendAgentMessage, subscribeAgents, type AgentUpdate } from '@/api/agentChat'
+import { createAgent, deleteAgent, interruptAgent, sendAgentMessage, subscribeAgents, type AgentUpdate, type AgentToolCall } from '@/api/agentChat'
+
+import type { MessageElement } from '@/types'
+import type { WebChatAttachment } from '@/api/webchat'
+
+export interface DraftAttachment extends WebChatAttachment { id: string; preview: string }
 
 export interface AgentChatMessage {
   id: string
   text: string
   role: 'user' | 'assistant'
+  attachments?: MessageElement[]
+  tools?: AgentToolCall[]
   reasoning?: string
   source?: 'agent' | 'user'
   status?: 'streaming' | 'complete' | 'stopped' | 'error'
@@ -15,6 +22,7 @@ export interface AgentConversation {
   title: string
   presetId: string | null
   draft: string
+  attachments: DraftAttachment[]
   messages: AgentChatMessage[]
   status: string
   error: string
@@ -54,18 +62,25 @@ export const useAgentChatStore = defineStore('agentChat', () => {
   function receive(update: AgentUpdate) {
     const existing = new Map(conversations.value.map(item => [item.id, item]))
     conversations.value = update.agents.map(item => ({
-      presetId: null, draft: drafts[item.id] || '', messages: [], ...existing.get(item.id), ...item,
+      presetId: null, attachments: [], draft: drafts[item.id] || '', messages: [], ...existing.get(item.id), ...item,
     }))
     const snapshot = update.conversation
     if (snapshot) {
       const conversation = conversations.value.find(item => item.id === snapshot.id)
       if (conversation) {
         conversation.presetId = snapshot.preset_id
-        conversation.messages = snapshot.messages.map(message => ({
+        const results = new Map(snapshot.messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]))
+        conversation.messages = snapshot.messages.filter(message => message.role !== 'tool').map(message => ({
           id: message._extra.llm_message_id,
-          role: message.role,
-          text: typeof message.content === 'string' ? message.content : Array.isArray(message.content)
-            ? message.content.filter(part => part.type === 'text').map(part => String(part.text || '')).join('\n') : '',
+          role: message.role as 'user' | 'assistant',
+          attachments: message._extra.attachments || [],
+          tools: message._extra.tool_activity || (message.tool_calls || []).map(call => ({
+            id: call.id, name: call.function.name, arguments: call.function.arguments,
+            status: results.has(call.id) ? 'complete' : running.has(snapshot.status) ? 'pending' : 'stopped',
+            result: results.get(call.id),
+          })),
+          text: message._extra.display_text ?? (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
+            ? message.content.filter(part => part.type === 'text').map(part => String(part.text || '')).join('\n') : ''),
           reasoning: message.reasoning_content || '',
           source: message._extra.subagent_input?.source,
           status: (message._extra.status || 'complete') as AgentChatMessage['status'],
@@ -73,6 +88,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
       }
     }
     if (activeId.value && !conversations.value.some(item => item.id === activeId.value)) activeId.value = null
+    existing.forEach((item, id) => { if (!conversations.value.some(current => current.id === id)) item.attachments.forEach(disposeAttachment) })
     connected.value = true
     error.value = ''
   }
@@ -81,7 +97,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
     busy.value = true
     try {
       const { data } = await createAgent(title.trim(), presetId)
-      conversations.value.unshift({ ...data, presetId, draft: '', messages: [] })
+      conversations.value.unshift({ ...data, presetId, draft: '', attachments: [], messages: [] })
       activeId.value = data.id
       error.value = ''
       return true
@@ -91,23 +107,39 @@ export const useAgentChatStore = defineStore('agentChat', () => {
   async function remove(id: string) {
     try {
       await deleteAgent(id)
+      conversations.value.find(item => item.id === id)?.attachments.forEach(disposeAttachment)
       conversations.value = conversations.value.filter(item => item.id !== id)
       delete drafts[id]
       if (activeId.value === id) activeId.value = null
       error.value = ''
     } catch (cause) { report(cause) }
   }
+  function disposeAttachment(item: DraftAttachment) {
+    if (item.preview) URL.revokeObjectURL(item.preview)
+  }
+  function addAttachments(files: File[], kind: WebChatAttachment['kind']) {
+    if (!active.value || busy.value) return
+    active.value.attachments.push(...files.map(file => ({ file, kind, id: crypto.randomUUID(), preview: kind === 'image' ? URL.createObjectURL(file) : '' })))
+  }
+  function removeAttachment(id: string) {
+    const items = active.value?.attachments
+    const index = items?.findIndex(item => item.id === id) ?? -1
+    if (items && index >= 0) disposeAttachment(items.splice(index, 1)[0]!)
+  }
   async function sendMessage() {
     const conversation = active.value
-    if (!conversation?.draft.trim() || busy.value) return
+    if (!conversation || (!conversation.draft.trim() && !conversation.attachments.length) || busy.value) return
     const draft = conversation.draft
+    const attachments = [...conversation.attachments]
     busy.value = true
     try {
-      await sendAgentMessage(conversation.id, draft.trim())
+      await sendAgentMessage(conversation.id, draft.trim(), attachments)
       if (conversation.draft === draft) conversation.draft = ''
       // The stream may have replaced the conversation while the request was pending.
       const current = conversations.value.find(item => item.id === conversation.id)
       if (current?.draft === draft) current.draft = ''
+      if (current) current.attachments = current.attachments.filter(item => !attachments.some(sent => sent.id === item.id))
+      attachments.forEach(disposeAttachment)
       error.value = ''
     } catch (cause) { report(cause) }
     finally { busy.value = false }
@@ -144,5 +176,5 @@ export const useAgentChatStore = defineStore('agentChat', () => {
     }
     void attempt()
   }
-  return { conversations, activeId, active, isRunning, storageError, error, connected, busy, create, remove, sendMessage, interrupt, connect, disconnect, receive }
+  return { conversations, activeId, active, isRunning, storageError, error, connected, busy, create, remove, addAttachments, removeAttachment, sendMessage, interrupt, connect, disconnect, receive }
 })

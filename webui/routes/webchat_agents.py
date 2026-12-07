@@ -1,14 +1,26 @@
 import asyncio
 import json
+import re
+from typing import Literal
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.agent.message import OpenAIMessage
+from core.agent.workspace import get_workspace_root
+from core.chat.message_utils import MessageChain
 from core.config.tool_execution import build_tool_execution_config
 from core.provider import ProviderAPIError
+from core.utils.media_refs import MEDIA_REF_TYPE, MEDIA_ROOT_NAME
+from core.utils.path_utils import get_data_path
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
+from webui.routes.webchat_media import (
+    archived_media_response,
+    read_attachments,
+    save_attachment_in_workspace,
+)
 
 
 class AgentConversationCreate(BaseModel):
@@ -40,6 +52,8 @@ class WebChatAgentRoutes(Routes):
                 ("/{agent_id}", "GET", self.conversation),
                 ("/{agent_id}", "DELETE", self.delete),
                 ("/{agent_id}/messages", "POST", self.send),
+                ("/{agent_id}/messages/upload", "POST", self.send_with_attachments),
+                ("/{agent_id}/messages/{message_id}/media", "GET", self.media),
                 ("/{agent_id}/interrupt", "POST", self.interrupt),
             ]
         ]
@@ -102,6 +116,7 @@ class WebChatAgentRoutes(Routes):
             pool = self.tools(scope)
             return await self.manager.spawn(
                 None,
+                parent_id=scope.internal_id,
                 permission_session=scope,
                 title=payload.title,
                 preset_id=payload.preset_id,
@@ -127,11 +142,14 @@ class WebChatAgentRoutes(Routes):
 
     async def send(self, agent_id: str, payload: AgentConversationInput):
         scope, _ = await self.target(agent_id)
+        return await self.submit(agent_id, scope, payload.text)
+
+    async def submit(self, agent_id, scope, message):
         try:
             pool = self.tools(scope)
             return await self.manager.followup(
                 agent_id,
-                payload.text,
+                message,
                 caller_id=scope.internal_id,
                 parent_tools=pool,
                 tools=pool,
@@ -141,6 +159,89 @@ class WebChatAgentRoutes(Routes):
             raise HTTPException(503, detail=str(exc)) from exc
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(409, detail=str(exc)) from exc
+
+    async def send_with_attachments(
+        self,
+        agent_id: str,
+        text: str = Form("", max_length=16000),
+        kinds: list[Literal["image", "file"]] = Form(...),
+        files: list[UploadFile] = File(...),
+    ):
+        try:
+            scope, session = await self.target(agent_id)
+            attachments = await read_attachments(files, kinds, validate_images=True)
+            async with self.manager.message_history.attachment_upload(
+                session.sid, MessageChain(attachments)
+            ) as archived:
+                if any(item.get("file_type") != "archive" for item in archived):
+                    raise HTTPException(400, detail="attachment_failed")
+                parts = [{"type": "text", "text": text.strip()}] if text.strip() else []
+                for item, attachment in zip(archived, attachments, strict=True):
+                    cached = await save_attachment_in_workspace(
+                        attachment,
+                        get_data_path() / item["file"],
+                        get_workspace_root(scope.sid, data_root=get_data_path()),
+                        session.internal_id,
+                    )
+                    path = "data/" + cached.relative_to(get_data_path()).as_posix()
+                    label = (
+                        "Image"
+                        if item["type"] == "image"
+                        else f"File name: {item['name']}"
+                    )
+                    parts.append(
+                        {
+                            "type": "text",
+                            "text": f"[{label}, file_path: {path}]",
+                        }
+                    )
+                    if item["type"] == "image":
+                        parts.append(
+                            {
+                                "type": MEDIA_REF_TYPE,
+                                "path": item["file"],
+                                "mime_type": item["mime"],
+                                "detail": "high",
+                            }
+                        )
+                message = OpenAIMessage(role="user", content=parts)
+                message.extra.update(attachments=archived, display_text=text.strip())
+                return await self.submit(agent_id, scope, message)
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        finally:
+            for upload in files:
+                await upload.close()
+
+    async def media(self, agent_id: str, message_id: str, element_path: str):
+        scope, _ = await self.target(agent_id)
+        if not re.fullmatch(r"[0-9]{1,6}", element_path):
+            raise HTTPException(400, detail="Invalid element path")
+        snapshot = await self.manager.conversation(
+            agent_id, caller_id=scope.internal_id
+        )
+        message = next(
+            (
+                item
+                for item in snapshot["messages"]
+                if item["_extra"]["llm_message_id"] == message_id
+            ),
+            None,
+        )
+        attachments = message["_extra"].get("attachments", []) if message else []
+        index = int(element_path)
+        if index >= len(attachments):
+            raise HTTPException(404, detail="Media not found")
+        element = attachments[index]
+        if element.get("file_type") != "archive" or not re.fullmatch(
+            rf"{MEDIA_ROOT_NAME}/archive/[0-9a-f]{{64}}", element.get("file", "")
+        ):
+            raise HTTPException(404, detail="Media not found")
+        return await archived_media_response(
+            element,
+            get_data_path() / MEDIA_ROOT_NAME / "archive",
+            get_data_path() / element["file"],
+        )
 
     async def interrupt(self, agent_id: str):
         scope, _ = await self.target(agent_id)

@@ -9,7 +9,7 @@ from typing import Literal
 from weakref import WeakValueDictionary
 
 from core.chat.message_elements import Image, Text
-from core.chat.message_history import MessageHistoryService
+from core.chat.message_history import MessageHistoryService, _deserialize_message_chain
 from core.chat.message_utils import (
     KiraCustomEvent,
     KiraIMMessage,
@@ -506,6 +506,7 @@ class SubAgentManager:
                 ctx.event.source_session = current_scope
             agent.status = "running"
             agent.partial = None
+            agent.partial_step = 0
             agent.step = None
             agent.result = ""
             agent.error = ""
@@ -554,12 +555,52 @@ class SubAgentManager:
             agent.partial.reasoning_content += item.chunk.delta_reasoning
             self._changed()
 
+        async def response_received(response) -> None:
+            if not response.tool_calls:
+                return
+            if agent.partial is None:
+                agent.partial = OpenAIMessage(
+                    role="assistant",
+                    content=response.text_response or "",
+                    reasoning_content=response.reasoning_content or "",
+                )
+                agent.partial.extra["subagent_turn"] = agent.turn
+                agent.partial.to_memory_dict()
+            agent.partial.extra["status"] = "complete"
+            agent.partial.extra["tool_activity"] = [
+                {
+                    "id": call["id"],
+                    "name": call.get("function", {}).get("name", ""),
+                    "arguments": call.get("function", {}).get("arguments", ""),
+                    "status": "pending",
+                }
+                for call in response.tool_calls
+            ]
+            self._changed()
+
+        async def tool_updated(update) -> None:
+            if agent.partial is None:
+                return
+            for call in agent.partial.extra.get("tool_activity", []):
+                if call["id"] == update["id"]:
+                    call.update(update)
+                    break
+            self._changed()
+
+        def settle_partial(message) -> None:
+            message.extra["llm_message_id"] = agent.partial.extra["llm_message_id"]
+            if activity := agent.partial.extra.get("tool_activity"):
+                for call in activity:
+                    if call["status"] in {"pending", "running"}:
+                        call["status"] = (
+                            "error" if agent.status == "error" else "stopped"
+                        )
+                message.extra["tool_activity"] = activity
+            agent.partial = None
+
         async def result(step: AgentStepResult) -> None:
             if step.assistant_message is not None and agent.partial is not None:
-                step.assistant_message.extra["llm_message_id"] = agent.partial.extra[
-                    "llm_message_id"
-                ]
-                agent.partial = None
+                settle_partial(step.assistant_message)
             agent.step = step
             self._changed()
             if step.assistant_message is not None and step.assistant_message.content:
@@ -604,11 +645,29 @@ class SubAgentManager:
             else:
                 agent.status = "done"
             if agent.partial is not None:
-                agent.partial.extra["status"] = (
-                    "error" if agent.status == "error" else "stopped"
+                calls = {
+                    call["id"] for call in agent.partial.extra.get("tool_activity", [])
+                }
+                committed = next(
+                    (
+                        message
+                        for message in reversed(context.new_messages)
+                        if message.role == "assistant"
+                        and calls.intersection(
+                            call["id"] for call in message.tool_calls or []
+                        )
+                    ),
+                    None,
                 )
-                context.append_messages(agent.partial)
-                agent.partial = None
+                if committed is not None:
+                    settle_partial(committed)
+                else:
+                    partial = agent.partial
+                    partial.extra["status"] = (
+                        "error" if agent.status == "error" else "stopped"
+                    )
+                    settle_partial(partial)
+                    context.append_messages(partial)
             for message in context.new_messages:
                 agent.pending.pop(message.extra.get("llm_message_id"), None)
             metadata = dict(agent.session.data["subagent"])
@@ -617,7 +676,9 @@ class SubAgentManager:
                 result=agent.result,
                 error=agent.error,
                 turn=agent.turn,
-                step_index=agent.step.step_index if agent.step else 0,
+                step_index=max(
+                    agent.partial_step, agent.step.step_index if agent.step else 0
+                ),
                 resolved_tools=[tool.name for tool in selected_tools().tools],
                 updated_at=int(time.time()),
             )
@@ -678,12 +739,16 @@ class SubAgentManager:
                 config=agent.config,
                 persona_manager=self.persona_manager,
                 skills_manager=self.skills_manager,
+                on_response=response_received
+                if scope.sid == "webchat:dm:admin"
+                else None,
             ),
             semaphore=self._semaphore_for(agent.session.parent_id),
             on_turn_start=begin,
             on_turn_end=finish,
             on_result=result,
             on_delta=delta if scope.sid == "webchat:dm:admin" else None,
+            on_tool_update=tool_updated if scope.sid == "webchat:dm:admin" else None,
         )
 
     async def _archive(self, agent: _Agent, context: SubAgentExecutionContext) -> None:
@@ -694,7 +759,14 @@ class SubAgentManager:
             try:
                 content = message.content
                 elements = []
-                if isinstance(content, str):
+                if "attachments" in message.extra:
+                    chain = await asyncio.to_thread(
+                        _deserialize_message_chain, message.extra["attachments"]
+                    )
+                    elements.extend(chain)
+                    if message.extra.get("display_text"):
+                        elements.insert(0, Text(message.extra["display_text"]))
+                elif isinstance(content, str):
                     elements.append(Text(content))
                 else:
                     parts = [content] if isinstance(content, dict) else content
@@ -828,9 +900,15 @@ class SubAgentManager:
             )
         visible = {}
         for message in messages:
-            if message.role not in {"user", "assistant"}:
+            if message.role not in {"user", "assistant", "tool"}:
                 continue
-            if not message.content and not message.reasoning_content:
+            if (
+                not message.content
+                and not message.reasoning_content
+                and not message.tool_calls
+                and not message.extra.get("tool_activity")
+                and message.role != "tool"
+            ):
                 continue
             value = message.to_memory_dict()
             identity = value["_extra"]["llm_message_id"]

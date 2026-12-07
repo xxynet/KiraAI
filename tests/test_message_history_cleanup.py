@@ -51,6 +51,18 @@ def settings(**overrides):
     return {**DEFAULT_CONFIG["bot_config"]["message_history_cleanup"], "max_age_days": 30, **overrides}
 
 
+def test_repeated_archive_preserves_file_while_reading(tmp_path):
+    name = _archive_media("aGVsbG8=", "base64", tmp_path)
+    target = tmp_path / name
+    identity = target.stat().st_ino
+    with target.open("rb") as source:
+        assert _archive_media("aGVsbG8=", "base64", tmp_path) == name
+        assert source.read() == b"hello"
+        assert target.read_bytes() == b"hello"
+        assert target.stat().st_ino == identity
+    assert list(tmp_path.iterdir()) == [target]
+
+
 async def seed(history, number, *, age_days=0, sid=SID, direction="incoming", status="received", chain=None):
     identity = f"{number:032x}"
     created_at = int(time.time() * 1000) - age_days * 86400000
@@ -446,6 +458,105 @@ async def test_session_deleted_event_triggers_archive_deletion(history, session_
     await dispatch_session_events(history, session_events)
     assert await history.get_message(identity) is None
     assert not manager._background_tasks
+
+
+@pytest.mark.anyio
+async def test_agent_upload_protects_queued_media_and_delete_waits_for_submission(cleaner, history, session_events, tmp_path):
+    from tests.image_samples import PNG_DATA_URL
+
+    session = await history.session_manager.create_subagent_session()
+    async with history.attachment_upload(session.sid, MessageChain([Image(PNG_DATA_URL)])) as archived:
+        target = tmp_path / archived[0]["file"]
+        assert target.is_file()
+        assert (await cleaner.cleanup_once(settings()))["deferred"]
+    assert (await cleaner.cleanup_once(settings()))["deleted_files"] == 0
+    assert target.is_file()
+    assert (await history.list_messages(session.sid)).messages == []
+
+    async with history.attachment_upload(session.sid, MessageChain([Image(PNG_DATA_URL)])):
+        await history.session_manager.delete_session(session.sid)
+        deletion = asyncio.create_task(dispatch_session_events(history, session_events))
+        await asyncio.sleep(0)
+        assert not deletion.done()
+        assert target.is_file()
+    await asyncio.wait_for(deletion, 3)
+    assert not target.exists()
+    assert session.sid not in history._uploaded_media
+
+
+@pytest.mark.anyio
+async def test_agent_media_delete_preserves_other_memory_and_reclaims_after_last_owner(cleaner, history, tmp_path):
+    from tests.image_samples import PNG_DATA_URL
+
+    owner = await history.session_manager.create_subagent_session()
+    keeper = await history.session_manager.create_subagent_session()
+    async with history.attachment_upload(owner.sid, MessageChain([Image(PNG_DATA_URL)])) as archived:
+        path = archived[0]["file"]
+    await history.session_manager.update_session(keeper.sid, content=[[{
+        "role": "user", "content": [{"type": "kira_image_ref", "path": path, "mime_type": "image/png"}],
+    }]])
+    await history.session_manager.delete_session(owner.sid)
+    await history.delete_session_messages(owner.sid)
+    assert (tmp_path / path).is_file()
+    assert (await cleaner.cleanup_once(settings()))["deleted_files"] == 0
+
+    # Persisted memory remains sufficient after a process restart.
+    history._uploaded_media.clear()
+    old = await history.session_manager.get_session(keeper.sid)
+    await history.session_manager.delete_session(keeper.sid)
+    await history.delete_session_messages(keeper.sid, old_memory=old.content)
+    assert not (tmp_path / path).exists()
+
+
+@pytest.mark.anyio
+async def test_agent_media_deletion_ignores_paths_outside_archive(history, tmp_path):
+    session = await history.session_manager.create_subagent_session()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep")
+    malicious = [[{"role": "user", "content": [{"type": "kira_image_ref", "path": "outside.txt"}],
+                  "_extra": {"attachments": [{"file_type": "archive", "file": "session_media/archive/../../outside.txt"}]}}]]
+    await history.session_manager.delete_session(session.sid)
+    await history.delete_session_messages(session.sid, old_memory=malicious)
+    assert outside.read_text() == "keep"
+
+
+@pytest.mark.anyio
+async def test_cancelled_agent_upload_finishes_archival_before_session_media_deletion(history, session_events, monkeypatch, tmp_path):
+    from tests.image_samples import PNG_DATA_URL
+
+    session = await history.session_manager.create_subagent_session()
+    started, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    archived = []
+
+    def archive(file, kind, archive_root=None):
+        result = _archive_media(file, kind, archive_root)
+        archived.append(result)
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return result
+
+    monkeypatch.setattr("core.chat.message_history._archive_media", archive)
+
+    async def upload():
+        async with history.attachment_upload(session.sid, MessageChain([Image(PNG_DATA_URL)])):
+            pytest.fail("Cancelled upload must not be submitted")
+
+    writer = asyncio.create_task(upload())
+    await asyncio.wait_for(started.wait(), 3)
+    writer.cancel()
+    await history.session_manager.delete_session(session.sid)
+    deletion = asyncio.create_task(dispatch_session_events(history, session_events))
+    try:
+        await asyncio.sleep(0)
+        assert not deletion.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await writer
+        await asyncio.wait_for(deletion, 3)
+    assert archived and not (tmp_path / archived[0]).exists()
+    assert not history._archive_tasks
 
 
 @pytest.mark.anyio

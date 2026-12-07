@@ -10,9 +10,10 @@ function setup(saved = null) {
   Pinia.setActivePinia(Pinia.createPinia())
   const writes = [], calls = [], exports = {}
   let failure = false
+  const revoked = []
   const api = {
     createAgent: async (title, preset_id) => ({ data: { id: `server-${calls.push(['create', title, preset_id])}`, title, status: 'idle', result: '', error: '' } }),
-    sendAgentMessage: async (id, text) => { calls.push(['send', id, text]); if (failure) throw new Error('offline') },
+    sendAgentMessage: async (id, text, attachments) => { calls.push(['send', id, text, attachments]); if (failure) throw new Error('offline') },
     deleteAgent: async id => { calls.push(['delete', id]); if (failure) throw new Error('offline') },
     interruptAgent: async id => { calls.push(['interrupt', id]) },
     subscribeAgents: async (id, signal, receive) => new Promise((resolve, reject) => {
@@ -23,6 +24,8 @@ function setup(saved = null) {
   const source = readFileSync(new URL('../src/stores/agentChat.ts', import.meta.url), 'utf8')
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
     exports, Error, AbortController, setTimeout, clearTimeout,
+    crypto: { randomUUID: () => `attachment-${Math.random()}` },
+    URL: { createObjectURL: file => `blob:${file.name}`, revokeObjectURL: url => revoked.push(url) },
     console: { error() {} },
     localStorage: { getItem: () => saved, setItem: (key, value) => writes.push([key, value]) },
     require(id) {
@@ -32,7 +35,7 @@ function setup(saved = null) {
       throw new Error(`Unexpected dependency: ${id}`)
     },
   })
-  return { store: exports.useAgentChatStore(), writes, calls, fail: () => { failure = true } }
+  return { store: exports.useAgentChatStore(), writes, calls, revoked, fail: () => { failure = true } }
 }
 const info = { id: 'child', title: 'Delegated task', status: 'running', result: '', error: '' }
 function update(text, status = 'streaming') {
@@ -120,4 +123,60 @@ test('malformed input storage is reported without inventing server conversations
   const { store } = setup('{broken')
   assert.equal(store.storageError, true)
   assert.equal(store.conversations.length, 0)
+})
+
+
+test('attachment-only sends survive failure, session switches and snapshots; success releases submitted previews', async () => {
+  const { store, calls, revoked } = setup()
+  await store.create('Files', 'preset')
+  const id = store.activeId
+  store.addAttachments([{ name: 'picture.png', size: 10 }], 'image')
+  const attachmentId = store.active.attachments[0].id
+  store.receive({ agents: [{ ...info, id }, { ...info, id: 'other' }], conversation: null })
+  store.activeId = 'other'
+  assert.equal(store.active.attachments.length, 0)
+  store.activeId = id
+  assert.equal(store.active.attachments[0].id, attachmentId)
+  await store.sendMessage()
+  assert.equal(calls.at(-1)[2], '')
+  assert.equal(calls.at(-1)[3][0].file.name, 'picture.png')
+  assert.equal(store.active.attachments.length, 0)
+  assert.deepEqual(revoked, ['blob:picture.png'])
+  const failed = setup()
+  await failed.store.create('Retry', 'preset')
+  failed.store.addAttachments([{ name: 'note.txt', size: 2 }], 'file')
+  failed.fail()
+  await failed.store.sendMessage()
+  assert.equal(failed.store.active.attachments[0].file.name, 'note.txt')
+  assert.equal(failed.store.error, 'offline')
+})
+
+test('tool-only messages retain stable cards, complete errors and attachment display text across snapshots', () => {
+  const { store } = setup()
+  const snapshot = { ...info, preset_id: null, messages: [
+    { role: 'user', content: [{ type: 'text', text: 'internal path' }], _extra: { llm_message_id: 'input', display_text: '', attachments: [{ type: 'file', name: 'note.txt' }] } },
+    { role: 'assistant', content: '', _extra: { llm_message_id: 'tools', tool_activity: [{ id: 'call', name: 'read_file', arguments: '{}', status: 'running' }] } },
+  ] }
+  store.receive({ agents: [info], conversation: snapshot })
+  store.activeId = info.id
+  assert.equal(store.active.messages[0].text, '')
+  assert.equal(store.active.messages[0].attachments[0].name, 'note.txt')
+  assert.equal(store.active.messages[1].tools[0].status, 'running')
+  snapshot.messages[1]._extra.tool_activity[0] = { id: 'call', name: 'read_file', arguments: '{}', status: 'error', result: 'Full error details' }
+  store.receive({ agents: [info], conversation: snapshot })
+  assert.equal(store.active.messages.length, 2)
+  assert.equal(store.active.messages[1].tools[0].id, 'call')
+  assert.equal(store.active.messages[1].tools[0].result, 'Full error details')
+})
+
+test('existing tool messages without activity metadata reconstruct cards from call IDs', () => {
+  const { store } = setup()
+  store.receive({ agents: [info], conversation: { ...info, preset_id: null, messages: [
+    { role: 'assistant', content: '', tool_calls: [{ id: 'old-call', function: { name: 'record', arguments: '{}' } }], _extra: { llm_message_id: 'assistant' } },
+    { role: 'tool', tool_call_id: 'old-call', content: 'recorded', _extra: { llm_message_id: 'result' } },
+  ] } })
+  store.activeId = info.id
+  assert.equal(store.active.messages.length, 1)
+  assert.equal(store.active.messages[0].tools[0].status, 'complete')
+  assert.equal(store.active.messages[0].tools[0].result, 'recorded')
 })

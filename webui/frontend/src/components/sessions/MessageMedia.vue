@@ -69,7 +69,7 @@ import { getMessageMedia } from '@/api/session'
 import { IconDownload } from '@/components/icons'
 import type { MessageElement } from '@/types'
 
-const props = defineProps<{ element: MessageElement; messageId: string; elementPath: string; mediaScope?: 'sessions' | 'webchat' }>()
+const props = defineProps<{ element: MessageElement; messageId: string; elementPath: string; mediaScope?: 'sessions' | 'webchat' | `webchat/agents/${string}` }>()
 const url = ref('')
 const fileSize = ref(props.element.size)
 const downloadName = ref(props.element.name || props.element.type)

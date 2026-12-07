@@ -33,13 +33,24 @@
           </div>
         </div>
         <article v-for="message in conversation.messages" :key="message.id" class="flex" :class="message.role === 'user' ? 'justify-end' : 'justify-start'">
-          <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6"><span v-if="message.source === 'agent'" class="mb-1 block text-xs opacity-70">{{ t('agent_chat.from_agent') }}</span>{{ message.text }}</div>
+          <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6"><span v-if="message.source === 'agent'" class="mb-1 block text-xs opacity-70">{{ t('agent_chat.from_agent') }}</span><span>{{ message.text }}</span><div v-if="message.attachments?.length" class="mt-2 flex flex-wrap gap-2"><MessageMedia v-for="(attachment, index) in message.attachments" :key="index" :element="attachment" :message-id="message.id" :element-path="String(index)" :media-scope="`webchat/agents/${encodeURIComponent(conversation.id)}`" /></div></div>
           <div v-else class="min-w-0 w-full py-2 text-theme-body" :aria-busy="message.status === 'streaming'">
             <details v-if="message.reasoning" class="mb-4 text-sm text-theme-subtle">
               <summary class="cursor-pointer">{{ t('agent_chat.reasoning') }}</summary>
               <p class="mt-3 whitespace-pre-wrap break-words leading-6">{{ message.reasoning }}</p>
             </details>
             <div class="markdown-body break-words text-sm leading-7" v-html="renderMessageMarkdown(message.text)"></div>
+            <div v-if="message.tools?.length" class="mt-3 space-y-2">
+              <details v-for="call in message.tools" :key="call.id" class="rounded-xl border border-divider px-4 py-3 text-sm">
+                <summary class="cursor-pointer break-words"><span class="font-medium">{{ call.name }}</span><span class="ml-3 text-xs text-theme-subtle" :role="call.status === 'running' ? 'status' : undefined">{{ t(`agent_chat.tool_${call.status}`) }}</span></summary>
+                <p class="mt-3 text-xs font-medium text-theme-subtle">{{ t('agent_chat.tool_arguments') }}</p>
+                <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{{ formatToolValue(call.arguments) }}</pre>
+                <template v-if="call.result !== undefined">
+                  <p class="mt-3 text-xs font-medium text-theme-subtle">{{ t('agent_chat.tool_result') }}</p>
+                  <pre class="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{{ formatToolValue(call.result) }}</pre>
+                </template>
+              </details>
+            </div>
             <span v-if="message.status === 'streaming'" class="mt-2 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-current" role="status" :aria-label="t('agent_chat.responding')"></span>
             <p v-if="message.status === 'error'" role="alert" class="mt-3 text-sm text-status-danger">{{ t('agent_chat.response_error') }}</p>
             <p v-else-if="message.status === 'stopped'" class="mt-3 text-xs text-theme-subtle">{{ t('agent_chat.stopped') }}</p>
@@ -48,12 +59,28 @@
       </div>
     </div>
     <form class="relative mx-auto mt-auto w-full max-w-[1280px] shrink-0 px-7 pb-5 pt-3" @submit.prevent="send">
+      <div v-if="conversation.attachments.length" class="mb-3 flex max-h-32 flex-wrap gap-2 overflow-y-auto" :aria-label="t('webchat.attachments')">
+        <div v-for="attachment in conversation.attachments" :key="attachment.id" class="chat-media flex max-w-full items-center gap-2 rounded-xl border p-2">
+          <img v-if="attachment.preview" :src="attachment.preview" :alt="attachment.file.name" class="h-12 w-12 rounded object-cover" />
+          <span class="max-w-48 truncate text-sm" :title="attachment.file.name">{{ attachment.file.name }}</span>
+          <button type="button" :disabled="store.busy" :aria-label="t('webchat.remove_attachment', { name: attachment.file.name })" class="rounded-full p-1" @click="store.removeAttachment(attachment.id)"><Close class="h-4 w-4" /></button>
+        </div>
+      </div>
+      <p v-if="attachmentError" role="alert" class="mb-2 text-sm text-status-danger">{{ attachmentError }}</p>
+      <input ref="imageInput" type="file" multiple accept="image/*" class="hidden" @change="selectAttachments($event, 'image')" />
+      <input ref="fileInput" type="file" multiple class="hidden" @change="selectAttachments($event, 'file')" />
       <div class="ui-textarea composer-input rounded-3xl px-3 pb-3 pt-4">
-        <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" />
+        <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" @paste="pasteAttachments" />
         <div class="mt-3 flex items-center justify-between gap-3">
-          <button type="button" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" :aria-expanded="detailsOpen" aria-controls="agent-details" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors" @click="detailsOpen = !detailsOpen"><Setting class="h-5 w-5" aria-hidden="true" /></button>
-          <button v-if="store.isRunning" type="button" :aria-label="t('agent_chat.stop')" :title="t('agent_chat.stop')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full" :disabled="conversation.status === 'stopping'" @click="store.interrupt(conversation.id)"><VideoPause class="h-5 w-5" aria-hidden="true" /></button>
-          <button type="submit" :disabled="store.busy || !store.connected || !conversation.draft.trim()" :aria-label="t('webchat.send')" :title="t('webchat.send')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"><Top class="h-5 w-5" aria-hidden="true" /></button>
+          <div class="flex items-center gap-1">
+            <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_image')" :title="t('webchat.add_image')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="imageInput?.click()"><Picture class="h-5 w-5" /></button>
+            <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_file')" :title="t('webchat.add_file')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="fileInput?.click()"><Paperclip class="h-5 w-5" /></button>
+            <button type="button" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" :aria-expanded="detailsOpen" aria-controls="agent-details" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors" @click="detailsOpen = !detailsOpen"><Setting class="h-5 w-5" aria-hidden="true" /></button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button v-if="store.isRunning" type="button" :aria-label="t('agent_chat.stop')" :title="t('agent_chat.stop')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full" :disabled="conversation.status === 'stopping'" @click="store.interrupt(conversation.id)"><VideoPause class="h-5 w-5" aria-hidden="true" /></button>
+            <button type="submit" :aria-busy="store.busy" :disabled="store.busy || !store.connected || (!conversation.draft.trim() && !conversation.attachments.length)" :aria-label="t(store.busy ? 'webchat.sending' : 'webchat.send')" :title="t(store.busy ? 'webchat.sending' : 'webchat.send')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"><Top class="h-5 w-5" aria-hidden="true" /></button>
+          </div>
         </div>
       </div>
     </form>
@@ -63,9 +90,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Delete, InfoFilled, Setting, Top, VideoPause } from '@element-plus/icons-vue'
+import { Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top, VideoPause } from '@element-plus/icons-vue'
 import type { SubagentPreset } from '@/api/subagents'
 import { useAgentChatStore } from '@/stores/agentChat'
+import MessageMedia from '@/components/sessions/MessageMedia.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { IconRobot } from '@/components/icons'
 import { renderMessageMarkdown } from '@/utils/markdownMath'
@@ -79,6 +107,30 @@ const preset = computed(() => props.presets.find(item => item.id === conversatio
 const detailsOpen = ref(false)
 const messageList = ref<HTMLElement>()
 const composerTextarea = ref<InstanceType<typeof UiTextarea>>()
+const imageInput = ref<HTMLInputElement>()
+const fileInput = ref<HTMLInputElement>()
+const attachmentError = ref('')
+function appendAttachments(files: File[], kind: 'image' | 'file') {
+  const current = conversation.value?.attachments || []
+  if (current.length + files.length > 10) { attachmentError.value = t('webchat.error_attachment_count', { count: 10 }); return }
+  if ([...current.map(item => item.file), ...files].reduce((sum, file) => sum + file.size, 0) > 20 * 1024 * 1024) { attachmentError.value = t('webchat.error_attachments_too_large', { size: 20 }); return }
+  if (kind === 'image' && files.some(file => !file.type.startsWith('image/'))) { attachmentError.value = t('webchat.error_invalid_image'); return }
+  attachmentError.value = ''
+  store.addAttachments(files, kind)
+}
+function selectAttachments(event: Event, kind: 'image' | 'file') {
+  const input = event.target as HTMLInputElement
+  appendAttachments(Array.from(input.files || []), kind)
+  input.value = ''
+}
+function pasteAttachments(event: ClipboardEvent) {
+  const files = Array.from(event.clipboardData?.items || []).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter((file): file is File => file !== null)
+  if (files.length) { event.preventDefault(); appendAttachments(files, 'image') }
+}
+function formatToolValue(value: unknown): string {
+  if (typeof value !== 'string') return JSON.stringify(value, null, 2)
+  try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
+}
 const suggestions = ['research', 'plan', 'code'] as const
 let followLatest = true
 function onScroll() {
@@ -111,7 +163,8 @@ function resizeComposer() {
   textarea.style.overflowY = height > lineHeight * 5 ? 'auto' : 'hidden'
 }
 watch(() => conversation.value?.draft, resizeComposer, { flush: 'post' })
-watch(() => conversation.value?.messages.map(message => [message.text, message.reasoning, message.status]), scrollToLatest, { deep: true, flush: 'post' })
+watch(() => conversation.value?.messages.map(message => [message.text, message.reasoning, message.status, message.tools, message.attachments]), scrollToLatest, { deep: true, flush: 'post' })
+watch(() => conversation.value?.id, () => { attachmentError.value = ''; followLatest = true; void scrollToLatest(); void nextTick(resizeComposer) })
 onMounted(() => { resizeComposer(); void scrollToLatest() })
 </script>
 

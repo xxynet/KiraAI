@@ -1,5 +1,14 @@
 export default {
   agent_chat: {
+    tool_pending: "Pending",
+    tool_running: "Running",
+    tool_complete: "Completed",
+    tool_error: "Failed",
+    tool_stopped: "Stopped",
+    tool_skipped: "Skipped",
+    tool_arguments: "Arguments",
+    tool_result: "Result",
+
     connection_error: "Agent conversation request failed. Reconnecting or retry the request:",
     from_agent: "Message from the main agent",
     status_idle: "Waiting for a message",
