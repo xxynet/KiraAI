@@ -1,0 +1,361 @@
+"""Integration coverage for plugin-owned runtime component registration."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from core.agent.func_tool_manager import FuncToolManager
+from core.plugin import PageMenu, PluginPage, registry
+from core.plugin.components import PluginComponents
+from core.plugin.handlers import EventType, Priority, event_handler_reg
+from core.plugin.manager import PluginManager
+from core.plugin.plugin_context import PluginContext
+from core.tag import tag_registry
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(registry, "_plugin_components", {})
+    monkeypatch.setattr(registry, "_module_to_plugin", {__name__: "runtime"})
+    monkeypatch.setattr(registry, "_plugin_module_paths", {"runtime": tmp_path})
+    monkeypatch.setattr(event_handler_reg, "_handlers", {})
+    monkeypatch.setattr(tag_registry, "_tags", [])
+    monkeypatch.setattr(tag_registry, "_root_tags", [])
+    monkeypatch.setattr(PluginManager, "_load_plugin_state", lambda self: None)
+    ctx = object.__new__(PluginContext)
+    ctx.tool_mgr = FuncToolManager()
+    manager = PluginManager(ctx)
+    ctx.plugin_mgr = manager
+    manager.plugin_instances["runtime"] = SimpleNamespace()
+    manager.set_web_app(FastAPI())
+    with TestClient(manager._web_app) as client:
+        yield ctx, manager, client, tmp_path
+
+
+def test_tools_publish_execute_withdraw_and_preserve_request_snapshot(runtime):
+    ctx, manager, _, _ = runtime
+
+    async def tool(value: int):
+        return value + 1
+
+    ctx.register_tool("runtime_tool", "Increment", {}, tool)
+    snapshot = ctx.tool_mgr.build_tool_set()
+    assert asyncio.run(snapshot.get("runtime_tool").execute(value=2)) == 3
+    assert "runtime_tool" in manager.get_plugin_tools("runtime")
+    with pytest.raises(ValueError, match="already registered"):
+        ctx.register_tool("runtime_tool", "Duplicate", {}, tool)
+    assert ctx.unregister_tool("runtime_tool") is True
+    assert ctx.unregister_tool("runtime_tool") is False
+    assert ctx.tool_mgr.tool_set.get("runtime_tool") is None
+    assert asyncio.run(snapshot.get("runtime_tool").execute(value=3)) == 4
+
+
+def test_tags_and_hooks_publish_and_withdraw_without_initialize_duplicates(runtime):
+    ctx, manager, _, _ = runtime
+    calls = []
+
+    async def callback(*args, **kwargs):
+        calls.append("called")
+
+    ctx.register_tag("runtime_tag", "Runtime tag", callback)
+    assert tag_registry.get("runtime_tag") is not None
+    ctx.register_hook(callback, Priority.HIGH, EventType.ON_LOADED)
+    manager._register_plugin_hooks_for("runtime")
+    handlers = event_handler_reg.get_handlers(EventType.ON_LOADED)
+    assert len(handlers) == 1
+    asyncio.run(handlers[0].exec_handler())
+    assert calls == ["called"]
+    assert ctx.unregister_hook(callback, EventType.ON_LOADED)
+    assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
+    assert not ctx.unregister_hook(callback, EventType.ON_LOADED)
+    assert ctx.unregister_tag("runtime_tag")
+    assert tag_registry.get("runtime_tag") is None
+
+
+def test_pages_menus_api_openapi_ws_and_static_update_live(runtime):
+    ctx, manager, client, root = runtime
+
+    def page():
+        return PluginPage.from_html("dynamic page")
+
+    async def status(value: int = 1):
+        return {"value": value}
+
+    async def stream(ws):
+        await ws.accept()
+        await ws.send_text("dynamic stream")
+        await ws.close()
+
+    (root / "assets").mkdir()
+    (root / "assets" / "hello.txt").write_text("dynamic asset", encoding="utf-8")
+    ctx.register_page("dashboard", page, auth=False, menu=PageMenu(label="Dashboard"))
+    assert client.get("/page/plugin/runtime/dashboard").text == "dynamic page"
+    assert (
+        manager.get_plugin_components()["runtime"].pages[0]["menu"].label == "Dashboard"
+    )
+    client.app.openapi()
+    ctx.register_api("get", "status", status, auth=False, summary="Dynamic API")
+    assert client.get("/api/plugin/runtime/status?value=3").json() == {"value": 3}
+    assert "/api/plugin/runtime/status" in client.app.openapi()["paths"]
+    ctx.register_api("POST", "/status", status, auth=False)
+    ctx.register_ws("stream", stream, auth=False)
+    with client.websocket_connect("/ws/plugin/runtime/stream") as ws:
+        assert ws.receive_text() == "dynamic stream"
+    ctx.register_static("assets", "assets")
+    assert client.get("/static/plugin/runtime/assets/hello.txt").text == "dynamic asset"
+
+    assert ctx.unregister_api("GET", "/status")
+    assert client.get("/api/plugin/runtime/status").status_code == 405
+    assert client.post("/api/plugin/runtime/status").json() == {"value": 1}
+    assert "get" not in client.app.openapi()["paths"]["/api/plugin/runtime/status"]
+    assert ctx.unregister_api("post", "status")
+    assert client.get("/api/plugin/runtime/status").status_code == 404
+    assert ctx.unregister_page("/dashboard")
+    assert client.get("/page/plugin/runtime/dashboard").status_code == 404
+    assert not manager.get_plugin_components()["runtime"].pages
+    assert ctx.unregister_ws("/stream")
+    assert all(
+        getattr(route, "path", "") != "/ws/plugin/runtime/stream"
+        for route in client.app.routes
+    )
+    assert ctx.unregister_static("/assets")
+    assert client.get("/static/plugin/runtime/assets/hello.txt").status_code == 404
+
+
+def test_page_objects_auth_widgets_and_callback_name_collision(runtime):
+    ctx, manager, client, _ = runtime
+    manager.plugin_instances["runtime"].callback = lambda: "wrong callback"
+
+    def callback():
+        return PluginPage.from_html("correct callback")
+
+    ctx.register_page("/callable", callback, auth=False)
+    ctx.register_page("/secure", PluginPage.from_html("private page"))
+    assert client.get("/page/plugin/runtime/callable").text == "correct callback"
+    assert client.get("/page/plugin/runtime/secure").status_code == 401
+    ctx.register_widget("runtime:counter", "Counter", lambda: 42)
+    assert manager.get_all_widgets()[0].content == "42"
+    assert ctx.unregister_widget("runtime:counter")
+    assert not manager.get_all_widgets()
+
+
+@pytest.mark.parametrize("kind", ["tool", "tag"])
+def test_global_names_cannot_overwrite_another_plugin(runtime, kind):
+    ctx, manager, _, _ = runtime
+
+    async def callback():
+        pass
+
+    other = registry._ensure_components("other")
+    if kind == "tool":
+        other.register_tool("owned", "Other", {}, callback)
+        with pytest.raises(ValueError, match="owned by other"):
+            ctx.register_tool("owned", "Mine", {}, callback)
+    else:
+        other.register_tag("owned", "Other", callback)
+        with pytest.raises(ValueError, match="owned by other"):
+            ctx.register_tag("owned", "Mine", callback)
+    assert not getattr(ctx, f"unregister_{kind}")("owned")
+    assert manager._has_component(other, kind, ("owned",))
+
+
+def test_cleanup_discards_runtime_components_but_preserves_decorators(runtime):
+    ctx, manager, client, _ = runtime
+
+    async def callback():
+        pass
+
+    declared = registry._ensure_components("runtime")
+    declared.register_widget(
+        "runtime:declared", "Declared", "Box", "blue", 0, "small", lambda: 1
+    )
+    ctx.register_tool("temporary", "Temporary", {}, callback)
+    ctx.register_hook(callback, Priority.MEDIUM, EventType.ON_LOADED)
+    ctx.register_tag("temporary_tag", "Temporary", callback)
+    ctx.register_page("/temporary", PluginPage.from_html("temporary"), auth=False)
+    ctx.register_widget("runtime:temporary", "Temporary", lambda: 2)
+    manager._cleanup_plugin_registration("runtime")
+    assert list(declared.widget_funcs) == ["runtime:declared"]
+    assert (
+        not declared.tools
+        and not declared.hooks
+        and not declared.tags
+        and not declared.pages
+    )
+    assert not manager._runtime_components
+    assert ctx.tool_mgr.tool_set.get("temporary") is None
+    assert tag_registry.get("temporary_tag") is None
+    assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
+    assert client.get("/page/plugin/runtime/temporary").status_code == 404
+    ctx.register_tool("temporary", "Restored", {}, callback)
+
+
+def test_invalid_registration_rolls_back_and_existing_api_survives(runtime):
+    ctx, manager, client, _ = runtime
+
+    async def callback():
+        return {"ok": True}
+
+    ctx.register_api("GET", "/good", callback, auth=False)
+    with pytest.raises(TypeError):
+        ctx.register_api("GET", "/bad", callback, invalid_fastapi_option=True)
+    assert client.get("/api/plugin/runtime/good").json() == {"ok": True}
+    assert client.get("/api/plugin/runtime/bad").status_code == 404
+    assert not manager._has_component(
+        registry._plugin_components["runtime"], "api", ("GET", "/bad")
+    )
+
+
+def test_context_requires_owner_and_registration_requires_active_plugin(runtime):
+    ctx, manager, _, _ = runtime
+    registry._module_to_plugin.clear()
+    with pytest.raises(RuntimeError, match="associated"):
+        ctx.register_page("/page", PluginPage.from_html("test"))
+    registry._module_to_plugin[__name__] = "runtime"
+    manager.plugin_instances.clear()
+    with pytest.raises(RuntimeError, match="initialized"):
+        ctx.register_page("/page", PluginPage.from_html("test"))
+
+
+def test_unregister_shared_callback_keeps_remaining_function_metadata():
+    comp = PluginComponents()
+
+    async def callback():
+        pass
+
+    comp.register_api("GET", "/one", callback)
+    comp.register_api("GET", "/two", callback)
+    assert comp.unregister_api("get", "/one")
+    assert comp.api_route_funcs["callback"] is callback
+    assert comp.unregister_api("GET", "/two")
+    assert not comp.api_route_funcs
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_initialize_and_terminate_remove_runtime_bindings(runtime, monkeypatch, fail):
+    from core.plugin import BasePlugin
+
+    ctx, manager, client, _ = runtime
+    manager.plugin_instances.clear()
+    monkeypatch.setattr(manager, "_load_plugin_config_from_file", lambda plugin_id: {})
+
+    class RuntimePlugin(BasePlugin):
+        async def initialize(self):
+            self.ctx.register_tool("initialized_tool", "Initialized", {}, self.tool)
+            self.ctx.register_hook(self.tool, Priority.MEDIUM, EventType.ON_LOADED)
+            self.ctx.register_page(
+                "/initialized", PluginPage.from_html("initialized"), auth=False
+            )
+            if fail:
+                raise RuntimeError("Initialization failed")
+
+        async def tool(self):
+            return "done"
+
+        async def terminate(self):
+            pass
+
+    monkeypatch.setitem(registry._plugin_classes, "runtime", RuntimePlugin)
+    asyncio.run(manager.init_plugin("runtime"))
+    if fail:
+        assert "runtime" not in manager.plugin_instances
+        assert not manager._runtime_components
+        assert ctx.tool_mgr.tool_set.get("initialized_tool") is None
+        assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
+        assert client.get("/page/plugin/runtime/initialized").status_code == 404
+    else:
+        assert (
+            asyncio.run(ctx.tool_mgr.tool_set.get("initialized_tool").execute())
+            == "done"
+        )
+        assert len(event_handler_reg.get_handlers(EventType.ON_LOADED)) == 1
+        assert client.get("/page/plugin/runtime/initialized").text == "initialized"
+        asyncio.run(manager.terminate("runtime"))
+        assert not manager._runtime_components
+        assert ctx.tool_mgr.tool_set.get("initialized_tool") is None
+        assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
+        assert client.get("/page/plugin/runtime/initialized").status_code == 404
+        asyncio.run(manager.init_plugin("runtime"))
+        assert len(event_handler_reg.get_handlers(EventType.ON_LOADED)) == 1
+        asyncio.run(manager.terminate("runtime"))
+
+
+def test_registration_before_web_app_and_duplicate_route_rejection(runtime):
+    ctx, manager, _, _ = runtime
+    manager._web_app = None
+    ctx.register_page("/late", PluginPage.from_html("late page"), auth=False)
+    with pytest.raises(ValueError, match="already registered"):
+        ctx.register_page("late", PluginPage.from_html("duplicate"), auth=False)
+    app = FastAPI()
+    manager.set_web_app(app)
+    with TestClient(app) as client:
+        assert client.get("/page/plugin/runtime/late").text == "late page"
+        assert ctx.unregister_page("late")
+        assert client.get("/page/plugin/runtime/late").status_code == 404
+
+
+def test_api_changes_preserve_page_routes_and_do_not_rerun_page_factories(runtime):
+    ctx, _, client, _ = runtime
+    calls = []
+
+    def page():
+        calls.append("resolved")
+        return PluginPage.from_html("stable page")
+
+    async def status():
+        return "ok"
+
+    ctx.register_page("/stable", page, auth=False)
+    route = next(
+        route
+        for route in client.app.routes
+        if getattr(route, "path", "") == "/page/plugin/runtime/stable"
+    )
+    ctx.register_api("GET", "/status", status, auth=False)
+    assert ctx.unregister_api("GET", "/status")
+    assert calls == ["resolved"]
+    assert route in client.app.routes
+    assert client.get("/page/plugin/runtime/stable").text == "stable page"
+
+
+def test_page_factory_and_api_accept_partial_callables(runtime):
+    from functools import partial
+
+    ctx, _, client, _ = runtime
+
+    def page(text):
+        return PluginPage.from_html(text)
+
+    async def status(text):
+        return {"text": text}
+
+    ctx.register_page("/partial", partial(page, "partial page"), auth=False)
+    ctx.register_api("GET", "/partial", partial(status, "partial api"), auth=False)
+    assert client.get("/page/plugin/runtime/partial").text == "partial page"
+    assert client.get("/api/plugin/runtime/partial").json() == {"text": "partial api"}
+    assert ctx.unregister_page("/partial")
+    assert ctx.unregister_api("GET", "/partial")
+
+
+def test_decorator_hooks_rebind_to_new_instance_after_restart(runtime):
+    _, manager, _, _ = runtime
+
+    class Plugin:
+        async def loaded(self):
+            pass
+
+    first = Plugin()
+    manager.plugin_instances["runtime"] = first
+    comp = registry._ensure_components("runtime")
+    comp.register_hook(Plugin.loaded, Priority.MEDIUM, EventType.ON_LOADED)
+    manager._register_plugin_hooks_for("runtime")
+    assert comp.hooks[0].handler.__self__ is first
+    manager._cleanup_plugin_registration("runtime")
+    second = Plugin()
+    manager.plugin_instances["runtime"] = second
+    manager._register_plugin_hooks_for("runtime")
+    assert comp.hooks[0].handler.__self__ is second
+    assert event_handler_reg.get_handlers(EventType.ON_LOADED) == comp.hooks

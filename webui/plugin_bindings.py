@@ -149,7 +149,6 @@ class PluginWebBindings:
 
         for route in comp.api_routes:
             func = route["func"]
-            func_name = func.__name__
             full_path = f"/api/plugin/{plugin_id}/{route['path'].lstrip('/')}"
 
             # Resolve annotations eagerly using the plugin module's own globals,
@@ -165,14 +164,13 @@ class PluginWebBindings:
                 if name != "self"
             ]
 
-            # Capture loop variables via default args to avoid closure issues.
-            async def dynamic_endpoint(
-                _pid=plugin_id, _fname=func_name, _mgr=mgr, **kwargs
-            ):
+            async def dynamic_endpoint(_pid=plugin_id, _func=func, _mgr=mgr, **kwargs):
                 inst = _mgr.get_plugin_inst(_pid)
                 if inst is None:
                     raise HTTPException(status_code=503, detail="Plugin not available")
-                return await getattr(inst, _fname)(**kwargs)
+                callback = _mgr._resolve_component_callback(inst, _func)
+                result = callback(**kwargs)
+                return await result if inspect.isawaitable(result) else result
 
             dynamic_endpoint.__signature__ = inspect.Signature(params)
 
@@ -220,12 +218,10 @@ class PluginWebBindings:
         registered: list[str] = []
 
         for route in comp.ws_routes:
-            func = route["func"]
-            func_name = func.__name__
             pid = plugin_id
             full_path = f"/ws/plugin/{plugin_id}/{route['path'].lstrip('/')}"
 
-            async def dynamic_endpoint(ws: WebSocket, _pid=pid, _fname=func_name):
+            async def dynamic_endpoint(ws: WebSocket, _pid=pid, _path=route["path"]):
                 mgr = ws.app.state.plugin_manager
                 if not mgr.is_plugin_enabled(_pid):
                     await ws.close(code=1011, reason="Plugin disabled")
@@ -234,7 +230,19 @@ class PluginWebBindings:
                 if inst is None:
                     await ws.close(code=1011, reason="Plugin not available")
                     return
-                await getattr(inst, _fname)(ws)
+                comp = mgr.get_plugin_components().get(_pid)
+                route = (
+                    next(
+                        (item for item in comp.ws_routes if item["path"] == _path), None
+                    )
+                    if comp
+                    else None
+                )
+                if route is None:
+                    await ws.close(code=1011, reason="Plugin route not available")
+                    return
+                callback = mgr._resolve_component_callback(inst, route["func"])
+                await callback(ws)
 
             dependencies = []
             if route["auth"]:
@@ -290,29 +298,26 @@ class PluginWebBindings:
         if not page.get("returns_plugin_page"):
             return None
         func = page["func"]
+        func_name = getattr(func, "__name__", type(func).__name__)
         inst = self.manager.get_plugin_inst(plugin_id)
         if inst is None:
-            logger.error(
-                f"Plugin {plugin_id}: instance not available for {func.__name__}"
-            )
+            logger.error(f"Plugin {plugin_id}: instance not available for {func_name}")
             return None
         try:
-            page_obj = getattr(inst, func.__name__)()
+            page_obj = self.manager._resolve_component_callback(inst, func)()
             if asyncio.iscoroutine(page_obj) or asyncio.isfuture(page_obj):
                 logger.error(
-                    f"Plugin {plugin_id}: {func.__name__}() is async but "
+                    f"Plugin {plugin_id}: {func_name}() is async but "
                     f"returns PluginPage — use sync def for from_folder"
                 )
                 if asyncio.iscoroutine(page_obj):
                     page_obj.close()
                 return None
         except Exception as e:
-            logger.error(f"Plugin {plugin_id}: failed to call {func.__name__}(): {e}")
+            logger.error(f"Plugin {plugin_id}: failed to call {func_name}(): {e}")
             return None
         if not isinstance(page_obj, PluginPage):
-            logger.error(
-                f"Plugin {plugin_id}: {func.__name__}() did not return PluginPage"
-            )
+            logger.error(f"Plugin {plugin_id}: {func_name}() did not return PluginPage")
             return None
         return page_obj
 
@@ -487,7 +492,7 @@ class PluginWebBindings:
                 if not func:
                     continue
                 try:
-                    result = getattr(inst, func.__name__)()
+                    result = self.manager._resolve_component_callback(inst, func)()
                     content = str(result) if result is not None else ""
                     widgets.append(
                         OverviewWidget(
@@ -505,16 +510,21 @@ class PluginWebBindings:
         widgets.sort(key=lambda w: w.order)
         return widgets
 
-    def remove_routes(self, plugin_id: str) -> None:
+    def remove_routes(self, plugin_id: str, *, kind: str | None = None) -> None:
         """Remove all FastAPI routes and mounts registered by a plugin.
 
-        Cleans up API routes, page routes, and static file mounts from
-        the web app, and resets the tracking sets so re-registration works.
+        Optionally limit removal to one component kind. Reset the matching
+        tracking sets so re-registration works.
         """
-        self._api_registered.discard(plugin_id)
-        self._ws_registered.discard(plugin_id)
-        self._pages_registered.discard(plugin_id)
-        self._static_registered.discard(plugin_id)
+        tracking = {
+            "api": self._api_registered,
+            "ws": self._ws_registered,
+            "page": self._pages_registered,
+            "static": self._static_registered,
+        }
+        for component_kind, registered in tracking.items():
+            if kind is None or component_kind == kind:
+                registered.discard(plugin_id)
 
         if self.app is None:
             return
@@ -528,6 +538,16 @@ class PluginWebBindings:
         filtered_routes = []
         removed = 0
         for route in routes:
+            if kind is not None:
+                prefix = {
+                    "api": f"/api/plugin/{plugin_id}/",
+                    "ws": ws_prefix,
+                    "page": page_prefix,
+                    "static": static_prefix,
+                }[kind]
+                if not getattr(route, "path", "").startswith(prefix):
+                    filtered_routes.append(route)
+                    continue
             should_remove = False
 
             # API / page routes registered via add_api_route

@@ -135,7 +135,7 @@ class PluginComponents:
             }
         )
         if func is not None:
-            self.page_funcs[func.__name__] = func
+            self.page_funcs[getattr(func, "__name__", type(func).__name__)] = func
 
     def register_static(self, path: str, directory: str, html: bool = False) -> None:
         self.static_dirs.append(
@@ -158,7 +158,7 @@ class PluginComponents:
                 "kwargs": kwargs,
             }
         )
-        self.api_route_funcs[func.__name__] = func
+        self.api_route_funcs[getattr(func, "__name__", type(func).__name__)] = func
 
     def register_ws(self, path: str, func: Callable, auth: bool = True) -> None:
         self.ws_routes.append(
@@ -168,7 +168,7 @@ class PluginComponents:
                 "auth": auth,
             }
         )
-        self.ws_route_funcs[func.__name__] = func
+        self.ws_route_funcs[getattr(func, "__name__", type(func).__name__)] = func
 
     def register_widget(
         self,
@@ -203,3 +203,74 @@ class PluginComponents:
 
     def unregister_adapter(self, platform: str) -> dict | None:
         return self.adapters.pop(platform, None)
+
+    def unregister_tool(self, name: str) -> bool:
+        if name not in self.tools:
+            return False
+        del self.tools[name]
+        self.tool_funcs.pop(name, None)
+        return True
+
+    def unregister_tag(self, name: str) -> bool:
+        removed = self._remove_entries(self.tags, name=name)
+        if removed:
+            self.tag_funcs.pop(name, None)
+        return removed
+
+    def unregister_hook(self, handler: Callable, event_type: EventType) -> bool:
+        matches = [
+            hook
+            for hook in self.hooks
+            if hook.handler == handler and hook.event_type == event_type
+        ]
+        for hook in matches:
+            self.hooks.remove(hook)
+        return bool(matches)
+
+    @staticmethod
+    def _remove_entries(entries: list[dict], **identity) -> bool:
+        retained = [
+            entry
+            for entry in entries
+            if not all(entry.get(key) == value for key, value in identity.items())
+        ]
+        removed = len(retained) != len(entries)
+        entries[:] = retained
+        return removed
+
+    def _unregister_route(
+        self, entries: list[dict], funcs: dict[str, Callable], **identity
+    ) -> bool:
+        removed = self._remove_entries(entries, **identity)
+        if removed:
+            funcs.clear()
+            funcs.update(
+                {
+                    getattr(
+                        entry["func"], "__name__", type(entry["func"]).__name__
+                    ): entry["func"]
+                    for entry in entries
+                    if entry.get("func") is not None
+                }
+            )
+        return removed
+
+    def unregister_page(self, route: str) -> bool:
+        return self._unregister_route(self.pages, self.page_funcs, route=route)
+
+    def unregister_api(self, method: str, path: str) -> bool:
+        return self._unregister_route(
+            self.api_routes, self.api_route_funcs, method=method.upper(), path=path
+        )
+
+    def unregister_ws(self, path: str) -> bool:
+        return self._unregister_route(self.ws_routes, self.ws_route_funcs, path=path)
+
+    def unregister_static(self, path: str) -> bool:
+        return self._remove_entries(self.static_dirs, path=path)
+
+    def unregister_widget(self, widget_id: str) -> bool:
+        removed = self._remove_entries(self.widgets, widget_id=widget_id)
+        if removed:
+            self.widget_funcs.pop(widget_id, None)
+        return removed

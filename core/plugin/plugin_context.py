@@ -47,6 +47,8 @@ from ..provider import (
     ModelType,
     ProviderManager,
 )
+from .handlers import EventType, Priority
+from .pages import PageMenu, PluginPage
 from .plugin_agent_executor import PluginAgentExecutor
 from .subagent import SubAgentPreset
 
@@ -330,6 +332,170 @@ class PluginContext:
         if isinstance(client, LLMModelClient):
             return client
         return
+
+    def _component_plugin_id(self) -> str:
+        frame = inspect.currentframe()
+        try:
+            caller = frame.f_back.f_back
+            plugin_id = (
+                self.plugin_mgr.get_plugin_id_for_module(
+                    caller.f_globals.get("__name__", "")
+                )
+                if self.plugin_mgr and caller
+                else None
+            )
+        finally:
+            del frame
+        if not plugin_id:
+            raise RuntimeError("Plugin context is not associated with a loaded plugin")
+        return plugin_id
+
+    def register_tool(
+        self, name: str, description: str, params: dict, func: Callable
+    ) -> None:
+        """Register a plugin-owned tool immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "tool", name, description, params, func
+        )
+
+    def unregister_tool(self, name: str) -> bool:
+        """Remove only this plugin's tool; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(plugin_id, "tool", name)
+
+    def register_tag(
+        self, name: str, description: str, func: Callable, parent: str | None = "msg"
+    ) -> None:
+        """Register a plugin-owned tag immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "tag", name, description, func, parent
+        )
+
+    def unregister_tag(self, name: str) -> bool:
+        """Remove only this plugin's tag; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(plugin_id, "tag", name)
+
+    def register_hook(
+        self, handler: Callable, priority: Priority | int, event_type: EventType
+    ) -> None:
+        """Register a plugin-owned hook immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "hook", handler, priority, event_type
+        )
+
+    def unregister_hook(self, handler: Callable, event_type: EventType) -> bool:
+        """Remove only this plugin's hook; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(
+            plugin_id, "hook", handler, event_type
+        )
+
+    def register_page(
+        self,
+        route: str,
+        func: Callable | PluginPage,
+        auth: bool = True,
+        menu: dict | PageMenu | None = None,
+    ) -> None:
+        """Register a plugin-owned page immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "page", route, func, auth, menu
+        )
+
+    def unregister_page(self, route: str) -> bool:
+        """Remove only this plugin's page; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(plugin_id, "page", route)
+
+    def register_api(
+        self, method: str, path: str, func: Callable, auth: bool = True, **kwargs
+    ) -> None:
+        """Register a plugin-owned api immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "api", method, path, func, auth, **kwargs
+        )
+
+    def unregister_api(self, method: str, path: str) -> bool:
+        """Remove only this plugin's api; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(
+            plugin_id, "api", method, path
+        )
+
+    def register_ws(self, path: str, func: Callable, auth: bool = True) -> None:
+        """Register a plugin-owned ws immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(plugin_id, "ws", path, func, auth)
+
+    def unregister_ws(self, path: str) -> bool:
+        """Remove only this plugin's ws; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(plugin_id, "ws", path)
+
+    def register_static(self, path: str, directory: str, html: bool = False) -> None:
+        """Register a plugin-owned static immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "static", path, directory, html
+        )
+
+    def unregister_static(self, path: str) -> bool:
+        """Remove only this plugin's static; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(plugin_id, "static", path)
+
+    def register_widget(
+        self,
+        widget_id: str,
+        label: str | dict[str, str],
+        func: Callable,
+        icon: str = "Box",
+        color: str = "blue",
+        order: int = 100,
+        size: str = "small",
+    ) -> None:
+        """Register a plugin-owned widget immediately on the plugin event loop.
+
+        Duplicate identities raise ValueError; unregister before replacing.
+        """
+        plugin_id = self._component_plugin_id()
+        self.plugin_mgr.register_runtime_component(
+            plugin_id, "widget", widget_id, label, icon, color, order, size, func
+        )
+
+    def unregister_widget(self, widget_id: str) -> bool:
+        """Remove only this plugin's widget; return False when absent."""
+        plugin_id = self._component_plugin_id()
+        return self.plugin_mgr.unregister_runtime_component(
+            plugin_id, "widget", widget_id
+        )
 
     async def register_subagent(self, preset: SubAgentPreset) -> dict:
         """Register a read-only plugin subagent preset and return its ID/settings.
