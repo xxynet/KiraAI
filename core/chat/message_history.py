@@ -426,10 +426,10 @@ class MessageHistoryService:
             except asyncio.CancelledError:
                 await task
                 raise
+            yield archived
             self._uploaded_media.setdefault(session_id, set()).update(
                 collect_archive_media_paths(archived)
             )
-            yield archived
         finally:
             if not completed.done():
                 completed.set_result(None)

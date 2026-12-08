@@ -509,6 +509,32 @@ async def test_agent_media_delete_preserves_other_memory_and_reclaims_after_last
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("shared", [False, True])
+async def test_rejected_upload_preserves_only_existing_pins(history, cleaner, tmp_path, shared):
+    from tests.image_samples import PNG_DATA_URL
+
+    session = await history.session_manager.create_subagent_session()
+    previous = PNG_DATA_URL if shared else "base64://aGVsbG8="
+    async with history.attachment_upload(session.sid, MessageChain([Image(previous)])) as accepted:
+        existing_path = accepted[0]["file"]
+    existing_pins = set(history._uploaded_media[session.sid])
+
+    with pytest.raises(HTTPException) as error:
+        async with history.attachment_upload(session.sid, MessageChain([Image(PNG_DATA_URL)])) as rejected:
+            rejected_path = rejected[0]["file"]
+            assert (await cleaner.cleanup_once(settings(enabled=True)))["deferred"]
+            raise HTTPException(409, detail="Subagent is stopping")
+
+    assert error.value.status_code == 409
+    assert history._uploaded_media[session.sid] == existing_pins
+    assert not history._archive_tasks
+    result = await cleaner.cleanup_once(settings(enabled=True))
+    assert result["deleted_files"] == (0 if shared else 1)
+    assert (tmp_path / existing_path).is_file()
+    assert (tmp_path / rejected_path).exists() == shared
+
+
+@pytest.mark.anyio
 async def test_agent_media_deletion_ignores_paths_outside_archive(history, tmp_path):
     session = await history.session_manager.create_subagent_session()
     outside = tmp_path / "outside.txt"
@@ -546,15 +572,27 @@ async def test_cancelled_agent_upload_finishes_archival_before_session_media_del
     await asyncio.wait_for(started.wait(), 3)
     writer.cancel()
     await history.session_manager.delete_session(session.sid)
+    waiting = asyncio.Event()
+
+    class ObservedArchiveTasks(set):
+        def __iter__(self):
+            waiting.set()
+            return super().__iter__()
+
+    history._archive_tasks = ObservedArchiveTasks(history._archive_tasks)
+    collect_candidates = Mock(wraps=history.db.stream_message_chains)
+    monkeypatch.setattr(history.db, "stream_message_chains", collect_candidates)
     deletion = asyncio.create_task(dispatch_session_events(history, session_events))
     try:
-        await asyncio.sleep(0)
+        await asyncio.wait_for(waiting.wait(), 3)
         assert not deletion.done()
+        collect_candidates.assert_not_called()
     finally:
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await writer
         await asyncio.wait_for(deletion, 3)
+    collect_candidates.assert_called_once_with(session.sid)
     assert archived and (tmp_path / archived[0]).exists()
     assert not history._uploaded_media.get(session.sid)
     assert archived[0] not in await history.retained_archive_media()

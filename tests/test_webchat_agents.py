@@ -800,6 +800,9 @@ async def test_cancelled_tool_batch_relocates_completed_image_result(web_agents)
     results = [message for message in snapshot["messages"] if message["role"] == "tool"]
     assert len(results) == 2
     assert all(isinstance(message["content"], str) for message in results)
+    by_call = {message["tool_call_id"]: message["content"] for message in results}
+    assert by_call["first"] == "Image ready"
+    assert by_call["second"].startswith("aborted by user after ")
     image_message = snapshot["messages"][-1]
     assert image_message["role"] == "user"
     assert any(part["type"] == "kira_image_ref" for part in image_message["content"])
