@@ -359,3 +359,248 @@ def test_decorator_hooks_rebind_to_new_instance_after_restart(runtime):
     manager._register_plugin_hooks_for("runtime")
     assert comp.hooks[0].handler.__self__ is second
     assert event_handler_reg.get_handlers(EventType.ON_LOADED) == comp.hooks
+
+
+def test_wrapped_decorator_method_calls_bound_wrapper_and_preserves_standalone(runtime):
+    from functools import wraps
+
+    from core.plugin import register
+    from core.plugin.components import resolve_component_callback
+
+    ctx, manager, _, _ = runtime
+    calls = []
+
+    def wrapped(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            calls.append("wrapper")
+            return await func(*args, **kwargs)
+
+        return wrapper
+
+    class Plugin:
+        @wrapped
+        @register.tool("wrapped_tool", "Wrapped", {})
+        async def action(self):
+            return "bound"
+
+    instance = Plugin()
+    manager.plugin_instances["runtime"] = instance
+    manager._register_plugin_tools_for("runtime")
+    assert asyncio.run(ctx.tool_mgr.tool_set.get("wrapped_tool").execute()) == "bound"
+    assert calls == ["wrapper"]
+
+    async def action():
+        return "standalone"
+
+    assert resolve_component_callback(instance, action) is action
+
+
+@pytest.mark.parametrize("kind", ["page", "api", "ws", "static"])
+def test_decorator_and_runtime_paths_share_identity(runtime, kind):
+    from core.plugin import register
+
+    ctx, manager, _, root = runtime
+
+    async def callback(*args, **kwargs):
+        pass
+
+    if kind == "page":
+        register.page("status", auth=False)(PluginPage.from_html("declared"))
+        register_args = ("/status", PluginPage.from_html("duplicate"))
+        unregister_args = ("status",)
+    elif kind == "api":
+        register.api("get", "status", auth=False)(callback)
+        register_args = ("GET", "/status", callback)
+        unregister_args = ("get", "status")
+        ctx.register_api("POST", "status", callback, auth=False)
+    elif kind == "ws":
+        register.ws("status", auth=False)(callback)
+        register_args = ("/status", callback)
+        unregister_args = ("status",)
+    else:
+        (root / "assets").mkdir()
+        register.static("status", "assets")(callback)
+        register_args = ("/status", "assets")
+        unregister_args = ("status",)
+
+    with pytest.raises(ValueError, match="already registered"):
+        getattr(ctx, f"register_{kind}")(*register_args)
+    unregister = getattr(ctx, f"unregister_{kind}")
+    assert unregister(*unregister_args)
+    assert not unregister(*unregister_args)
+    if kind == "api":
+        assert manager._has_component(
+            registry._plugin_components["runtime"], "api", ("POST", "/status")
+        )
+
+
+def test_page_changes_do_not_consume_unchanged_factories_again(runtime):
+    ctx, _, client, _ = runtime
+    descriptors = iter([PluginPage.from_html("first page")])
+    ctx.register_page("/first", lambda: next(descriptors), auth=False)
+    ctx.register_page("/second", PluginPage.from_html("second page"), auth=False)
+    assert client.get("/page/plugin/runtime/first").text == "first page"
+    assert ctx.unregister_page("/second")
+    assert client.get("/page/plugin/runtime/first").text == "first page"
+
+
+def test_resolved_pages_follow_current_instance_and_new_declarations(runtime):
+    _, manager, client, _ = runtime
+
+    class Plugin:
+        def __init__(self, version):
+            self.version = version
+
+        def page(self):
+            return PluginPage.from_html(self.version)
+
+    comp = registry._ensure_components("runtime")
+    comp.register_page("/version", Plugin.page, auth=False, returns_plugin_page=True)
+    manager.plugin_instances["runtime"] = Plugin("first")
+    manager._refresh_plugin_web_routes("runtime", "page")
+    assert client.get("/page/plugin/runtime/version").text == "first"
+    manager.plugin_instances["runtime"] = Plugin("second")
+    manager._refresh_plugin_web_routes("runtime", "page")
+    assert client.get("/page/plugin/runtime/version").text == "second"
+    manager._cleanup_plugin_registration("runtime")
+    assert not manager._get_web_bindings()._resolved_pages
+
+
+def test_failed_initialization_keeps_other_plugins_live_bindings(runtime, monkeypatch):
+    from core.plugin import BasePlugin
+
+    ctx, manager, client, _ = runtime
+
+    async def shared():
+        return "other plugin"
+
+    other = registry._ensure_components("other")
+    other.register_tool("shared", "Other", {}, shared)
+    other.register_tag("shared_tag", "Other", shared)
+    manager._register_plugin_tools_for("other")
+    manager._register_plugin_tags_for("other")
+    tool = ctx.tool_mgr.tool_set.get("shared")
+    tag = tag_registry.get("shared_tag")
+    failing = registry._ensure_components("runtime")
+    failing.register_tool("shared", "Not installed", {}, shared)
+    failing.register_tag("shared_tag", "Not installed", shared)
+    manager.plugin_instances.pop("runtime")
+    monkeypatch.setattr(manager, "_load_plugin_config_from_file", lambda plugin_id: {})
+
+    class FailingPlugin(BasePlugin):
+        async def initialize(self):
+            self.ctx.register_tool("temporary", "Temporary", {}, shared)
+            self.ctx.register_tag("temporary_tag", "Temporary", shared)
+            self.ctx.register_page(
+                "/temporary", PluginPage.from_html("temporary"), auth=False
+            )
+            raise RuntimeError("failed after runtime registration")
+
+        async def terminate(self):
+            pass
+
+    monkeypatch.setitem(registry._plugin_classes, "runtime", FailingPlugin)
+    asyncio.run(manager.init_plugin("runtime"))
+    assert ctx.tool_mgr.tool_set.get("shared") is tool
+    assert tag_registry.get("shared_tag") is tag
+    assert asyncio.run(tool.execute()) == "other plugin"
+    assert ctx.tool_mgr.tool_set.get("temporary") is None
+    assert tag_registry.get("temporary_tag") is None
+    assert client.get("/page/plugin/runtime/temporary").status_code == 404
+    assert not manager._runtime_components
+
+
+def test_unregister_and_cleanup_do_not_remove_replaced_global_bindings(runtime):
+    ctx, manager, _, _ = runtime
+
+    async def callback():
+        pass
+
+    ctx.register_tool("replaced", "Owned", {}, callback)
+    ctx.register_tag("replaced_tag", "Owned", callback)
+    other = registry._ensure_components("other")
+    other.register_tool("replaced", "Replacement", {}, callback)
+    other.register_tag("replaced_tag", "Replacement", callback)
+    manager._register_plugin_tools_for("other")
+    manager._register_plugin_tags_for("other")
+    replacement = ctx.tool_mgr.tool_set.get("replaced")
+    replacement_tag = tag_registry.get("replaced_tag")
+    assert ctx.unregister_tool("replaced")
+    manager._cleanup_plugin_registration("runtime")
+    assert ctx.tool_mgr.tool_set.get("replaced") is replacement
+    assert tag_registry.get("replaced_tag") is replacement_tag
+
+
+def test_context_resolves_plugin_submodules_but_rejects_sibling_paths(
+    runtime, monkeypatch
+):
+    import sys
+    from types import ModuleType
+
+    ctx, manager, client, root = runtime
+    helper = ModuleType("plugins.example.handlers")
+    helper.__file__ = str(root / "helpers" / "handlers.py")
+    helper.PluginPage = PluginPage
+    exec(
+        "def add(ctx):\n    ctx.register_page('/helper', PluginPage.from_html('helper'), auth=False)\n"
+        "def remove(ctx):\n    return ctx.unregister_page('/helper')\n",
+        helper.__dict__,
+    )
+    monkeypatch.setitem(sys.modules, helper.__name__, helper)
+    helper.add(ctx)
+    assert manager.get_plugin_id_for_module(helper.__name__) == "runtime"
+    assert client.get("/page/plugin/runtime/helper").text == "helper"
+    assert helper.remove(ctx)
+
+    unknown = ModuleType("plugins.example2.handlers")
+    unknown.__file__ = str(root.parent / (root.name + "-sibling") / "handlers.py")
+    unknown.PluginPage = PluginPage
+    exec(
+        "def add(ctx):\n    ctx.register_page('/unknown', PluginPage.from_html('unknown'))\n",
+        unknown.__dict__,
+    )
+    monkeypatch.setitem(sys.modules, unknown.__name__, unknown)
+    with pytest.raises(RuntimeError, match="associated"):
+        unknown.add(ctx)
+    assert manager.get_plugin_id_for_module(unknown.__name__) is None
+
+
+@pytest.mark.parametrize("cleanup", ["unregister", "terminate", "disable"])
+def test_root_static_mount_removal_preserves_sibling_plugin(
+    runtime, monkeypatch, cleanup
+):
+    ctx, manager, client, root = runtime
+    assets = root / "assets"
+    assets.mkdir()
+    (assets / "hello.txt").write_text("asset", encoding="utf-8")
+    from unittest.mock import AsyncMock
+
+    manager.plugin_instances["runtime"].terminate = AsyncMock()
+    registry._plugin_module_paths["runtime2"] = root
+    manager.plugin_instances["runtime2"] = SimpleNamespace()
+    ctx.register_static("/", "assets")
+    manager.register_runtime_component("runtime2", "static", "/", "assets")
+    assert client.get("/static/plugin/runtime/hello.txt").text == "asset"
+    assert client.get("/static/plugin/runtime2/hello.txt").text == "asset"
+    if cleanup == "unregister":
+        assert ctx.unregister_static("/")
+    elif cleanup == "terminate":
+        asyncio.run(manager.terminate("runtime"))
+    else:
+        monkeypatch.setattr(manager, "_save_plugin_state", lambda: None)
+        asyncio.run(manager.set_plugin_enabled("runtime", False))
+    assert all(
+        getattr(route, "path", "") != "/static/plugin/runtime"
+        for route in client.app.routes
+    )
+    assert client.get("/static/plugin/runtime/hello.txt").status_code == 404
+    assert client.get("/static/plugin/runtime2/hello.txt").text == "asset"
+
+
+def test_removing_last_page_releases_resolved_descriptor(runtime):
+    ctx, manager, _, _ = runtime
+    ctx.register_page("/only", lambda: PluginPage.from_html("only"), auth=False)
+    assert manager._get_web_bindings()._resolved_pages
+    assert ctx.unregister_page("/only")
+    assert not manager._get_web_bindings()._resolved_pages

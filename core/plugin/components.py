@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from inspect import unwrap
 from itertools import count
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
@@ -19,9 +20,16 @@ def resolve_component_callback(instance, func: Callable) -> Callable:
     """Bind declared class methods without replacing runtime closures."""
     name = getattr(func, "__name__", "")
     declared = getattr(func, "__func__", func)
-    if instance is not None and getattr(type(instance), name, None) is declared:
+    member = getattr(type(instance), name, None) if instance is not None else None
+    member_func = getattr(member, "__func__", member)
+    if member_func is not None and unwrap(member_func) is unwrap(declared):
         return getattr(instance, name)
     return func
+
+
+def normalize_component_path(path: str) -> str:
+    """Use the same relative URL identity for declarations and runtime APIs."""
+    return "/" + path.lstrip("/")
 
 
 @dataclass
@@ -30,6 +38,12 @@ class PluginComponents:
 
     tools: dict[str, dict] = field(default_factory=dict)
     tool_funcs: dict[str, Callable] = field(default_factory=dict)
+    _tool_bindings: dict[str, object] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    _tag_bindings: dict[str, object] = field(
+        default_factory=dict, repr=False, compare=False
+    )
     tags: list[dict] = field(default_factory=list)
     tag_funcs: dict[str, Callable] = field(default_factory=dict)
     hooks: list[EventHandler] = field(default_factory=list)
@@ -135,7 +149,7 @@ class PluginComponents:
             menu = PageMenu(**menu)
         self.pages.append(
             {
-                "route": route,
+                "route": normalize_component_path(route),
                 "func": func,
                 "auth": auth,
                 "menu": menu,
@@ -149,7 +163,7 @@ class PluginComponents:
     def register_static(self, path: str, directory: str, html: bool = False) -> None:
         self.static_dirs.append(
             {
-                "path": path,
+                "path": normalize_component_path(path),
                 "directory": directory,
                 "html": html,
             }
@@ -161,7 +175,7 @@ class PluginComponents:
         self.api_routes.append(
             {
                 "method": method.upper(),
-                "path": path,
+                "path": normalize_component_path(path),
                 "func": func,
                 "auth": auth,
                 "kwargs": kwargs,
@@ -172,7 +186,7 @@ class PluginComponents:
     def register_ws(self, path: str, func: Callable, auth: bool = True) -> None:
         self.ws_routes.append(
             {
-                "path": path,
+                "path": normalize_component_path(path),
                 "func": func,
                 "auth": auth,
             }
@@ -265,18 +279,27 @@ class PluginComponents:
         return removed
 
     def unregister_page(self, route: str) -> bool:
-        return self._unregister_route(self.pages, self.page_funcs, route=route)
+        return self._unregister_route(
+            self.pages, self.page_funcs, route=normalize_component_path(route)
+        )
 
     def unregister_api(self, method: str, path: str) -> bool:
         return self._unregister_route(
-            self.api_routes, self.api_route_funcs, method=method.upper(), path=path
+            self.api_routes,
+            self.api_route_funcs,
+            method=method.upper(),
+            path=normalize_component_path(path),
         )
 
     def unregister_ws(self, path: str) -> bool:
-        return self._unregister_route(self.ws_routes, self.ws_route_funcs, path=path)
+        return self._unregister_route(
+            self.ws_routes, self.ws_route_funcs, path=normalize_component_path(path)
+        )
 
     def unregister_static(self, path: str) -> bool:
-        return self._remove_entries(self.static_dirs, path=path)
+        return self._remove_entries(
+            self.static_dirs, path=normalize_component_path(path)
+        )
 
     def unregister_widget(self, widget_id: str) -> bool:
         removed = self._remove_entries(self.widgets, widget_id=widget_id)

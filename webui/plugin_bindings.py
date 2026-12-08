@@ -114,6 +114,9 @@ class PluginWebBindings:
         self._ws_registered: set[str] = set()
         self._pages_registered: set[str] = set()
         self._static_registered: set[str] = set()
+        self._resolved_pages: dict[
+            str, tuple[object, dict[int, tuple[dict, PluginPage]]]
+        ] = {}
         if app is not None:
             # WS endpoints resolve the manager here to avoid dependency deepcopy.
             app.state.plugin_manager = manager
@@ -266,9 +269,21 @@ class PluginWebBindings:
         if self.app is None:
             return
         comp = self.manager.get_plugin_components().get(plugin_id)
-        if not comp or not comp.pages or plugin_id in self._pages_registered:
+        if not comp or not comp.pages:
+            self._resolved_pages.pop(plugin_id, None)
+            return
+        if plugin_id in self._pages_registered:
             return
         self._pages_registered.add(plugin_id)
+        inst = self.manager.get_plugin_inst(plugin_id)
+        cached = self._resolved_pages.get(plugin_id)
+        if cached is None or cached[0] is not inst:
+            self._resolved_pages[plugin_id] = (inst, {})
+        resolved = self._resolved_pages[plugin_id][1]
+        live_ids = {id(page) for page in comp.pages}
+        for identity in list(resolved):
+            if identity not in live_ids:
+                del resolved[identity]
         registered: list[str] = []
         for page in comp.pages:
             page_obj = self._resolve_page(plugin_id, page)
@@ -304,6 +319,11 @@ class PluginWebBindings:
         if inst is None:
             logger.error(f"Plugin {plugin_id}: instance not available for {func_name}")
             return None
+        cached = self._resolved_pages.get(plugin_id)
+        if cached is not None and cached[0] is inst:
+            resolved = cached[1].get(id(page))
+            if resolved is not None and resolved[0] is page:
+                return resolved[1]
         try:
             page_obj = resolve_component_callback(inst, func)()
             if asyncio.iscoroutine(page_obj) or asyncio.isfuture(page_obj):
@@ -320,6 +340,8 @@ class PluginWebBindings:
         if not isinstance(page_obj, PluginPage):
             logger.error(f"Plugin {plugin_id}: {func_name}() did not return PluginPage")
             return None
+        if cached is not None and cached[0] is inst:
+            cached[1][id(page)] = (page, page_obj)
         return page_obj
 
     def _mount_page(
@@ -511,12 +533,20 @@ class PluginWebBindings:
         widgets.sort(key=lambda w: w.order)
         return widgets
 
-    def remove_routes(self, plugin_id: str, *, kind: str | None = None) -> None:
+    def remove_routes(
+        self,
+        plugin_id: str,
+        *,
+        kind: str | None = None,
+        retain_page_cache: bool = False,
+    ) -> None:
         """Remove all FastAPI routes and mounts registered by a plugin.
 
         Optionally limit removal to one component kind. Reset the matching
         tracking sets so re-registration works.
         """
+        if not retain_page_cache and kind in {None, "page"}:
+            self._resolved_pages.pop(plugin_id, None)
         tracking = {
             "api": self._api_registered,
             "ws": self._ws_registered,
@@ -546,7 +576,10 @@ class PluginWebBindings:
                     "page": page_prefix,
                     "static": static_prefix,
                 }[kind]
-                if not getattr(route, "path", "").startswith(prefix):
+                route_path = getattr(route, "path", "")
+                if not (
+                    route_path.startswith(prefix) or route_path == prefix.rstrip("/")
+                ):
                     filtered_routes.append(route)
                     continue
             should_remove = False
@@ -557,9 +590,11 @@ class PluginWebBindings:
                 and tag_prefix in (route.tags or [])
                 or hasattr(route, "path")
                 and (
-                    route.path.startswith(page_prefix)
-                    or route.path.startswith(static_prefix)
-                    or route.path.startswith(ws_prefix)
+                    any(
+                        route.path == prefix.rstrip("/")
+                        or route.path.startswith(prefix)
+                        for prefix in (page_prefix, static_prefix, ws_prefix)
+                    )
                 )
             ):
                 should_remove = True
