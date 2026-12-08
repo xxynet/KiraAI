@@ -32,11 +32,14 @@ class SubAgentsPlugin(BasePlugin):
         child = await self.ctx.session_mgr.get_session(
             info["sid"], include_content=False
         )
-        if (
-            child is None
-            or child.parent_id is None
-            or child.parent_id != info["parent_id"]
-        ):
+        if child is None:
+            return
+        target = child.parent_id or child.data.get("subagent", {}).get("scope_id")
+        if target is None:
+            return
+        try:
+            await self.ctx.session_mgr.resolve_session(target, include_content=False)
+        except ValueError:
             return
         message = (
             f"Subagent turn finished (agent_id: {info['id']}, name: {info['title']}, "
@@ -45,7 +48,7 @@ class SubAgentsPlugin(BasePlugin):
         if info["error"]:
             message += f"\nError: {info['error']}"
         await self.ctx.publish_notice(
-            child.parent_id,
+            target,
             MessageChain([Text(message)]),
             is_mentioned=True,
         )

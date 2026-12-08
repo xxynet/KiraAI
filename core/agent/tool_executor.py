@@ -32,6 +32,7 @@ class ToolExecutor:
         config: ToolExecutionConfig,
         on_tool_call: Callable[[ToolCallContext], Awaitable[None]] | None = None,
         on_tool_result: Callable[[ToolResult], Awaitable[bool]] | None = None,
+        on_tool_update: Callable[[str, str], Awaitable[None]] | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         """Execute an explicit tool set without a registry, events, or shared config.
@@ -51,6 +52,9 @@ class ToolExecutor:
                 return
             tool_call_id = tool_call.get("id")
             name = tool_call.get("function", {}).get("name")
+            if on_tool_update is not None:
+                await on_tool_update(tool_call_id, "running")
+            failed = False
 
             # Exceeds the tool call limit for this model response
             if idx >= max_tool_calls:
@@ -66,6 +70,8 @@ class ToolExecutor:
                         ),
                     }
                 )
+                if on_tool_update is not None:
+                    await on_tool_update(tool_call_id, "skipped")
                 continue
 
             raw_args = tool_call.get("function", {}).get("arguments")
@@ -87,6 +93,7 @@ class ToolExecutor:
                     if on_tool_call is not None:
                         await on_tool_call(call_ctx)
                 except Exception as e:
+                    failed = True
                     tool_logger.exception(f"Tool call hook failed for '{name}'")
                     call_ctx.set_result(
                         ToolResult(text=f"Tool call hook failed for '{name}': {e}")
@@ -105,6 +112,7 @@ class ToolExecutor:
                             else coro
                         )
                     except AsyncTimeoutError:
+                        failed = True
                         result = (
                             f"Error: Tool '{name}' timed out after {tool_call_timeout}s"
                         )
@@ -112,9 +120,11 @@ class ToolExecutor:
                             f"Tool '{name}' timed out after {tool_call_timeout}s"
                         )
                     except Exception as e:
+                        failed = True
                         result = f"Error: Failed to call tool '{name}': {e}"
                         tool_logger.exception("Failed to call tool '%s': %s", name, e)
             else:
+                failed = True
                 result = f"Error: Tool {name} not implemented"
                 tool_logger.error(f"Tool {name} not implemented")
 
@@ -139,3 +149,5 @@ class ToolExecutor:
                     "content": content,
                 }
             )
+            if on_tool_update is not None:
+                await on_tool_update(tool_call_id, "error" if failed else "complete")

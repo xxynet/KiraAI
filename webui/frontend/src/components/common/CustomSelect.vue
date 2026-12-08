@@ -13,6 +13,7 @@
       @keydown.up.prevent="onArrowUp"
       :tabindex="props.disabled ? -1 : 0"
       role="combobox"
+      :aria-labelledby="ariaLabelledby"
       :aria-expanded="isOpen"
       aria-haspopup="listbox"
       :aria-activedescendant="isOpen && activeIndex >= 0 ? `${selectId}-opt-${activeIndex}` : undefined"
@@ -84,6 +85,7 @@ const props = defineProps<{
   placeholder?: string
   disabled?: boolean
   height?: string
+  ariaLabelledby?: string
 }>()
 
 const emit = defineEmits<{

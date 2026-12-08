@@ -23,6 +23,7 @@ KiraAI is a modular, multi-platform project for bringing AI characters to life. 
 - **Flexible AI service configuration**: Configure models and service providers for conversation, speech recognition and synthesis, image and video generation, and more.
 - **Tools and skills**: Connect tools, external services, and skills through plugins, MCP, and Skills to expand what characters can do.
 - **Subagent collaboration**: The main agent delegates tasks as needed to subagents with different personas, tools, and skills, coordinating their work to handle complex tasks.
+- **WebChat agent conversations**: Chat directly with subagents, send images and files, and follow streamed replies and tool calls alongside the main conversation.
 
 ## 📷 ScreenShots
 

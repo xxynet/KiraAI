@@ -449,11 +449,16 @@ class MessageHistoryMixin:
             )
 
     @asynccontextmanager
-    async def stream_message_chains(self) -> AsyncIterator[AsyncIterator[list[dict]]]:
+    async def stream_message_chains(
+        self, session_id: str | None = None
+    ) -> AsyncIterator[AsyncIterator[list[dict]]]:
         """Stream stored chains while keeping the cursor lifetime explicit."""
         async with self.db.get_session() as session:
+            query = select(MessageRecord.chain)
+            if session_id is not None:
+                query = query.where(MessageRecord.session_id == session_id)
             chains = await session.stream_scalars(
-                select(MessageRecord.chain).execution_options(yield_per=500)
+                query.execution_options(yield_per=500)
             )
             try:
                 yield chains

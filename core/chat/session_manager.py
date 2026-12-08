@@ -424,7 +424,9 @@ class SessionManager:
         *,
         metadata: dict | None = None,
         require_existing: bool = False,
+        truncate: bool = True,
     ) -> bool:
+        """Append a memory chunk, optionally applying the configured retention limit."""
         from core.agent.message import OpenAIMessage
 
         new_chunk = normalize_memory(
@@ -447,7 +449,7 @@ class SessionManager:
             if metadata is not None:
                 data["data"].update(copy.deepcopy(metadata))
             discarded_memory = []
-            if len(data["content"]) > self.max_memory_length:
+            if truncate and len(data["content"]) > self.max_memory_length:
                 overflow_count = len(data["content"]) - self.max_memory_length
                 discard_count = overflow_count + self.memory_overflow_discard_count - 1
                 discarded_memory = copy.deepcopy(data["content"][:discard_count])

@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+import { parse, compileScript } from '@vue/compiler-sfc'
+import * as Vue from 'vue'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../src/components/agentchat/AgentChatPanel.vue', import.meta.url), 'utf8')
+const compiled = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'agent-panel' }).content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText
+
+function setup() {
+  const exports = {}, added = [], sent = []
+  const store = Vue.reactive({ active: { id: 'child', draft: '', attachments: [], messages: [] }, connected: true,
+    addAttachments: (files, kind) => added.push([files, kind]), sendMessage: () => sent.push(true),
+  })
+  runInNewContext(compiled, {
+    exports,
+    require(id) {
+      if (id === 'vue') return { ...Vue, onMounted() {}, watch() {} }
+      if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
+      if (id === '@/stores/agentChat') return { useAgentChatStore: () => store }
+      if (id.endsWith('.vue') || id === '@element-plus/icons-vue' || id === '@/components/icons' || id === '@/utils/markdownMath') return {}
+      throw new Error(`Unexpected dependency: ${id}`)
+    },
+  })
+  const state = exports.default.setup({ presets: [], loadingPresets: false, presetError: false }, { expose() {}, emit() {} })
+  return { state, store, added, sent }
+}
+
+test('attachment selection validates total count, size and image kind before adding files', () => {
+  const { state, store, added } = setup()
+  state.appendAttachments([{ name: 'notes.txt', size: 1, type: 'text/plain' }], 'image')
+  assert.equal(state.attachmentError.value, 'webchat.error_invalid_image')
+  state.appendAttachments([{ name: 'large.bin', size: 21 * 1024 * 1024 }], 'file')
+  assert.equal(state.attachmentError.value, 'webchat.error_attachments_too_large')
+  store.active.attachments = Array.from({ length: 10 }, () => ({ file: { size: 1 } }))
+  state.appendAttachments([{ name: 'extra.txt', size: 1 }], 'file')
+  assert.equal(state.attachmentError.value, 'webchat.error_attachment_count')
+  assert.equal(added.length, 0)
+  store.active.attachments = []
+  const input = { files: [{ name: 'notes.txt', size: 1 }], value: 'selected' }
+  state.selectAttachments({ target: input }, 'file')
+  assert.equal(added[0][1], 'file')
+  assert.equal(input.value, '')
+  assert.equal(state.attachmentError.value, '')
+})
+
+test('pasting images selects attachments and keyboard submission respects composition and connection', async () => {
+  const { state, store, added, sent } = setup()
+  let prevented = 0
+  state.pasteAttachments({ preventDefault: () => prevented++, clipboardData: { items: [
+    { kind: 'file', type: 'image/png', getAsFile: () => ({ name: 'paste.png', type: 'image/png', size: 5 }) },
+    { kind: 'string', type: 'text/plain' },
+  ] } })
+  assert.equal(prevented, 1)
+  assert.equal(added[0][1], 'image')
+  for (const event of [{ shiftKey: true }, { isComposing: true }]) {
+    state.onComposerKey({ key: 'Enter', preventDefault: () => prevented++, ...event })
+  }
+  assert.equal(sent.length, 0)
+  state.onComposerKey({ key: 'Enter', preventDefault: () => prevented++ })
+  assert.equal(sent.length, 1)
+  store.connected = false
+  state.send()
+  assert.equal(sent.length, 1)
+  assert.equal(state.formatToolValue('{"a":1}'), '{\n  "a": 1\n}')
+  assert.equal(state.formatToolValue('Full error details'), 'Full error details')
+  await Vue.nextTick()
+})

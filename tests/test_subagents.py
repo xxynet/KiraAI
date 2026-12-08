@@ -1886,7 +1886,7 @@ async def test_completed_turn_publishes_persisted_result_for_parent(agents, fail
 @pytest.mark.anyio
 async def test_root_agent_does_not_notify_its_permission_session(agents):
     manager, _, parent, _ = agents
-    info = await manager.spawn("independent task", permission_session=parent)
+    info = await manager.spawn("independent task", permission_session=parent, source="user")
     assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
     manager.event_bus.publish.assert_not_awaited()
 
@@ -2026,3 +2026,83 @@ async def test_native_spawn_accepts_preset_step_limits_above_fifty(agents, tmp_p
     await manager.wait(info["id"], timeout=2)
     child = await sessions.resolve_session(info["id"])
     assert child.data["subagent"]["settings"]["max_steps"] == 100
+
+
+@pytest.mark.anyio
+async def test_user_input_does_not_notify_parent_and_restored_agent_input_does(agents):
+    manager, sessions, parent, _ = agents
+    original = OpenAIMessage(role="user", content="direct input", _extra={"custom": "kept"})
+    info = await manager.spawn(original, parent_id=parent.internal_id, source="user")
+    await manager.wait(info["id"], timeout=2)
+    manager.event_bus.publish.assert_not_awaited()
+    saved = await sessions.resolve_session(info["id"])
+    message = saved.content[0][0]
+    assert original.extra == {"custom": "kept"}
+    assert message["_extra"]["custom"] == "kept"
+    assert message["_extra"]["subagent_input"] == {"source": "user"}
+    assert message["_extra"]["subagent_turn"] == 1
+    identity = message["_extra"]["llm_message_id"]
+    manager._agents.clear()
+    await manager.followup(info["id"], "agent followup", caller_id=parent.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    manager.event_bus.publish.assert_awaited_once()
+    saved = await sessions.resolve_session(info["id"])
+    assert saved.content[0][0]["_extra"]["llm_message_id"] == identity
+    assert saved.content[1][0]["_extra"]["subagent_turn"] == 2
+    assert saved.content[1][0]["_extra"]["subagent_input"]["source"] == "agent"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("first_source", ["agent", "user"])
+async def test_mixed_input_sources_preserve_steering_and_queue_notifications(agents, first_source):
+    manager, sessions, parent, model = agents
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def chat(request):
+        nonlocal calls
+        calls += 1
+        assert all("_extra" not in message.to_dict() for message in request.messages)
+        if calls == 1:
+            entered.set()
+            await release.wait()
+        return LLMResponse("result")
+
+    model.chat.side_effect = chat
+    info = await manager.spawn("initial", parent_id=parent.internal_id, source=first_source)
+    await asyncio.wait_for(entered.wait(), 2)
+    other_source = "user" if first_source == "agent" else "agent"
+    await manager.followup(info["id"], "steering", source=other_source, steer=True, caller_id=parent.internal_id)
+    await manager.followup(info["id"], "queued", source="user", caller_id=parent.internal_id)
+    release.set()
+    result = await manager.wait(info["id"], timeout=2)
+    assert result["turn"] == 2
+    manager.event_bus.publish.assert_awaited_once()
+    assert manager.event_bus.publish.await_args.args[0].payload["turn"] == 1
+    saved = await sessions.resolve_session(info["id"])
+    inputs = [message for chunk in saved.content for message in chunk if message["role"] == "user"]
+    assert [message["_extra"]["subagent_input"]["source"] for message in inputs] == [first_source, other_source, "user"]
+    assert [message["_extra"]["subagent_turn"] for message in inputs] == [1, 1, 2]
+    assert len({message["_extra"]["llm_message_id"] for message in inputs}) == 3
+
+
+@pytest.mark.anyio
+async def test_user_created_root_agent_can_notify_agent_followup_source(agents):
+    from core.plugin.builtin_plugins.subagents.main import SubAgentsPlugin
+
+    manager, sessions, parent, _ = agents
+    info = await manager.spawn("user task", permission_session=parent, source="user")
+    await manager.wait(info["id"], timeout=2)
+    manager.event_bus.publish.assert_not_awaited()
+    await manager.followup(info["id"], "user followup", source="user")
+    await manager.wait(info["id"], timeout=2)
+    manager.event_bus.publish.assert_not_awaited()
+    saved = await sessions.resolve_session(info["id"])
+    assert saved.content[1][0]["_extra"]["subagent_input"] == {"source": "user"}
+    await manager.followup(info["id"], "agent task", caller_id=parent.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    event = manager.event_bus.publish.await_args.args[0]
+    assert event.payload["parent_id"] is None
+    ctx = SimpleNamespace(session_mgr=sessions, publish_notice=AsyncMock())
+    await SubAgentsPlugin(ctx, {}).notify_parent(event)
+    assert ctx.publish_notice.await_args.args[0] == parent.internal_id

@@ -612,7 +612,7 @@ async def test_upload_archives_media_and_publishes_once_through_normal_adapter(s
 
 @pytest.mark.anyio
 async def test_upload_validates_profile_attachment_type_count_and_total_size(store, monkeypatch):
-    import webui.routes.webchat as routes
+    import webui.routes.webchat_media as routes
 
     adapter = make_adapter(store)
     service = WebChatService(adapter, Sessions())
