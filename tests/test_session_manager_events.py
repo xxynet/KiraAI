@@ -92,6 +92,30 @@ async def test_update_memory_discards_configured_count_after_existing_overflow(t
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("append", [False, True])
+async def test_update_memory_can_skip_truncation_for_chunks_and_metadata(tmp_path, session_db, append):
+    memory = [[{"role": "user", "content": str(index)}] for index in range(3)]
+    manager = await build_session_manager(tmp_path, memory, max_memory_length=1, db=session_db)
+    previous = (await manager.get_session("adapter:dm:user")).content
+    new_chunk = [{"role": "user", "content": "new"}] if append else []
+
+    assert await manager.update_memory(
+        "adapter:dm:user", new_chunk, metadata={"status": "running"},
+        require_existing=True, truncate=False,
+    )
+    await wait_for_event_tasks(manager)
+
+    stored = await manager.get_session("adapter:dm:user")
+    assert stored.content[:3] == previous
+    assert len(stored.content) == 3 + int(append)
+    assert stored.data["status"] == "running"
+    if append:
+        assert stored.content[-1][0]["content"] == "new"
+    assert manager.event_bus.events[0].payload["discarded_memory"] == []
+    assert (await session_db.list_chat_sessions())[0]["content"] == stored.content
+
+
+@pytest.mark.anyio
 async def test_update_memory_uses_limit_lowered_at_runtime(tmp_path, session_db):
     memory = [[{"role": "user", "content": str(index)}] for index in range(5)]
     manager = await build_session_manager(tmp_path, memory, max_memory_length=5, db=session_db)

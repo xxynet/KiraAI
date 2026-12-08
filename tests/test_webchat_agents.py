@@ -129,10 +129,12 @@ async def test_followup_preserves_message_order_during_and_after_reply(web_agent
     sessions.kira_config["bot_config"]["bot"]["max_memory_length"] = memory_limit
     arrived, release = asyncio.Event(), asyncio.Event()
     calls = 0
+    requests = []
 
     async def stream(request):
         nonlocal calls
         calls += 1
+        requests.append([message.content for message in request.messages if message.role != "system"])
         yield LLMStreamChunk(delta_text=f"Reply {calls}")
         if calls == 2:
             arrived.set()
@@ -151,9 +153,16 @@ async def test_followup_preserves_message_order_during_and_after_reply(web_agent
     release.set()
     await manager.wait(info["id"], timeout=2)
     complete = await manager.conversation(info["id"], caller_id=scope.internal_id)
-    expected = ["Second", "Reply 2"] if memory_limit == 1 else ["First", "Reply 1", "Second", "Reply 2"]
+    expected = ["First", "Reply 1", "Second", "Reply 2"]
     assert [message["content"] for message in complete["messages"]] == expected
     assert complete["messages"][-1]["_extra"]["llm_message_id"] == live["messages"][-1]["_extra"]["llm_message_id"]
+    manager._agents.clear()
+    assert await manager.conversation(info["id"], caller_id=scope.internal_id) == complete
+    await manager.followup(info["id"], "Third", caller_id=scope.internal_id, source="user")
+    await manager.wait(info["id"], timeout=2)
+    assert requests[-1] == expected + ["Third"]
+    complete = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    assert [message["content"] for message in complete["messages"]] == expected + ["Third", "Reply 3"]
     manager._agents.clear()
     assert await manager.conversation(info["id"], caller_id=scope.internal_id) == complete
 

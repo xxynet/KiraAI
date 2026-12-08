@@ -534,6 +534,7 @@ class SubAgentManager:
                 [],
                 metadata={"subagent": metadata},
                 require_existing=True,
+                truncate=False,
             )
             if not saved:
                 raise ValueError("The subagent session no longer exists")
@@ -690,6 +691,7 @@ class SubAgentManager:
                 list(context.new_messages),
                 metadata={"subagent": metadata},
                 require_existing=True,
+                truncate=False,
             )
             if saved:
                 await self._archive(agent, context)
