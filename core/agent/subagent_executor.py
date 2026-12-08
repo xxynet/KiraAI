@@ -57,18 +57,33 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
         config: SubAgentConfig | None = None,
         persona_manager: PersonaManager | None = None,
         skills_manager: SkillsManager | None = None,
-        on_response: Callable[[LLMResponse], Awaitable[None]] | None = None,
     ):
         self.config = config or SubAgentConfig()
         self.persona_manager = persona_manager
         self.skills_manager = skills_manager
-        self._on_response = on_response
         self._persona_message: OpenAIMessage | None = None
         self._request_system_message: OpenAIMessage | None = None
 
     async def on_llm_request(
         self, ctx: SubAgentExecutionContext, request: LLMRequest
     ) -> None:
+        # Preserve interrupted calls in history, but send only answered calls to models.
+        answered = set()
+        for index in range(len(request.messages) - 1, -1, -1):
+            message = request.messages[index]
+            if message.role == "tool":
+                answered.add(message.tool_call_id)
+                continue
+            if message.tool_calls and message.extra.get("tool_status"):
+                calls = [
+                    call for call in message.tool_calls if call.get("id") in answered
+                ]
+                if len(calls) != len(message.tool_calls):
+                    request.messages[index] = message.model_copy(
+                        update={"tool_calls": calls}
+                    )
+            answered.clear()
+
         if self.config.instruction_source in {"persona", "mixed"}:
             original = self._persona_message
             system = await self._refresh_persona(ctx)
@@ -150,13 +165,6 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
             if ctx.result is not None:
                 return
 
-    async def on_llm_response(
-        self, ctx: SubAgentExecutionContext, response: LLMResponse
-    ) -> bool:
-        if self._on_response is not None:
-            await self._on_response(response)
-        return False
-
 
 class SubAgentConcurrency:
     """Admit turns in arrival order using the current concurrency limit."""
@@ -196,7 +204,8 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         ],
         on_turn_start: Callable[[], Awaitable[list[LLMModelClient] | None]],
         on_delta: Callable[[AgentStreamDelta], Awaitable[None]] | None = None,
-        on_tool_update: Callable[[dict], Awaitable[None]] | None = None,
+        on_tool_update: Callable[[LLMResponse, str | None, str | None], Awaitable[None]]
+        | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -221,13 +230,20 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         run_state: _AgentRunState,
     ) -> None:
         """Attach subagent presentation updates to the shared tool execution."""
+
+        async def updated(call_id: str, status: str) -> None:
+            if self.on_tool_update is not None:
+                await self.on_tool_update(response, call_id, status)
+
+        if self.on_tool_update is not None:
+            await self.on_tool_update(response, None, None)
         await self.tool_executor.execute_tools(
             response,
             tool_set=run_state.request.tool_set,
             config=run_state.config.tool_config,
             on_tool_call=partial(self._await_tool_call_hook, ctx, run_state),
             on_tool_result=partial(self.hooks.on_tool_result, ctx),
-            on_tool_update=self.on_tool_update,
+            on_tool_update=updated if self.on_tool_update is not None else None,
             should_stop=run_state.abort_requested.is_set,
         )
 

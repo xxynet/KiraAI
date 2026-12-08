@@ -69,22 +69,30 @@ export const useAgentChatStore = defineStore('agentChat', () => {
       const conversation = conversations.value.find(item => item.id === snapshot.id)
       if (conversation) {
         conversation.presetId = snapshot.preset_id
-        const results = new Map(snapshot.messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content]))
-        conversation.messages = snapshot.messages.filter(message => message.role !== 'tool').map(message => ({
-          id: message._extra.llm_message_id,
-          role: message.role as 'user' | 'assistant',
-          attachments: message._extra.attachments || [],
-          tools: message._extra.tool_activity || (message.tool_calls || []).map(call => ({
-            id: call.id, name: call.function.name, arguments: call.function.arguments,
-            status: results.has(call.id) ? 'complete' : running.has(snapshot.status) ? 'pending' : 'stopped',
-            result: results.get(call.id),
-          })),
-          text: message._extra.display_text ?? (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
-            ? message.content.filter(part => part.type === 'text').map(part => String(part.text || '')).join('\n') : ''),
-          reasoning: message.reasoning_content || '',
-          source: message._extra.subagent_input?.source,
-          status: (message._extra.status || 'complete') as AgentChatMessage['status'],
-        }))
+        conversation.messages = snapshot.messages.flatMap((message, index) => {
+          if (message.role === 'tool') return []
+          const results = new Map<string, unknown>()
+          for (let next = index + 1; next < snapshot.messages.length; next++) {
+            const result = snapshot.messages[next]!
+            if (result.role !== 'tool') break
+            if (result.tool_call_id) results.set(result.tool_call_id, result.content)
+          }
+          return [{
+            id: message._extra.llm_message_id,
+            role: message.role as 'user' | 'assistant',
+            attachments: message._extra.attachments || [],
+            tools: (message.tool_calls || []).map(call => ({
+              id: call.id, name: call.function.name, arguments: call.function.arguments,
+              status: message._extra.tool_status?.[call.id] ?? (results.has(call.id) ? 'complete' : running.has(snapshot.status) ? 'pending' : 'stopped'),
+              result: results.get(call.id),
+            })),
+            text: message._extra.display_text ?? (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
+              ? message.content.filter(part => part.type === 'text').map(part => String(part.text || '')).join('\n') : ''),
+            reasoning: message.reasoning_content || '',
+            source: message._extra.subagent_input?.source,
+            status: (message._extra.status || 'complete') as AgentChatMessage['status'],
+          }]
+        })
       }
     }
     if (activeId.value && !conversations.value.some(item => item.id === activeId.value)) activeId.value = null

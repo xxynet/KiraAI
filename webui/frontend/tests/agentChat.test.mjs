@@ -155,28 +155,36 @@ test('tool-only messages retain stable cards, complete errors and attachment dis
   const { store } = setup()
   const snapshot = { ...info, preset_id: null, messages: [
     { role: 'user', content: [{ type: 'text', text: 'internal path' }], _extra: { llm_message_id: 'input', display_text: '', attachments: [{ type: 'file', name: 'note.txt' }] } },
-    { role: 'assistant', content: '', _extra: { llm_message_id: 'tools', tool_activity: [{ id: 'call', name: 'read_file', arguments: '{}', status: 'running' }] } },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'call', function: { name: 'read_file', arguments: '{}' } }], _extra: { llm_message_id: 'tools', tool_status: { call: 'running' } } },
   ] }
   store.receive({ agents: [info], conversation: snapshot })
   store.activeId = info.id
   assert.equal(store.active.messages[0].text, '')
   assert.equal(store.active.messages[0].attachments[0].name, 'note.txt')
   assert.equal(store.active.messages[1].tools[0].status, 'running')
-  snapshot.messages[1]._extra.tool_activity[0] = { id: 'call', name: 'read_file', arguments: '{}', status: 'error', result: 'Full error details' }
+  snapshot.messages[1]._extra.tool_status.call = 'error'
+  snapshot.messages.push({ role: 'tool', tool_call_id: 'call', content: 'Full error details', _extra: { llm_message_id: 'result' } })
   store.receive({ agents: [info], conversation: snapshot })
   assert.equal(store.active.messages.length, 2)
   assert.equal(store.active.messages[1].tools[0].id, 'call')
+  assert.equal(store.active.messages[1].tools[0].name, 'read_file')
+  assert.equal(store.active.messages[1].tools[0].arguments, '{}')
+  assert.equal(store.active.messages[1].tools[0].status, 'error')
   assert.equal(store.active.messages[1].tools[0].result, 'Full error details')
 })
 
-test('existing tool messages without activity metadata reconstruct cards from call IDs', () => {
+test('tool cards pair original calls and results by call ID when status is absent', () => {
   const { store } = setup()
   store.receive({ agents: [info], conversation: { ...info, preset_id: null, messages: [
     { role: 'assistant', content: '', tool_calls: [{ id: 'old-call', function: { name: 'record', arguments: '{}' } }], _extra: { llm_message_id: 'assistant' } },
     { role: 'tool', tool_call_id: 'old-call', content: 'recorded', _extra: { llm_message_id: 'result' } },
+    { role: 'user', content: 'Again', _extra: { llm_message_id: 'followup' } },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'old-call', function: { name: 'record', arguments: '{}' } }], _extra: { llm_message_id: 'next-assistant', tool_status: { 'old-call': 'complete' } } },
+    { role: 'tool', tool_call_id: 'old-call', content: 'new result', _extra: { llm_message_id: 'next-result' } },
   ] } })
   store.activeId = info.id
-  assert.equal(store.active.messages.length, 1)
+  assert.equal(store.active.messages.length, 3)
   assert.equal(store.active.messages[0].tools[0].status, 'complete')
   assert.equal(store.active.messages[0].tools[0].result, 'recorded')
+  assert.equal(store.active.messages[2].tools[0].result, 'new result')
 })

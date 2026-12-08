@@ -123,6 +123,42 @@ async def test_live_snapshots_stable_ids_queued_user_input_and_agent_notificatio
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("memory_limit", [1, 10])
+async def test_followup_preserves_message_order_during_and_after_reply(web_agents, memory_limit):
+    _, manager, sessions, scope, _, model = web_agents
+    sessions.kira_config["bot_config"]["bot"]["max_memory_length"] = memory_limit
+    arrived, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def stream(request):
+        nonlocal calls
+        calls += 1
+        yield LLMStreamChunk(delta_text=f"Reply {calls}")
+        if calls == 2:
+            arrived.set()
+            await release.wait()
+        yield LLMStreamChunk(is_final=True)
+
+    model.chat_stream = stream
+    info = await manager.spawn("First", parent_id=scope.internal_id, source="user")
+    await manager.wait(info["id"], timeout=2)
+    first = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    await manager.followup(info["id"], "Second", caller_id=scope.internal_id, source="user")
+    await asyncio.wait_for(arrived.wait(), 2)
+    live = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    assert [message["content"] for message in live["messages"]] == ["First", "Reply 1", "Second", "Reply 2"]
+    assert live["messages"][:2] == first["messages"]
+    release.set()
+    await manager.wait(info["id"], timeout=2)
+    complete = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    expected = ["Second", "Reply 2"] if memory_limit == 1 else ["First", "Reply 1", "Second", "Reply 2"]
+    assert [message["content"] for message in complete["messages"]] == expected
+    assert complete["messages"][-1]["_extra"]["llm_message_id"] == live["messages"][-1]["_extra"]["llm_message_id"]
+    manager._agents.clear()
+    assert await manager.conversation(info["id"], caller_id=scope.internal_id) == complete
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("fail", [False, True])
 async def test_partial_output_survives_stop_or_stream_read_error(web_agents, fail):
     _, manager, _, scope, _, model = web_agents
@@ -447,11 +483,11 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
     await asyncio.wait_for(entered.wait(), 2)
     live = await manager.conversation(info["id"], caller_id=scope.internal_id)
     partial = live["messages"][-1]
-    activity = partial["_extra"]["tool_activity"]
-    assert [(call["id"], call["status"]) for call in activity] == [
-        ("first-call", "running"),
-        ("second-call", "pending"),
-    ]
+    assert partial["_extra"]["tool_status"] == {
+        "first-call": "running", "second-call": "pending",
+    }
+    assert [call["id"] for call in partial["tool_calls"]] == ["first-call", "second-call"]
+    assert "tool_activity" not in partial["_extra"]
     if stop:
         await manager.interrupt(info["id"], caller_id=scope.internal_id)
     release.set()
@@ -463,12 +499,15 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
         message for message in snapshot["messages"] if message["role"] == "assistant"
     )
     assert assistant["_extra"]["llm_message_id"] == partial["_extra"]["llm_message_id"]
-    activity = assistant["_extra"]["tool_activity"]
-    assert activity[0]["status"] == "complete"
-    assert activity[0]["result"] == "First result"
-    assert activity[1]["status"] == ("stopped" if stop else "error")
+    assert assistant["_extra"]["tool_status"] == {
+        "first-call": "complete", "second-call": "stopped" if stop else "error",
+    }
+    assert assistant["tool_calls"] == partial["tool_calls"]
+    assert "tool_activity" not in assistant["_extra"]
+    results = {message["tool_call_id"]: message["content"] for message in snapshot["messages"] if message["role"] == "tool"}
+    assert results["first-call"] == "First result"
     if not stop:
-        assert "not implemented" in activity[1]["result"]
+        assert "not implemented" in results["second-call"]
     assert len(
         [message for message in snapshot["messages"] if message["role"] == "tool"]
     ) == (1 if stop else 2)
@@ -476,7 +515,76 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
     assert (
         await manager.conversation(info["id"], caller_id=scope.internal_id) == snapshot
     )
+    if stop:
+        requests = []
+
+        async def resumed(request):
+            requests.append(request)
+            yield LLMStreamChunk(delta_text="Resumed", is_final=True)
+
+        model.chat_stream = resumed
+        await manager.followup(info["id"], "Continue", caller_id=scope.internal_id, source="user", tools=ToolSet([tool]))
+        await manager.wait(info["id"], timeout=2)
+        prior = next(message for message in requests[0].messages if message.role == "assistant" and message.tool_calls)
+        assert [call["id"] for call in prior.tool_calls] == ["first-call"]
+        saved = await manager.conversation(info["id"], caller_id=scope.internal_id)
+        original = next(message for message in saved["messages"] if message["_extra"]["llm_message_id"] == assistant["_extra"]["llm_message_id"])
+        assert original["tool_calls"] == partial["tool_calls"]
     manager.event_bus.publish.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_tool_results_are_visible_before_batch_finishes_and_survive_cancel(web_agents, cancel):
+    _, manager, _, scope, _, model = web_agents
+    entered, release = asyncio.Event(), asyncio.Event()
+    tool = RecordingTool()
+    invocations = 0
+    requests = 0
+
+    async def execute(event):
+        nonlocal invocations
+        invocations += 1
+        if invocations == 2:
+            entered.set()
+            await release.wait()
+        return f"Result {invocations}"
+
+    async def stream(request):
+        nonlocal requests
+        requests += 1
+        if requests == 1:
+            yield LLMStreamChunk(tool_calls_delta=[
+                {"id": identity, "type": "function", "function": {"name": "record", "arguments": "{}"}}
+                for identity in ("first", "second")
+            ], is_final=True)
+        else:
+            yield LLMStreamChunk(delta_text="Done", is_final=True)
+
+    tool.execute = execute
+    model.chat_stream = stream
+    info = await manager.spawn("Run both", parent_id=scope.internal_id, source="user", parent_tools=ToolSet([tool]))
+    await asyncio.wait_for(entered.wait(), 2)
+    live = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    assistant = next(message for message in live["messages"] if message["role"] == "assistant")
+    assert assistant["_extra"]["tool_status"] == {"first": "complete", "second": "running"}
+    assert [call["id"] for call in assistant["tool_calls"]] == ["first", "second"]
+    results = [message for message in live["messages"] if message["role"] == "tool"]
+    assert [(message["tool_call_id"], message["content"]) for message in results] == [("first", "Result 1")]
+    if cancel:
+        await manager.shutdown(timeout=0)
+    else:
+        release.set()
+        await manager.wait(info["id"], timeout=2)
+    complete = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    saved = next(message for message in complete["messages"] if message["role"] == "assistant")
+    assert saved["_extra"]["tool_status"] == {"first": "complete", "second": "stopped" if cancel else "complete"}
+    assert saved["tool_calls"] == assistant["tool_calls"]
+    assert "tool_activity" not in saved["_extra"]
+    results = [message for message in complete["messages"] if message["role"] == "tool"]
+    assert [message["content"] for message in results] == (["Result 1"] if cancel else ["Result 1", "Result 2"])
+    manager._agents.clear()
+    assert await manager.conversation(info["id"], caller_id=scope.internal_id) == complete
 
 
 @pytest.mark.anyio

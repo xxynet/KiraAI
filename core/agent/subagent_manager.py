@@ -22,7 +22,13 @@ from core.config import DEFAULT_CONFIG, KiraConfig
 from core.event_bus import EventBus
 from core.logging_manager import get_logger
 from core.persona.persona_manager import PersonaManager
-from core.provider import LLMModelClient, LLMRequest, ModelType, ProviderManager
+from core.provider import (
+    LLMModelClient,
+    LLMRequest,
+    LLMResponse,
+    ModelType,
+    ProviderManager,
+)
 from core.utils.media_refs import MEDIA_REF_TYPE
 from core.utils.path_utils import get_data_path
 
@@ -68,6 +74,7 @@ class _Agent:
     turn: int = 0
     pending: dict[str, OpenAIMessage] = field(default_factory=dict)
     partial: OpenAIMessage | None = None
+    tool_response: LLMResponse | None = None
     partial_step: int = 0
 
 
@@ -506,6 +513,7 @@ class SubAgentManager:
                 ctx.event.source_session = current_scope
             agent.status = "running"
             agent.partial = None
+            agent.tool_response = None
             agent.partial_step = 0
             agent.step = None
             agent.result = ""
@@ -555,9 +563,7 @@ class SubAgentManager:
             agent.partial.reasoning_content += item.chunk.delta_reasoning
             self._changed()
 
-        async def response_received(response) -> None:
-            if not response.tool_calls:
-                return
+        async def tool_updated(response, call_id, status) -> None:
             if agent.partial is None:
                 agent.partial = OpenAIMessage(
                     role="assistant",
@@ -566,37 +572,28 @@ class SubAgentManager:
                 )
                 agent.partial.extra["subagent_turn"] = agent.turn
                 agent.partial.to_memory_dict()
+            agent.partial.tool_calls = response.tool_calls
             agent.partial.extra["status"] = "complete"
-            agent.partial.extra["tool_activity"] = [
-                {
-                    "id": call["id"],
-                    "name": call.get("function", {}).get("name", ""),
-                    "arguments": call.get("function", {}).get("arguments", ""),
-                    "status": "pending",
-                }
-                for call in response.tool_calls
-            ]
-            self._changed()
-
-        async def tool_updated(update) -> None:
-            if agent.partial is None:
-                return
-            for call in agent.partial.extra.get("tool_activity", []):
-                if call["id"] == update["id"]:
-                    call.update(update)
-                    break
+            statuses = agent.partial.extra.setdefault(
+                "tool_status", {call["id"]: "pending" for call in response.tool_calls}
+            )
+            if call_id is not None:
+                statuses[call_id] = status
+            agent.tool_response = response
             self._changed()
 
         def settle_partial(message) -> None:
             message.extra["llm_message_id"] = agent.partial.extra["llm_message_id"]
-            if activity := agent.partial.extra.get("tool_activity"):
-                for call in activity:
-                    if call["status"] in {"pending", "running"}:
-                        call["status"] = (
+            if statuses := agent.partial.extra.get("tool_status"):
+                for call_id, status in statuses.items():
+                    if status in {"pending", "running"}:
+                        statuses[call_id] = (
                             "error" if agent.status == "error" else "stopped"
                         )
-                message.extra["tool_activity"] = activity
+                message.tool_calls = agent.partial.tool_calls
+                message.extra["tool_status"] = statuses
             agent.partial = None
+            agent.tool_response = None
 
         async def result(step: AgentStepResult) -> None:
             if step.assistant_message is not None and agent.partial is not None:
@@ -645,9 +642,7 @@ class SubAgentManager:
             else:
                 agent.status = "done"
             if agent.partial is not None:
-                calls = {
-                    call["id"] for call in agent.partial.extra.get("tool_activity", [])
-                }
+                calls = {call["id"] for call in agent.partial.tool_calls or []}
                 committed = next(
                     (
                         message
@@ -663,11 +658,19 @@ class SubAgentManager:
                     settle_partial(committed)
                 else:
                     partial = agent.partial
+                    tool_results = (
+                        [
+                            OpenAIMessage(**item)
+                            for item in agent.tool_response.tool_results
+                        ]
+                        if agent.tool_response is not None
+                        else []
+                    )
                     partial.extra["status"] = (
                         "error" if agent.status == "error" else "stopped"
                     )
                     settle_partial(partial)
-                    context.append_messages(partial)
+                    context.append_messages(partial, *tool_results)
             for message in context.new_messages:
                 agent.pending.pop(message.extra.get("llm_message_id"), None)
             metadata = dict(agent.session.data["subagent"])
@@ -739,9 +742,6 @@ class SubAgentManager:
                 config=agent.config,
                 persona_manager=self.persona_manager,
                 skills_manager=self.skills_manager,
-                on_response=response_received
-                if scope.sid == "webchat:dm:admin"
-                else None,
             ),
             semaphore=self._semaphore_for(agent.session.parent_id),
             on_turn_start=begin,
@@ -849,7 +849,9 @@ class SubAgentManager:
             "title": session.session_title,
             "permission_sid": state.get("scope_sid"),
             "status": agent.status if agent else state.get("status", "done"),
-            "step_index": (agent.step.step_index if agent.step else 0)
+            "step_index": max(
+                agent.partial_step, agent.step.step_index if agent.step else 0
+            )
             if agent
             else state.get("step_index", 0),
             "turn": agent.turn if agent else state.get("turn", 0),
@@ -889,9 +891,14 @@ class SubAgentManager:
         agent = self._agents.get(session.internal_id)
         messages = [OpenAIMessage(**item) for item in session.flatten_content()]
         if agent is not None:
-            messages.extend(agent.executor.context.messages)
+            messages.extend(agent.executor.context.new_messages)
             if agent.partial is not None:
                 messages.append(agent.partial)
+                if agent.tool_response is not None:
+                    messages.extend(
+                        OpenAIMessage(**item)
+                        for item in agent.tool_response.tool_results
+                    )
             included = {message.extra.get("llm_message_id") for message in messages}
             messages.extend(
                 message
@@ -906,7 +913,6 @@ class SubAgentManager:
                 not message.content
                 and not message.reasoning_content
                 and not message.tool_calls
-                and not message.extra.get("tool_activity")
                 and message.role != "tool"
             ):
                 continue

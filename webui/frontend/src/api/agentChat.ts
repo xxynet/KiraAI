@@ -26,7 +26,7 @@ export interface AgentSnapshot extends AgentInfo {
     tool_call_id?: string
     tool_calls?: { id: string; function: { name: string; arguments: string } }[]
     reasoning_content?: string
-    _extra: { llm_message_id: string; status?: string; attachments?: MessageElement[]; display_text?: string; tool_activity?: AgentToolCall[]; subagent_input?: { source: 'agent' | 'user' } }
+    _extra: { llm_message_id: string; status?: string; attachments?: MessageElement[]; display_text?: string; tool_status?: Record<string, AgentToolCall['status']>; subagent_input?: { source: 'agent' | 'user' } }
   }[]
 }
 export interface AgentUpdate { agents: AgentInfo[]; conversation: AgentSnapshot | null }

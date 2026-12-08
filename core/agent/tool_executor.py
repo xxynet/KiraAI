@@ -32,7 +32,7 @@ class ToolExecutor:
         config: ToolExecutionConfig,
         on_tool_call: Callable[[ToolCallContext], Awaitable[None]] | None = None,
         on_tool_result: Callable[[ToolResult], Awaitable[bool]] | None = None,
-        on_tool_update: Callable[[dict], Awaitable[None]] | None = None,
+        on_tool_update: Callable[[str, str], Awaitable[None]] | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         """Execute an explicit tool set without a registry, events, or shared config.
@@ -52,14 +52,8 @@ class ToolExecutor:
                 return
             tool_call_id = tool_call.get("id")
             name = tool_call.get("function", {}).get("name")
-            update = {
-                "id": tool_call_id,
-                "name": name,
-                "arguments": tool_call.get("function", {}).get("arguments"),
-                "status": "running",
-            }
             if on_tool_update is not None:
-                await on_tool_update(update.copy())
+                await on_tool_update(tool_call_id, "running")
             failed = False
 
             # Exceeds the tool call limit for this model response
@@ -77,13 +71,7 @@ class ToolExecutor:
                     }
                 )
                 if on_tool_update is not None:
-                    await on_tool_update(
-                        dict(
-                            update,
-                            status="skipped",
-                            result=resp.tool_results[-1]["content"],
-                        )
-                    )
+                    await on_tool_update(tool_call_id, "skipped")
                 continue
 
             raw_args = tool_call.get("function", {}).get("arguments")
@@ -162,8 +150,4 @@ class ToolExecutor:
                 }
             )
             if on_tool_update is not None:
-                await on_tool_update(
-                    dict(
-                        update, status="error" if failed else "complete", result=content
-                    )
-                )
+                await on_tool_update(tool_call_id, "error" if failed else "complete")
