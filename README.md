@@ -25,8 +25,6 @@ KiraAI is a modular, multi-platform project for bringing AI characters to life. 
 - **Subagent collaboration**: The main agent delegates tasks as needed to subagents with different personas, tools, and skills, coordinating their work to handle complex tasks.
 - **WebChat agent conversations**: Chat directly with subagents, send images and files, and follow streamed replies and tool calls alongside the main conversation.
 
-In the WebUI, open **WebChat** and create an agent conversation by entering a title and choosing an enabled subagent preset. Switch between the main chat and agent conversations in the conversation list. Each agent conversation supports follow-up messages, image and file attachments (up to 10 files and 20 MB total per message), expandable tool arguments and results, stopping a running turn, and deleting the conversation. Deletion removes archived attachments once no other conversation references them; files copied into the shared workspace remain available.
-
 ## 📷 ScreenShots
 
 ![alt text](screenshots/webui-light-en.png)
