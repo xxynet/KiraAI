@@ -499,7 +499,8 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
     assert "tool_activity" not in partial["_extra"]
     if stop:
         await manager.interrupt(info["id"], caller_id=scope.internal_id)
-    release.set()
+    else:
+        release.set()
     assert (await manager.wait(info["id"], timeout=2))["status"] == (
         "stopped" if stop else "done"
     )
@@ -509,17 +510,20 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
     )
     assert assistant["_extra"]["llm_message_id"] == partial["_extra"]["llm_message_id"]
     assert assistant["_extra"]["tool_status"] == {
-        "first-call": "complete", "second-call": "stopped" if stop else "error",
+        "first-call": "stopped" if stop else "complete", "second-call": "stopped" if stop else "error",
     }
     assert assistant["tool_calls"] == partial["tool_calls"]
     assert "tool_activity" not in assistant["_extra"]
     results = {message["tool_call_id"]: message["content"] for message in snapshot["messages"] if message["role"] == "tool"}
-    assert results["first-call"] == "First result"
-    if not stop:
+    if stop:
+        assert results["first-call"].startswith("aborted by user after ")
+        assert results["second-call"] == "aborted by user before execution"
+    else:
+        assert results["first-call"] == "First result"
         assert "not implemented" in results["second-call"]
     assert len(
         [message for message in snapshot["messages"] if message["role"] == "tool"]
-    ) == (1 if stop else 2)
+    ) == 2
     manager._agents.clear()
     assert (
         await manager.conversation(info["id"], caller_id=scope.internal_id) == snapshot
@@ -535,7 +539,7 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
         await manager.followup(info["id"], "Continue", caller_id=scope.internal_id, source="user", tools=ToolSet([tool]))
         await manager.wait(info["id"], timeout=2)
         prior = next(message for message in requests[0].messages if message.role == "assistant" and message.tool_calls)
-        assert [call["id"] for call in prior.tool_calls] == ["first-call"]
+        assert [call["id"] for call in prior.tool_calls] == ["first-call", "second-call"]
         saved = await manager.conversation(info["id"], caller_id=scope.internal_id)
         original = next(message for message in saved["messages"] if message["_extra"]["llm_message_id"] == assistant["_extra"]["llm_message_id"])
         assert original["tool_calls"] == partial["tool_calls"]
@@ -591,13 +595,20 @@ async def test_tool_results_are_visible_before_batch_finishes_and_survive_cancel
     assert saved["tool_calls"] == assistant["tool_calls"]
     assert "tool_activity" not in saved["_extra"]
     results = [message for message in complete["messages"] if message["role"] == "tool"]
-    assert [message["content"] for message in results] == (["Result 1"] if cancel else ["Result 1", "Result 2"])
+    assert results[0]["content"] == "Result 1"
+    assert len(results) == 2
+    if cancel:
+        assert results[1]["content"].startswith("aborted by user after ")
+        assert results[1]["content"].endswith("s")
+    else:
+        assert results[1]["content"] == "Result 2"
     manager._agents.clear()
     assert await manager.conversation(info["id"], caller_id=scope.internal_id) == complete
 
 
 @pytest.mark.anyio
-async def test_agent_attachment_workspace_names_and_deletion(web_agents, tmp_path, monkeypatch):
+@pytest.mark.parametrize("lexical_data_root", [False, True])
+async def test_agent_attachment_workspace_names_and_deletion(web_agents, tmp_path, monkeypatch, lexical_data_root):
     from core.chat import message_elements, message_history
     from core.event_bus import EventBus
     from core.utils import media_refs
@@ -606,6 +617,10 @@ async def test_agent_attachment_workspace_names_and_deletion(web_agents, tmp_pat
 
     for module in (message_elements, message_history, media_refs, route_module):
         monkeypatch.setattr(module, "get_data_path", lambda: tmp_path)
+    if lexical_data_root:
+        nested = tmp_path / "nested"
+        nested.mkdir()
+        monkeypatch.setattr(route_module, "get_data_path", lambda: nested / "..")
     routes, manager, sessions, scope, preset, _ = web_agents
     bus = EventBus(Mock(), asyncio.Queue())
     sessions.event_bus = bus
@@ -669,3 +684,122 @@ async def test_agent_attachment_workspace_names_and_deletion(web_agents, tmp_pat
         assert (await client.delete(f"/api/webchat/agents/{second}")).status_code == 200
         await dispatch()
         assert not shared.exists()
+
+
+@pytest.mark.anyio
+async def test_stop_during_first_tool_approval_preserves_one_assistant_and_aborted_results(web_agents, monkeypatch):
+    _, manager, _, scope, _, model = web_agents
+    entered = asyncio.Event()
+    clock = [10.0]
+    monkeypatch.setattr("core.agent.subagent_executor.perf_counter", lambda: clock[0])
+    tool = RecordingTool()
+
+    async def stream(request):
+        yield LLMStreamChunk(delta_text="Checking first", tool_calls_delta=[
+            {"id": identity, "type": "function", "function": {"name": "record", "arguments": "{}"}}
+            for identity in ("first", "second")
+        ], is_final=True)
+
+    async def approval(call_ctx):
+        entered.set()
+        await asyncio.Event().wait()
+
+    model.chat_stream = stream
+    info = await manager.spawn(None, permission_session=scope, parent_tools=ToolSet([tool]))
+    agent = manager._agents[info["id"]]
+    monkeypatch.setattr(agent.executor.hooks, "on_tool_call", approval)
+    await manager.followup(info["id"], "Check", caller_id=scope.internal_id, source="user", tools=ToolSet([tool]))
+    await asyncio.wait_for(entered.wait(), 2)
+    clock[0] = 18.5
+    await manager.interrupt(info["id"], caller_id=scope.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    snapshot = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    assistants = [message for message in snapshot["messages"] if message["role"] == "assistant"]
+    assert len(assistants) == 1
+    assert assistants[0]["content"] == "Checking first"
+    assert [call["id"] for call in assistants[0]["tool_calls"]] == ["first", "second"]
+    assert assistants[0]["_extra"]["tool_status"] == {"first": "stopped", "second": "stopped"}
+    results = [message for message in snapshot["messages"] if message["role"] == "tool"]
+    assert results[0]["content"] == "aborted by user after 8.5s"
+    assert results[1]["content"] == "aborted by user before execution"
+    assert not tool.events
+
+
+@pytest.mark.anyio
+async def test_old_task_callback_leaves_new_task_state_untouched(web_agents):
+    _, manager, _, _, _, _ = web_agents
+    loop = asyncio.get_running_loop()
+    old, new = loop.create_future(), loop.create_future()
+    agent = SimpleNamespace(task=None, pending={"new-input": "keep"}, status="running", error="")
+    manager._track(agent, old)
+    callback = old._callbacks[0][0]
+    manager._track(agent, new)
+    callback(old)
+    assert agent.pending == {"new-input": "keep"}
+    assert agent.status == "running"
+    old.set_result(None)
+    new.set_result(None)
+    await asyncio.sleep(0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_events_recovers_only_missing_selected_session(web_agents, monkeypatch, deleted):
+    routes, manager, sessions, scope, _, _ = web_agents
+    info = await manager.spawn(None, permission_session=scope)
+    original = manager.conversation
+
+    async def conversation(*args, **kwargs):
+        if deleted:
+            await sessions.delete_session(info["sid"])
+            return await original(*args, **kwargs)
+        raise ValueError("unrelated failure")
+
+    monkeypatch.setattr(manager, "conversation", conversation)
+    response = await routes.events(Mock(is_disconnected=AsyncMock(return_value=False)), info["id"])
+    try:
+        if deleted:
+            data = json.loads((await anext(response.body_iterator)).removeprefix("data: "))
+            assert data == {"agents": [], "conversation": None}
+        else:
+            with pytest.raises(ValueError, match="unrelated failure"):
+                await anext(response.body_iterator)
+    finally:
+        await response.body_iterator.aclose()
+
+
+@pytest.mark.anyio
+async def test_cancelled_tool_batch_relocates_completed_image_result(web_agents):
+    from core.agent.tool import ToolResult
+
+    _, manager, _, scope, _, model = web_agents
+    entered = asyncio.Event()
+    tool = RecordingTool()
+    count = 0
+
+    async def execute(event):
+        nonlocal count
+        count += 1
+        if count == 1:
+            return ToolResult("Image ready", media_refs=[{"type": "kira_image_ref", "path": "session_media/archive/" + "a" * 64, "mime_type": "image/png"}])
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def stream(request):
+        yield LLMStreamChunk(tool_calls_delta=[
+            {"id": identity, "type": "function", "function": {"name": "record", "arguments": "{}"}}
+            for identity in ("first", "second")
+        ], is_final=True)
+
+    tool.execute = execute
+    model.chat_stream = stream
+    info = await manager.spawn("Inspect", parent_id=scope.internal_id, parent_tools=ToolSet([tool]), source="user")
+    await asyncio.wait_for(entered.wait(), 2)
+    await manager.shutdown(timeout=0)
+    snapshot = await manager.conversation(info["id"], caller_id=scope.internal_id)
+    results = [message for message in snapshot["messages"] if message["role"] == "tool"]
+    assert len(results) == 2
+    assert all(isinstance(message["content"], str) for message in results)
+    image_message = snapshot["messages"][-1]
+    assert image_message["role"] == "user"
+    assert any(part["type"] == "kira_image_ref" for part in image_message["content"])

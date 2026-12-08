@@ -35,7 +35,7 @@ function setup(saved = null) {
       throw new Error(`Unexpected dependency: ${id}`)
     },
   })
-  return { store: exports.useAgentChatStore(), writes, calls, revoked, fail: () => { failure = true } }
+  return { api, store: exports.useAgentChatStore(), writes, calls, revoked, fail: () => { failure = true } }
 }
 const info = { id: 'child', title: 'Delegated task', status: 'running', result: '', error: '' }
 function update(text, status = 'streaming') {
@@ -187,4 +187,38 @@ test('tool cards pair original calls and results by call ID when status is absen
   assert.equal(store.active.messages[0].tools[0].status, 'complete')
   assert.equal(store.active.messages[0].tools[0].result, 'recorded')
   assert.equal(store.active.messages[2].tools[0].result, 'new result')
+})
+
+
+test('snapshots recover subscription without clearing a failed send', async () => {
+  const { store, fail } = setup()
+  store.receive(update('Answer'))
+  store.activeId = 'child'
+  store.active.draft = 'Retry me'
+  fail()
+  await store.sendMessage()
+  store.receive(update('More output'))
+  assert.equal(store.connected, true)
+  assert.equal(store.error, 'offline')
+  assert.equal(store.active.draft, 'Retry me')
+})
+
+test('create response merges an SSE-discovered conversation and preserves its draft and attachments', async () => {
+  const { store, api } = setup()
+  let resolveCreate
+  api.createAgent = () => new Promise(resolve => { resolveCreate = resolve })
+  const creating = store.create('Chat', 'preset')
+  store.receive({ agents: [info], conversation: null })
+  store.activeId = info.id
+  store.active.draft = 'Typed during creation'
+  const attachment = { id: 'attachment', preview: '' }
+  store.active.attachments.push(attachment)
+  resolveCreate({ data: info })
+  await creating
+  assert.equal(store.conversations.length, 1)
+  assert.equal(store.active.draft, 'Typed during creation')
+  assert.equal(store.active.attachments[0].id, 'attachment')
+  store.receive({ agents: [info], conversation: null })
+  assert.equal(store.active.draft, 'Typed during creation')
+  assert.equal(store.active.attachments.length, 1)
 })

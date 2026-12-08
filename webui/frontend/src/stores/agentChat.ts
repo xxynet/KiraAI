@@ -36,7 +36,9 @@ export const useAgentChatStore = defineStore('agentChat', () => {
   const conversations = ref<AgentConversation[]>([])
   const activeId = ref<string | null>(null)
   const storageError = ref(false)
-  const error = ref('')
+  const requestError = ref('')
+  const subscriptionError = ref('')
+  const error = computed(() => requestError.value || subscriptionError.value)
   const connected = ref(false)
   const busy = ref(false)
   let drafts: Record<string, string> = {}
@@ -54,9 +56,10 @@ export const useAgentChatStore = defineStore('agentChat', () => {
     catch (cause) { storageError.value = true; console.error('Failed to save Agent input drafts:', cause) }
   })
 
-  function report(cause: unknown) {
+  function report(cause: unknown, subscription = false) {
     const detail = (cause as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
-    error.value = typeof detail === 'string' ? detail : cause instanceof Error ? cause.message : String(cause)
+    const target = subscription ? subscriptionError : requestError
+    target.value = typeof detail === 'string' ? detail : cause instanceof Error ? cause.message : String(cause)
     console.error('Agent conversation request failed:', cause)
   }
   function receive(update: AgentUpdate) {
@@ -98,16 +101,18 @@ export const useAgentChatStore = defineStore('agentChat', () => {
     if (activeId.value && !conversations.value.some(item => item.id === activeId.value)) activeId.value = null
     existing.forEach((item, id) => { if (!conversations.value.some(current => current.id === id)) item.attachments.forEach(disposeAttachment) })
     connected.value = true
-    error.value = ''
+    subscriptionError.value = ''
   }
   async function create(title: string, presetId: string) {
     if (busy.value) return false
     busy.value = true
     try {
       const { data } = await createAgent(title.trim(), presetId)
-      conversations.value.unshift({ ...data, presetId, draft: '', attachments: [], messages: [] })
+      const existing = conversations.value.find(item => item.id === data.id)
+      if (existing) Object.assign(existing, data, { presetId })
+      else conversations.value.unshift({ ...data, presetId, draft: '', attachments: [], messages: [] })
       activeId.value = data.id
-      error.value = ''
+      requestError.value = ''
       return true
     } catch (cause) { report(cause); return false }
     finally { busy.value = false }
@@ -119,7 +124,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
       conversations.value = conversations.value.filter(item => item.id !== id)
       delete drafts[id]
       if (activeId.value === id) activeId.value = null
-      error.value = ''
+      requestError.value = ''
     } catch (cause) { report(cause) }
   }
   function disposeAttachment(item: DraftAttachment) {
@@ -148,12 +153,12 @@ export const useAgentChatStore = defineStore('agentChat', () => {
       if (current?.draft === draft) current.draft = ''
       if (current) current.attachments = current.attachments.filter(item => !attachments.some(sent => sent.id === item.id))
       attachments.forEach(disposeAttachment)
-      error.value = ''
+      requestError.value = ''
     } catch (cause) { report(cause) }
     finally { busy.value = false }
   }
   async function interrupt(id: string) {
-    try { await interruptAgent(id); error.value = '' }
+    try { await interruptAgent(id); requestError.value = '' }
     catch (cause) { report(cause) }
   }
   let controller: AbortController | null = null
@@ -178,7 +183,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
       } catch (cause) {
         if (generation !== current) return
         connected.value = false
-        report(cause)
+        report(cause, true)
         retry = setTimeout(attempt, 2000)
       }
     }

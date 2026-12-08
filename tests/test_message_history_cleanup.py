@@ -521,7 +521,7 @@ async def test_agent_media_deletion_ignores_paths_outside_archive(history, tmp_p
 
 
 @pytest.mark.anyio
-async def test_cancelled_agent_upload_finishes_archival_before_session_media_deletion(history, session_events, monkeypatch, tmp_path):
+async def test_cancelled_agent_upload_finishes_archival_before_session_media_deletion(history, session_events, monkeypatch, tmp_path, cleaner):
     from tests.image_samples import PNG_DATA_URL
 
     session = await history.session_manager.create_subagent_session()
@@ -555,8 +555,13 @@ async def test_cancelled_agent_upload_finishes_archival_before_session_media_del
         with pytest.raises(asyncio.CancelledError):
             await writer
         await asyncio.wait_for(deletion, 3)
-    assert archived and not (tmp_path / archived[0]).exists()
+    assert archived and (tmp_path / archived[0]).exists()
+    assert not history._uploaded_media.get(session.sid)
+    assert archived[0] not in await history.retained_archive_media()
     assert not history._archive_tasks
+    result = await cleaner.cleanup_once(settings(enabled=True))
+    assert result["deleted_files"] == 1
+    assert not (tmp_path / archived[0]).exists()
 
 
 @pytest.mark.anyio
@@ -615,3 +620,33 @@ async def test_stop_does_not_hide_cleanup_failure(monkeypatch):
     await asyncio.gather(cleaner._task, return_exceptions=True)
     with pytest.raises(RuntimeError, match="cleanup worker failed"):
         await cleaner.stop()
+
+
+@pytest.mark.anyio
+async def test_cancelled_upload_preserves_existing_pins_without_adding_new_ones(history, monkeypatch):
+    session = await history.session_manager.get_session(SID, ensure_session=True)
+    existing = "session_media/archive/" + "a" * 64
+    abandoned = "session_media/archive/" + "b" * 64
+    history._uploaded_media[session.sid] = {existing}
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def serialize(chain):
+        entered.set()
+        await release.wait()
+        return [{"type": "image", "file_type": "archive", "file": path} for path in (existing, abandoned)]
+
+    monkeypatch.setattr("core.chat.message_history.serialize_message_chain", serialize)
+
+    async def upload():
+        async with history.attachment_upload(session.sid, MessageChain()):
+            pytest.fail("Cancelled upload must not submit")
+
+    task = asyncio.create_task(upload())
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert history._uploaded_media[session.sid] == {existing}

@@ -5,6 +5,7 @@ import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from core.persona.persona_manager import PersonaManager
@@ -231,21 +232,66 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
     ) -> None:
         """Attach subagent presentation updates to the shared tool execution."""
 
+        started: dict[str, float] = {}
+
         async def updated(call_id: str, status: str) -> None:
+            if status == "running":
+                started[call_id] = perf_counter()
             if self.on_tool_update is not None:
                 await self.on_tool_update(response, call_id, status)
 
         if self.on_tool_update is not None:
             await self.on_tool_update(response, None, None)
-        await self.tool_executor.execute_tools(
-            response,
-            tool_set=run_state.request.tool_set,
-            config=run_state.config.tool_config,
-            on_tool_call=partial(self._await_tool_call_hook, ctx, run_state),
-            on_tool_result=partial(self.hooks.on_tool_result, ctx),
-            on_tool_update=updated if self.on_tool_update is not None else None,
-            should_stop=run_state.abort_requested.is_set,
+        execution = asyncio.create_task(
+            self.tool_executor.execute_tools(
+                response,
+                tool_set=run_state.request.tool_set,
+                config=run_state.config.tool_config,
+                on_tool_call=partial(self._await_tool_call_hook, ctx, run_state),
+                on_tool_result=partial(self.hooks.on_tool_result, ctx),
+                on_tool_update=updated,
+                should_stop=run_state.abort_requested.is_set,
+            )
         )
+        stopped = asyncio.create_task(run_state.abort_requested.wait())
+        cancelled = False
+        try:
+            done, _ = await asyncio.wait(
+                {execution, stopped}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stopped in done and not execution.done():
+                execution.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await execution
+            else:
+                await execution
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            execution.cancel()
+            stopped.cancel()
+            await asyncio.gather(execution, stopped, return_exceptions=True)
+            if cancelled or run_state.abort_requested.is_set():
+                answered = {item.get("tool_call_id") for item in response.tool_results}
+                for call in response.tool_calls:
+                    call_id = call["id"]
+                    if call_id in answered:
+                        continue
+                    content = (
+                        f"aborted by user after {perf_counter() - started[call_id]:.1f}s"
+                        if call_id in started
+                        else "aborted by user before execution"
+                    )
+                    response.tool_results.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "name": call["function"]["name"],
+                            "content": content,
+                        }
+                    )
+                    await updated(call_id, "stopped")
 
     async def _run_background(
         self, ctx: SubAgentExecutionContext, run_state: _AgentRunState

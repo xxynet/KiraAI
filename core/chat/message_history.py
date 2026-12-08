@@ -424,10 +424,7 @@ class MessageHistoryService:
             try:
                 archived = await asyncio.shield(task)
             except asyncio.CancelledError:
-                archived = await task
-                self._uploaded_media.setdefault(session_id, set()).update(
-                    collect_archive_media_paths(archived)
-                )
+                await task
                 raise
             self._uploaded_media.setdefault(session_id, set()).update(
                 collect_archive_media_paths(archived)

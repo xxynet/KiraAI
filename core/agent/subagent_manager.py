@@ -76,6 +76,7 @@ class _Agent:
     partial: OpenAIMessage | None = None
     tool_response: LLMResponse | None = None
     partial_step: int = 0
+    tool_message_start: int = 0
 
 
 class SubAgentManager:
@@ -424,6 +425,8 @@ class SubAgentManager:
         agent.task = task
 
         def finished(completed) -> None:
+            if completed is not agent.task:
+                return
             if completed.cancelled():
                 agent.status = "interrupted"
                 agent.error = "CancelledError"
@@ -565,6 +568,8 @@ class SubAgentManager:
             self._changed()
 
         async def tool_updated(response, call_id, status) -> None:
+            if call_id is None:
+                agent.tool_message_start = len(ctx.new_messages)
             if agent.partial is None:
                 agent.partial = OpenAIMessage(
                     role="assistant",
@@ -647,7 +652,9 @@ class SubAgentManager:
                 committed = next(
                     (
                         message
-                        for message in reversed(context.new_messages)
+                        for message in reversed(
+                            context.new_messages[agent.tool_message_start :]
+                        )
                         if message.role == "assistant"
                         and calls.intersection(
                             call["id"] for call in message.tool_calls or []
@@ -660,10 +667,9 @@ class SubAgentManager:
                 else:
                     partial = agent.partial
                     tool_results = (
-                        [
-                            OpenAIMessage(**item)
-                            for item in agent.tool_response.tool_results
-                        ]
+                        agent.executor._build_tool_messages(
+                            agent.tool_response.tool_results
+                        )
                         if agent.tool_response is not None
                         else []
                     )

@@ -183,7 +183,10 @@ class WebChatAgentRoutes(Routes):
                         get_workspace_root(scope.sid, data_root=get_data_path()),
                         session.internal_id,
                     )
-                    path = "data/" + cached.relative_to(get_data_path()).as_posix()
+                    path = (
+                        "data/"
+                        + cached.relative_to(get_data_path().resolve()).as_posix()
+                    )
                     label = (
                         "Image"
                         if item["type"] == "image"
@@ -263,9 +266,18 @@ class WebChatAgentRoutes(Routes):
                 agents = await self.manager.list_agents(caller_id=scope.internal_id)
                 conversation = None
                 if any(item["id"] == agent_id for item in agents):
-                    conversation = await self.manager.conversation(
-                        agent_id, caller_id=scope.internal_id
-                    )
+                    try:
+                        conversation = await self.manager.conversation(
+                            agent_id, caller_id=scope.internal_id
+                        )
+                    except ValueError as exc:
+                        if str(exc) != f"Session not found: {agent_id}":
+                            raise
+                        agents = await self.manager.list_agents(
+                            caller_id=scope.internal_id
+                        )
+                        if any(item["id"] == agent_id for item in agents):
+                            raise
                 data = json.dumps(
                     {"agents": agents, "conversation": conversation}, ensure_ascii=False
                 )
