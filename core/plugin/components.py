@@ -15,6 +15,15 @@ from .webui_theme import validate_theme_tokens
 _webui_theme_orders = count(1)
 
 
+def resolve_component_callback(instance, func: Callable) -> Callable:
+    """Bind declared class methods without replacing runtime closures."""
+    name = getattr(func, "__name__", "")
+    declared = getattr(func, "__func__", func)
+    if instance is not None and getattr(type(instance), name, None) is declared:
+        return getattr(instance, name)
+    return func
+
+
 @dataclass
 class PluginComponents:
     """Typed container for all components registered by a single plugin."""

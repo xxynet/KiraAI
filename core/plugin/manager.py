@@ -45,7 +45,7 @@ from core.utils.tool_utils import BaseTool
 
 from . import registry
 from .base import BasePlugin
-from .components import PluginComponents
+from .components import PluginComponents, resolve_component_callback
 from .handlers import event_handler_reg
 from .metadata import PluginInfo
 from .plugin_context import PluginContext
@@ -670,15 +670,6 @@ class PluginManager:
         return True
 
     @staticmethod
-    def _resolve_component_callback(instance, func: Callable) -> Callable:
-        """Bind declared class methods without replacing runtime closures."""
-        name = getattr(func, "__name__", "")
-        declared = getattr(func, "__func__", func)
-        if instance is not None and getattr(type(instance), name, None) is declared:
-            return getattr(instance, name)
-        return func
-
-    @staticmethod
     def _component_identity(kind: str, arguments: dict) -> tuple:
         keys = {
             "tool": ("name",),
@@ -761,9 +752,7 @@ class PluginManager:
         if callback is not None:
             # Runtime callbacks are already bound or are standalone functions.
             values["func" if "func" in values else "handler"] = (
-                self._resolve_component_callback(
-                    self.plugin_instances[plugin_id], callback
-                )
+                resolve_component_callback(self.plugin_instances[plugin_id], callback)
             )
         identity = self._component_identity(kind, values)
         if self._has_component(comp, kind, identity):
@@ -822,7 +811,7 @@ class PluginManager:
             identity = ("/" + identity[0].lstrip("/"),)
         elif kind == "hook" and plugin_id in self.plugin_instances:
             identity = (
-                self._resolve_component_callback(
+                resolve_component_callback(
                     self.plugin_instances[plugin_id], identity[0]
                 ),
                 identity[1],
@@ -866,7 +855,7 @@ class PluginManager:
             func = comp.tool_funcs.get(tool_name)
             if not func:
                 continue
-            bound_func = self._resolve_component_callback(plugin_instance, func)
+            bound_func = resolve_component_callback(plugin_instance, func)
             self.ctx.tool_mgr.register_tool(
                 name=tool_name,
                 description=meta.get("description", ""),
@@ -886,9 +875,7 @@ class PluginManager:
         plugin_instance = self.plugin_instances.get(plugin_id)
         for hook in comp.hooks:
             bound_handler = hook.handler
-            bound_handler = self._resolve_component_callback(
-                plugin_instance, bound_handler
-            )
+            bound_handler = resolve_component_callback(plugin_instance, bound_handler)
             hook.handler = bound_handler
             if hook not in event_handler_reg.get_handlers(hook.event_type):
                 event_handler_reg.register(hook)
@@ -906,7 +893,7 @@ class PluginManager:
             func = comp.tag_funcs.get(tag_name)
             if not func:
                 continue
-            bound_func = self._resolve_component_callback(plugin_instance, func)
+            bound_func = resolve_component_callback(plugin_instance, func)
             tag_registry.register(
                 _build_tag_inst(
                     tag_name,

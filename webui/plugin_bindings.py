@@ -14,6 +14,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import Scope
 
 from core.logging_manager import get_logger
+from core.plugin.components import resolve_component_callback
 from core.plugin.pages import PluginPage, PluginPageSource
 from core.utils.path_utils import is_within_directory
 
@@ -168,7 +169,7 @@ class PluginWebBindings:
                 inst = _mgr.get_plugin_inst(_pid)
                 if inst is None:
                     raise HTTPException(status_code=503, detail="Plugin not available")
-                callback = _mgr._resolve_component_callback(inst, _func)
+                callback = resolve_component_callback(inst, _func)
                 result = callback(**kwargs)
                 return await result if inspect.isawaitable(result) else result
 
@@ -241,7 +242,7 @@ class PluginWebBindings:
                 if route is None:
                     await ws.close(code=1011, reason="Plugin route not available")
                     return
-                callback = mgr._resolve_component_callback(inst, route["func"])
+                callback = resolve_component_callback(inst, route["func"])
                 await callback(ws)
 
             dependencies = []
@@ -304,7 +305,7 @@ class PluginWebBindings:
             logger.error(f"Plugin {plugin_id}: instance not available for {func_name}")
             return None
         try:
-            page_obj = self.manager._resolve_component_callback(inst, func)()
+            page_obj = resolve_component_callback(inst, func)()
             if asyncio.iscoroutine(page_obj) or asyncio.isfuture(page_obj):
                 logger.error(
                     f"Plugin {plugin_id}: {func_name}() is async but "
@@ -492,7 +493,7 @@ class PluginWebBindings:
                 if not func:
                     continue
                 try:
-                    result = self.manager._resolve_component_callback(inst, func)()
+                    result = resolve_component_callback(inst, func)()
                     content = str(result) if result is not None else ""
                     widgets.append(
                         OverviewWidget(
