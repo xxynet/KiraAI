@@ -62,6 +62,10 @@ export const IconSun = svgIcon(
 )
 
 // ── Actions ───────────────────────────────────────────────────────────
+export const IconFilter = svgIcon(
+  '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h18l-7 8v6l-4 2v-8L3 4Z" />',
+)
+
 export const IconSearch = svgIcon(
   '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />',
 )

@@ -71,9 +71,9 @@ class TestLogCacheManager:
 
     def test_cache_respects_max_size(self):
         mgr = LogCacheManager()
-        for i in range(120):
+        for i in range(520):
             mgr.emit(f"t{i}", "INFO", "test", f"msg{i}", "blue")
-        assert len(mgr.log_cache) == 100  # MAX_QUEUE_SIZE
+        assert len(mgr.log_cache) == 500  # MAX_QUEUE_SIZE
         assert mgr.log_cache[0]["message"] == "msg20"  # earliest evicted
 
     def test_add_remove_queue(self):

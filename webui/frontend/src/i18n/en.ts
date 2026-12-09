@@ -1234,6 +1234,12 @@ export default {
     new_coming_soon: 'New Session — coming soon',
   },
   logs: {
+    clear_search: 'Clear search',
+    filter: 'Filter',
+    search_placeholder: 'Search logs…',
+    no_matches: 'No matching logs',
+    display_limit: 'Display limit',
+    line_count: '{count} lines',
     title: 'System Logs',
     clear: 'Clear Logs',
     clear_confirm: 'Are you sure you want to clear all logs?',
