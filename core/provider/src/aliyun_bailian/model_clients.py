@@ -27,7 +27,6 @@ from core.provider import (
     RerankModelClient,
     STTModelClient,
     TTSModelClient,
-    get_provider_base_url,
 )
 from core.provider.llm_model import RerankResult
 from core.provider.openai_compatible import (
@@ -182,9 +181,9 @@ def resolve_compatible_base_url(provider_config: dict) -> str:
     """Resolve OpenAI-compatible base_url from provider config."""
     mp = provider_config or {}
     # Explicit override wins
-    custom = get_provider_base_url(mp)
+    custom = (mp.get("base_url") or "").strip()
     if custom:
-        return custom
+        return custom.rstrip("/")
 
     region = _region(mp)
     workspace_id = _workspace_id(mp)

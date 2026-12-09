@@ -14,37 +14,6 @@ class ProviderAPIError(Exception):
     """Provider-level API error eligible for model failover."""
 
 
-def normalize_base_url(
-    base_url: object,
-    default: str | None = None,
-) -> str | None:
-    """Normalize a configured base URL by trimming whitespace and trailing slashes.
-
-    Returns ``default`` (or ``None`` when omitted) if ``base_url`` is missing,
-    not a string, or blank after stripping so SDK clients fall back to their
-    own defaults instead of receiving an empty string.
-    """
-    if isinstance(base_url, str):
-        normalized = base_url.strip().rstrip("/")
-        if normalized:
-            return normalized
-    if default is None:
-        return None
-    normalized_default = default.strip().rstrip("/")
-    return normalized_default or None
-
-
-def get_provider_base_url(
-    provider_config: dict | None,
-    default: str | None = None,
-) -> str | None:
-    """Return a normalized ``base_url`` from ``provider_config``."""
-    raw_base_url = (
-        provider_config.get("base_url") if isinstance(provider_config, dict) else None
-    )
-    return normalize_base_url(raw_base_url, default=default)
-
-
 class ModelType(Enum):
     LLM = "llm"
     TTS = "tts"

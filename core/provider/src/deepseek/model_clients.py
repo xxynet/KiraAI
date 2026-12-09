@@ -20,7 +20,6 @@ from core.provider import (
     ProviderAPIError,
     STTModelClient,
     TTSModelClient,
-    get_provider_base_url,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import build_llm_default_headers
@@ -29,7 +28,6 @@ from core.utils.media_refs import resolve_media_references
 logger = get_logger("provider", "purple")
 
 MAX_ASR_FILE_BYTES = 8 * 1024 * 1024
-DEFAULT_BASE_URL = "https://api.deepseek.com"
 
 
 class DeepSeekLLMClient(LLMModelClient):
@@ -50,9 +48,8 @@ class DeepSeekLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=get_provider_base_url(
-                self.model.provider_config, default=DEFAULT_BASE_URL
-            ),
+            base_url=(self.model.provider_config.get("base_url") or "").strip()
+            or "https://api.deepseek.com",
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -230,7 +227,7 @@ async def _post_audio_tool(model: ModelInfo, tool: str, **kwargs) -> httpx.Respo
     provider_config = model.provider_config or {}
     model_config = model.model_config or {}
     base_url = httpx.URL(
-        get_provider_base_url(provider_config, default=DEFAULT_BASE_URL)
+        (provider_config.get("base_url") or "").strip() or "https://api.deepseek.com"
     )
     path = base_url.path.rstrip("/")
     if not path.endswith("/v1"):

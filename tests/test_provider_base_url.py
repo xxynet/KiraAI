@@ -5,12 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from core.provider import (
-    ModelInfo,
-    ModelType,
-    get_provider_base_url,
-    normalize_base_url,
-)
+from core.provider import ModelInfo, ModelType
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     OpenAICompatibleSTTClient,
@@ -48,48 +43,6 @@ from core.provider.src.volcengine.model_clients import (
 from core.provider.src.volcengine.provider import VolcengineProvider
 
 
-@pytest.mark.parametrize(
-    ("raw", "default", "expected"),
-    [
-        ("  https://api.openai.com/v1  ", None, "https://api.openai.com/v1"),
-        (
-            "\thttps://example.com/custom/path///\n",
-            None,
-            "https://example.com/custom/path",
-        ),
-        ("https://example.com/api/v3/", None, "https://example.com/api/v3"),
-        ("", None, None),
-        ("   \t\n  ", None, None),
-        (" /// ", None, None),
-        (None, None, None),
-        (123, None, None),
-        ("", "https://api.openai.com/v1/", "https://api.openai.com/v1"),
-        ("   ", " https://api.deepseek.com/ ", "https://api.deepseek.com"),
-        (
-            None,
-            "https://ark.cn-beijing.volces.com/api/v3",
-            "https://ark.cn-beijing.volces.com/api/v3",
-        ),
-    ],
-)
-def test_normalize_base_url(raw, default, expected):
-    assert normalize_base_url(raw, default=default) == expected
-
-
-def test_get_provider_base_url_handles_missing_and_non_dict_configs():
-    assert get_provider_base_url(None) is None
-    assert get_provider_base_url({}) is None
-    assert get_provider_base_url({"base_url": "   "}) is None
-    assert (
-        get_provider_base_url({"base_url": "  https://proxy.example/custom/v1/  "})
-        == "https://proxy.example/custom/v1"
-    )
-    assert (
-        get_provider_base_url({"base_url": "  "}, default="https://api.openai.com/v1")
-        == "https://api.openai.com/v1"
-    )
-
-
 def _model_info(model_type: ModelType, base_url) -> ModelInfo:
     provider_config = {"api_key": "test-key"}
     if base_url is not ...:
@@ -110,62 +63,60 @@ def _model_info(model_type: ModelType, base_url) -> ModelInfo:
     ("client_cls", "model_type"),
     [
         (OpenAICompatibleLLMClient, ModelType.LLM),
-        (OpenAICompatibleTTSClient, ModelType.TTS),
         (OpenAICompatibleSTTClient, ModelType.STT),
         (OpenAIImageClient, ModelType.IMAGE),
+        (DeepSeekLLMClient, ModelType.LLM),
+        (SiliconflowLLMClient, ModelType.LLM),
+        (VolcengineLLMClient, ModelType.LLM),
+        (ModelScopeLLMClient, ModelType.LLM),
     ],
 )
-async def test_build_client_strips_base_url_and_uses_sdk_default_when_blank(
-    monkeypatch, client_cls, model_type
+async def test_build_client_strips_whitespace_and_preserves_slashes(
+    client_cls, model_type
 ):
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-
-    padded_client = client_cls(
-        _model_info(model_type, "  https://proxy.example/custom/v1///  ")
-    )
-    async with padded_client._build_client() as sdk_client:
-        assert str(sdk_client.base_url) == "https://proxy.example/custom/v1/"
-
-    for blank in ("", "   \t\n ", None, ...):
-        blank_client = client_cls(_model_info(model_type, blank))
-        async with blank_client._build_client() as sdk_client:
-            assert str(sdk_client.base_url) == "https://api.openai.com/v1/"
+    model = _model_info(model_type, "  https://proxy.example/custom/v1///  ")
+    async with client_cls(model)._build_client() as sdk_client:
+        assert str(sdk_client.base_url) == "https://proxy.example/custom/v1///"
+    assert model.provider_config["base_url"] == "  https://proxy.example/custom/v1///  "
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("client_cls", "model_type", "expected_default_url"),
+    "client_cls", [OpenAICompatibleTTSClient, SiliconflowTTSClient]
+)
+async def test_tts_strips_whitespace_without_changing_slashes(monkeypatch, client_cls):
+    module = importlib.import_module("core.provider.openai_compatible")
+    captured = {}
+
+    class ClientCreated(Exception):
+        pass
+
+    def fake_openai(**kwargs):
+        captured.update(kwargs)
+        raise ClientCreated
+
+    monkeypatch.setattr(module, "AsyncOpenAI", fake_openai)
+    client = client_cls(_model_info(ModelType.TTS, "  https://proxy.example/v1/  "))
+    with pytest.raises(ClientCreated):
+        await client.text_to_speech("hello")
+    assert captured["base_url"] == "https://proxy.example/v1/"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_cls", "model_type", "expected"),
     [
+        (OpenAIImageClient, ModelType.IMAGE, "https://api.openai.com/v1/"),
         (DeepSeekLLMClient, ModelType.LLM, "https://api.deepseek.com"),
-        (SiliconflowLLMClient, ModelType.LLM, "https://api.siliconflow.cn/v1/"),
-        (SiliconflowTTSClient, ModelType.TTS, "https://api.siliconflow.cn/v1/"),
-        (
-            VolcengineLLMClient,
-            ModelType.LLM,
-            "https://ark.cn-beijing.volces.com/api/v3/",
-        ),
-        (
-            ModelScopeLLMClient,
-            ModelType.LLM,
-            "https://api-inference.modelscope.cn/v1/",
-        ),
     ],
 )
-async def test_non_openai_clients_use_provider_default_when_blank(
-    monkeypatch, client_cls, model_type, expected_default_url
+@pytest.mark.parametrize("blank", ["", " \t\n ", None, ...])
+async def test_specific_clients_use_default_when_blank(
+    monkeypatch, client_cls, model_type, expected, blank
 ):
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai-env.example/v1")
-
-    padded_client = client_cls(
-        _model_info(model_type, "  https://proxy.example/custom/v1///  ")
-    )
-    async with padded_client._build_client() as sdk_client:
-        assert str(sdk_client.base_url) == "https://proxy.example/custom/v1/"
-
-    for blank in ("", "   \t\n ", None, ...):
-        blank_client = client_cls(_model_info(model_type, blank))
-        async with blank_client._build_client() as sdk_client:
-            assert str(sdk_client.base_url) == expected_default_url
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    async with client_cls(_model_info(model_type, blank))._build_client() as sdk_client:
+        assert str(sdk_client.base_url) == expected
 
 
 @pytest.mark.asyncio
@@ -176,7 +127,7 @@ async def test_non_openai_clients_use_provider_default_when_blank(
             "core.provider.src.openai.model_clients",
             OpenAIEmbeddingClient,
             "  https://proxy.example/openai/v1/  ",
-            "https://proxy.example/openai/v1",
+            "https://proxy.example/openai/v1/",
         ),
         (
             "core.provider.src.openai.model_clients",
@@ -188,7 +139,7 @@ async def test_non_openai_clients_use_provider_default_when_blank(
             "core.provider.src.volcengine.model_clients",
             VolcengineEmbeddingClient,
             "  https://ark.example/api/v3/  ",
-            "https://ark.example/api/v3",
+            "https://ark.example/api/v3/",
         ),
         (
             "core.provider.src.volcengine.model_clients",
@@ -227,9 +178,9 @@ async def test_embedding_clients_pass_normalized_base_url(
 @pytest.mark.parametrize(
     ("editing", "raw_base_url", "expected_base_url"),
     [
-        (False, "  https://ark.example/api/v3/  ", "https://ark.example/api/v3"),
+        (False, "  https://ark.example/api/v3/  ", "https://ark.example/api/v3/"),
         (False, "   ", "https://ark.cn-beijing.volces.com/api/v3"),
-        (True, "  https://ark.example/api/v3/  ", "https://ark.example/api/v3"),
+        (True, "  https://ark.example/api/v3/  ", "https://ark.example/api/v3/"),
         (True, "   ", "https://ark.cn-beijing.volces.com/api/v3"),
     ],
 )
@@ -275,9 +226,9 @@ async def test_anthropic_base_url_normalization_and_sdk_default(monkeypatch):
     assert normalize_anthropic_base_url("  https://gateway.example/v1/  ") == (
         "https://gateway.example"
     )
-    assert normalize_anthropic_base_url("") is None
-    assert normalize_anthropic_base_url("   ") is None
-    assert normalize_anthropic_base_url(None) is None
+    assert normalize_anthropic_base_url("") == "https://api.anthropic.com"
+    assert normalize_anthropic_base_url("   ") == "https://api.anthropic.com"
+    assert normalize_anthropic_base_url(None) == "https://api.anthropic.com"
 
     async with build_anthropic_client(
         {"api_key": "test-key", "base_url": "   "}, timeout=10
@@ -306,7 +257,7 @@ def test_bailian_resolve_compatible_base_url_strips_and_falls_back():
         == "https://dashscope.aliyuncs.com/compatible-mode/v1"
     )
     assert (
-        resolve_compatible_base_url({"base_url": " /// ", "region": "singapore"})
+        resolve_compatible_base_url({"base_url": "   ", "region": "singapore"})
         == "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
     )
 
@@ -471,6 +422,6 @@ async def test_gptsovits_strips_base_url_and_uses_default_when_blank(monkeypatch
     await blank_client.text_to_speech("hello")
 
     assert requested_urls == [
-        "http://127.0.0.1:9880/tts",
+        "http://127.0.0.1:9880/tts/",
         "http://127.0.0.1:9880/tts",
     ]

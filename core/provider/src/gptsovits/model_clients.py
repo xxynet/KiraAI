@@ -5,7 +5,7 @@ import aiohttp
 
 from core.chat.message_elements import Record
 from core.logging_manager import get_logger
-from core.provider import ModelInfo, TTSModelClient, get_provider_base_url
+from core.provider import ModelInfo, TTSModelClient
 
 logger = get_logger("provider", "purple")
 
@@ -17,7 +17,7 @@ class GptSovitsTTSClient(TTSModelClient):
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         mp = self.model.provider_config
 
-        tts_url = get_provider_base_url(mp, default="http://127.0.0.1:9880/tts")
+        tts_url = (mp.get("base_url") or "").strip() or "http://127.0.0.1:9880/tts"
 
         # 从 model_config 读取所有配置参数
         mc = self.model.model_config

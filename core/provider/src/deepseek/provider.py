@@ -1,6 +1,6 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType, get_provider_base_url
+from core.provider import BaseProvider, ModelType
 
 from .model_clients import DeepSeekLLMClient, DeepSeekSTTClient, DeepSeekTTSClient
 
@@ -28,9 +28,10 @@ class DeepSeekProvider(BaseProvider):
         """
         Fetch available models from DeepSeek API (GET /v1/models).
         """
-        base_url = get_provider_base_url(
-            self.provider_config, default="https://api.deepseek.com"
-        )
+        base_url = (
+            (self.provider_config.get("base_url") or "").strip()
+            or "https://api.deepseek.com"
+        ).rstrip("/")
         api_key = self.provider_config.get("api_key", "")
         headers = {"Authorization": f"Bearer {api_key}"}
         async with httpx.AsyncClient(timeout=10) as client:

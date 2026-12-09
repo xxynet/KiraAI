@@ -6,12 +6,7 @@ from collections.abc import AsyncGenerator
 
 from anthropic import AnthropicError, AsyncAnthropic
 
-from core.provider import (
-    LLMModelClient,
-    ModelInfo,
-    ProviderAPIError,
-    normalize_base_url,
-)
+from core.provider import LLMModelClient, ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import build_llm_default_headers
 from core.utils.media_refs import resolve_media_references
@@ -20,14 +15,12 @@ DEFAULT_BASE_URL = "https://api.anthropic.com"
 DEFAULT_API_VERSION = "2023-06-01"
 
 
-def normalize_anthropic_base_url(base_url: str | None) -> str | None:
+def normalize_anthropic_base_url(base_url: str) -> str:
     """Normalize a compatible endpoint for the SDK, which appends /v1 paths."""
-    normalized = normalize_base_url(base_url)
-    if normalized is None:
-        return None
+    normalized = ((base_url or "").strip() or DEFAULT_BASE_URL).rstrip("/")
     for suffix in ("/v1/messages", "/v1/models", "/v1"):
         if normalized.endswith(suffix):
-            return normalized[: -len(suffix)].rstrip("/") or None
+            return normalized[: -len(suffix)]
     return normalized
 
 
@@ -49,7 +42,9 @@ def build_anthropic_client(
     """Create the official async SDK client for a compatible endpoint."""
     return AsyncAnthropic(
         api_key=provider_config.get("api_key") or "",
-        base_url=normalize_anthropic_base_url(provider_config.get("base_url")),
+        base_url=normalize_anthropic_base_url(
+            provider_config.get("base_url", DEFAULT_BASE_URL)
+        ),
         default_headers=build_anthropic_headers(provider_config),
         timeout=timeout,
     )
