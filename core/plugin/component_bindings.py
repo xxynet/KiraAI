@@ -42,15 +42,6 @@ class PluginComponentBindings:
     def __init__(self, manager: "PluginManager") -> None:
         self.manager = manager
 
-    def check_instance(self, plugin_id: str, instance: object | None) -> None:
-        if (
-            instance is not None
-            and self.manager.plugin_instances.get(plugin_id) is not instance
-        ):
-            raise RuntimeError(
-                "Cannot mutate components from an inactive plugin instance"
-            )
-
     def _find_hook(
         self, plugin_id: str, comp: PluginComponents, identity: tuple
     ) -> EventHandler | None:

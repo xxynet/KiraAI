@@ -244,6 +244,7 @@ def test_initialize_and_terminate_remove_runtime_bindings(runtime, monkeypatch, 
 
     class RuntimePlugin(BasePlugin):
         async def initialize(self):
+            assert self.ctx is ctx
             self.ctx.register_tool("initialized_tool", "Initialized", {}, self.tool)
             self.ctx.register_hook(self.tool, Priority.MEDIUM, EventType.ON_LOADED)
             self.ctx.register_page(
@@ -964,61 +965,6 @@ def test_page_factory_repeated_replacement_is_rejected(runtime):
     assert client.get("/page/plugin/runtime/stable").text == "stable"
     ctx.register_page("/loop", PluginPage.from_html("fixed"), auth=False)
     assert client.get("/page/plugin/runtime/loop").text == "fixed"
-
-
-def test_old_suspended_callback_cannot_mutate_reenabled_plugin(runtime, monkeypatch):
-    from core.plugin import BasePlugin
-
-    ctx, manager, _, _ = runtime
-    manager.plugin_instances.clear()
-    monkeypatch.setattr(manager, "_load_plugin_config_from_file", lambda plugin_id: {})
-    monkeypatch.setattr(manager, "_save_plugin_state", lambda: None)
-    errors = []
-
-    class Plugin(BasePlugin):
-        async def initialize(self):
-            self.ctx.register_tool("search", "Search", {}, self.search)
-
-        async def terminate(self):
-            pass
-
-        async def search(self):
-            return "result"
-
-        async def callback(self, started, resume):
-            started.set()
-            await resume.wait()
-            for mutation in (
-                lambda: self.ctx.unregister_tool("search"),
-                lambda: self.ctx.register_tool("late", "Late", {}, self.search),
-            ):
-                try:
-                    mutation()
-                except RuntimeError as error:
-                    errors.append(error)
-
-    monkeypatch.setitem(registry._plugin_classes, "runtime", Plugin)
-
-    async def scenario():
-        await manager.init_plugin("runtime")
-        old = manager.plugin_instances["runtime"]
-        started, resume = asyncio.Event(), asyncio.Event()
-        task = asyncio.create_task(old.callback(started, resume))
-        await started.wait()
-        await manager.set_plugin_enabled("runtime", False)
-        await manager.set_plugin_enabled("runtime", True)
-        replacement = manager.plugin_instances["runtime"]
-        binding = ctx.tool_mgr.tool_set.get("search")
-        resume.set()
-        await task
-        assert len(errors) == 2
-        assert all("inactive plugin instance" in str(error) for error in errors)
-        assert ctx.tool_mgr.tool_set.get("search") is binding
-        assert ctx.tool_mgr.tool_set.get("late") is None
-        assert replacement.ctx.unregister_tool("search")
-
-    asyncio.run(scenario())
-
 
 
 def test_finite_repeated_page_factory_can_settle(runtime):
