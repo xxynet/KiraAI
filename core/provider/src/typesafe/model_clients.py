@@ -31,7 +31,7 @@ async def request_json(
         raise ProviderAPIError("TypeSafe API key is not configured")
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("TypeSafe timeout must be a positive finite number")
-    base_url = (config.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    base_url = ((config.get("base_url") or "").strip() or DEFAULT_BASE_URL).rstrip("/")
     headers = httpx.Headers(
         {
             "Authorization": f"Bearer {api_key}",

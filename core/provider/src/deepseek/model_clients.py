@@ -48,7 +48,8 @@ class DeepSeekLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=(self.model.provider_config.get("base_url") or "").strip()
+            or "https://api.deepseek.com",
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -225,7 +226,9 @@ class DeepSeekLLMClient(LLMModelClient):
 async def _post_audio_tool(model: ModelInfo, tool: str, **kwargs) -> httpx.Response:
     provider_config = model.provider_config or {}
     model_config = model.model_config or {}
-    base_url = httpx.URL(provider_config.get("base_url") or "https://api.deepseek.com")
+    base_url = httpx.URL(
+        (provider_config.get("base_url") or "").strip() or "https://api.deepseek.com"
+    )
     path = base_url.path.rstrip("/")
     if not path.endswith("/v1"):
         path += "/v1"

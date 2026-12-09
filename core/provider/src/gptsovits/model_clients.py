@@ -17,7 +17,7 @@ class GptSovitsTTSClient(TTSModelClient):
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         mp = self.model.provider_config
 
-        tts_url = mp.get("base_url", "http://127.0.0.1:9880/tts")
+        tts_url = (mp.get("base_url") or "").strip() or "http://127.0.0.1:9880/tts"
 
         # 从 model_config 读取所有配置参数
         mc = self.model.model_config

@@ -17,7 +17,7 @@ DEFAULT_API_VERSION = "2023-06-01"
 
 def normalize_anthropic_base_url(base_url: str) -> str:
     """Normalize a compatible endpoint for the SDK, which appends /v1 paths."""
-    normalized = (base_url or DEFAULT_BASE_URL).rstrip("/")
+    normalized = ((base_url or "").strip() or DEFAULT_BASE_URL).rstrip("/")
     for suffix in ("/v1/messages", "/v1/models", "/v1"):
         if normalized.endswith(suffix):
             return normalized[: -len(suffix)]

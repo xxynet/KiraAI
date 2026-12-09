@@ -26,8 +26,9 @@ class OpenAIProvider(BaseProvider):
         """
         Fetch available models from OpenAI-compatible API (GET /v1/models).
         """
-        base_url = self.provider_config.get(
-            "base_url", "https://api.openai.com/v1"
+        base_url = (
+            (self.provider_config.get("base_url") or "").strip()
+            or "https://api.openai.com/v1"
         ).rstrip("/")
         api_key = self.provider_config.get("api_key", "")
         headers = {"Authorization": f"Bearer {api_key}"}

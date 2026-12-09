@@ -25,8 +25,9 @@ class VolcengineProvider(BaseProvider):
         """
         Fetch available models from Volcengine Ark API (GET /models).
         """
-        base_url = self.provider_config.get(
-            "base_url", "https://ark.cn-beijing.volces.com/api/v3"
+        base_url = (
+            (self.provider_config.get("base_url") or "").strip()
+            or "https://ark.cn-beijing.volces.com/api/v3"
         ).rstrip("/")
         api_key = self.provider_config.get("api_key", "")
         headers = {"Authorization": f"Bearer {api_key}"}

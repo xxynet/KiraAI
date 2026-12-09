@@ -55,7 +55,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=self.model.provider_config.get("base_url", "").strip(),
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -257,7 +257,7 @@ class OpenAICompatibleTTSClient(TTSModelClient):
         async with (
             AsyncOpenAI(
                 api_key=self.model.provider_config.get("api_key", ""),
-                base_url=self.model.provider_config.get("base_url", ""),
+                base_url=self.model.provider_config.get("base_url", "").strip(),
                 default_headers=default_headers,
             ) as client,
             client.audio.speech.with_streaming_response.create(
@@ -292,7 +292,7 @@ class OpenAICompatibleSTTClient(STTModelClient):
         timeout = model_config.get("timeout", 120)
         return AsyncOpenAI(
             api_key=provider_config.get("api_key", ""),
-            base_url=provider_config.get("base_url", ""),
+            base_url=provider_config.get("base_url", "").strip(),
             default_headers=default_headers,
             timeout=timeout,
         )
