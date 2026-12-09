@@ -129,10 +129,13 @@ class PluginComponentBindings:
         for identity in identities:
             self.publish(plugin_id, kind, identity)
         if identities:
-            logger.info(
-                f"Registered {len(identities)} {kind}(s) from {plugin_id}: "
-                f"{[identity[0] for identity in identities]}"
-            )
+            if kind == "hook":
+                logger.info(f"Registered {len(identities)} hooks from {plugin_id}")
+            else:
+                logger.info(
+                    f"Registered {len(identities)} {kind}(s) from {plugin_id}: "
+                    f"{[identity[0] for identity in identities]}"
+                )
 
     def register(self, plugin_id: str, kind: str, *args, **kwargs) -> None:
         manager = self.manager
