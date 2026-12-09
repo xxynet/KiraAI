@@ -94,17 +94,20 @@ class EventHandlerRegistry:
         self._handlers: dict[Any, list[EventHandler]] = {}
 
     def register(self, eh: EventHandler) -> None:
-        self._handlers.setdefault(eh.event_type, [])
-        self._handlers[eh.event_type].append(eh)
-        self._handlers[eh.event_type].sort(reverse=True)
+        # Active dispatches retain their list until the next event.
+        self._handlers[eh.event_type] = sorted(
+            [*self._handlers.get(eh.event_type, []), eh], reverse=True
+        )
 
     def get_handlers(self, event_type: EventType) -> list[EventHandler]:
         return self._handlers.setdefault(event_type, [])
 
     def del_handler(self, handler: EventHandler) -> None:
-        for hl in self._handlers.values():
-            if handler in hl:
-                hl.remove(handler)
+        for event_type, handlers in self._handlers.items():
+            if handler in handlers:
+                updated = handlers.copy()
+                updated.remove(handler)
+                self._handlers[event_type] = updated
                 break
 
 

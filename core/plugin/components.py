@@ -20,13 +20,16 @@ def resolve_component_callback(instance, func: Callable) -> Callable:
     """Bind declared class methods without replacing runtime closures."""
     name = getattr(func, "__name__", "")
     declared = getattr(func, "__func__", func)
-    member = getattr(type(instance), name, None) if instance is not None else None
-    member_func = getattr(member, "__func__", member)
-    if (
-        member_func is not None
-        and unwrap(member_func, stop=lambda current: current is declared) is declared
-    ):
-        return getattr(instance, name)
+    if instance is not None:
+        for cls in type(instance).__mro__:
+            member = vars(cls).get(name)
+            member_func = getattr(member, "__func__", member)
+            if (
+                member_func is not None
+                and unwrap(member_func, stop=lambda current: current is declared)
+                is declared
+            ):
+                return getattr(instance, name)
     return func
 
 

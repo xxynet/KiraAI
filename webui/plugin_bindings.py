@@ -113,6 +113,7 @@ class PluginWebBindings:
         self._api_registered: set[str] = set()
         self._ws_registered: set[str] = set()
         self._pages_registered: set[str] = set()
+        self._pages_resolving: set[str] = set()
         self._static_registered: set[str] = set()
         self._resolved_pages: dict[
             str, tuple[object, dict[int, tuple[dict, PluginPage]]]
@@ -280,13 +281,29 @@ class PluginWebBindings:
         if cached is None or cached[0] is not inst:
             self._resolved_pages[plugin_id] = (inst, {})
         resolved = self._resolved_pages[plugin_id][1]
+        # Factories may change declarations. Finish resolving before mounting,
+        # and defer nested refreshes to avoid publishing stale or duplicate routes.
+        descriptors: dict[int, tuple[dict, PluginPage | None]] = {}
+        self._pages_resolving.add(plugin_id)
+        try:
+            while True:
+                page = next(
+                    (page for page in comp.pages if id(page) not in descriptors), None
+                )
+                if page is None:
+                    break
+                descriptors[id(page)] = (page, self._resolve_page(plugin_id, page))
+        finally:
+            self._pages_resolving.discard(plugin_id)
         live_ids = {id(page) for page in comp.pages}
         for identity in list(resolved):
             if identity not in live_ids:
                 del resolved[identity]
+        if not comp.pages:
+            self._resolved_pages.pop(plugin_id, None)
         registered: list[str] = []
         for page in comp.pages:
-            page_obj = self._resolve_page(plugin_id, page)
+            page_obj = descriptors[id(page)][1]
             if page_obj is None:
                 continue
             route_path = page["route"].lstrip("/")
@@ -535,6 +552,8 @@ class PluginWebBindings:
 
     def refresh_routes(self, plugin_id: str, kind: str) -> None:
         """Rebuild one route category while preserving resolved page factories."""
+        if kind == "page" and plugin_id in self._pages_resolving:
+            return
         self.remove_routes(plugin_id, kind=kind, retain_page_cache=kind == "page")
         register = {
             "api": self.register_apis,

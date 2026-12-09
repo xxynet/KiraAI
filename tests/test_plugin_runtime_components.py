@@ -673,3 +673,185 @@ def test_tag_removal_preserves_other_namespace(runtime, cleanup, parent):
     assert owned not in tag_registry.get_all() + tag_registry.get_all_root()
     assert tag_registry.get("shared_name") is replacement
     assert not registry._plugin_components["runtime"]._tag_bindings
+
+
+@pytest.mark.parametrize("event_type", [EventType.ON_LOADED, EventType.ON_LLM_REQUEST])
+@pytest.mark.parametrize("change", ["remove_self", "remove_next", "add"])
+def test_hook_changes_apply_to_next_dispatch(runtime, event_type, change):
+    ctx, _, _, _ = runtime
+    calls = []
+    changed = False
+
+    async def added():
+        calls.append("added")
+
+    async def first():
+        nonlocal changed
+        calls.append("first")
+        if changed:
+            return
+        changed = True
+        if change == "remove_self":
+            assert ctx.unregister_hook(first, event_type)
+        elif change == "remove_next":
+            assert ctx.unregister_hook(second, event_type)
+        else:
+            ctx.register_hook(added, Priority.SYS_HIGH, event_type)
+
+    async def second():
+        calls.append("second")
+
+    async def third():
+        calls.append("third")
+
+    ctx.register_hook(first, Priority.HIGH, event_type)
+    ctx.register_hook(second, Priority.MEDIUM, event_type)
+    ctx.register_hook(third, Priority.LOW, event_type)
+
+    async def dispatch():
+        for hook in event_handler_reg.get_handlers(event_type):
+            await hook.exec_handler()
+
+    asyncio.run(dispatch())
+    assert calls == ["first", "second", "third"]
+    calls.clear()
+    asyncio.run(dispatch())
+    assert (
+        calls
+        == {
+            "remove_self": ["second", "third"],
+            "remove_next": ["first", "third"],
+            "add": ["added", "first", "second", "third"],
+        }[change]
+    )
+
+
+@pytest.mark.parametrize("kind", ["tool", "tag", "hook"])
+def test_inherited_declarations_call_subclass_override(runtime, kind):
+    from core.plugin import register
+
+    ctx, manager, _, _ = runtime
+    calls = []
+
+    class Mixin:
+        async def action(self, *args, **kwargs):
+            raise AssertionError("The subclass override should run")
+
+    if kind == "tool":
+        register.tool("inherited", "Inherited", {})(Mixin.action)
+    elif kind == "tag":
+        register.tag("inherited", "Inherited")(Mixin.action)
+    else:
+        registry._ensure_components("runtime").register_hook(
+            Mixin.action, Priority.MEDIUM, EventType.ON_LOADED
+        )
+
+    class Plugin(Mixin):
+        async def action(self, *args, **kwargs):
+            calls.append(self)
+            return "subclass"
+
+    instance = Plugin()
+    manager.plugin_instances["runtime"] = instance
+    manager.component_bindings.register_declared("runtime", kind)
+    if kind == "tool":
+        assert (
+            asyncio.run(ctx.tool_mgr.tool_set.get("inherited").execute()) == "subclass"
+        )
+    elif kind == "tag":
+        assert asyncio.run(tag_registry.get("inherited").handle("value")) == "subclass"
+    else:
+        asyncio.run(
+            event_handler_reg.get_handlers(EventType.ON_LOADED)[0].exec_handler()
+        )
+    assert calls == [instance]
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_page_factory_can_unregister_itself_without_stale_routes(runtime, replace):
+    ctx, manager, client, _ = runtime
+    calls = []
+
+    def stable():
+        calls.append("stable")
+        return PluginPage.from_html("stable")
+
+    ctx.register_page("/stable", stable, auth=False)
+
+    def ephemeral():
+        calls.append("ephemeral")
+        assert ctx.unregister_page("/ephemeral")
+        if replace:
+            ctx.register_page(
+                "/ephemeral", PluginPage.from_html("replacement"), auth=False
+            )
+        return PluginPage.from_html("stale")
+
+    ctx.register_page("/ephemeral", ephemeral, auth=False)
+    assert client.get("/page/plugin/runtime/stable").text == "stable"
+    response = client.get("/page/plugin/runtime/ephemeral")
+    assert sum(
+        getattr(route, "path", "") == "/page/plugin/runtime/ephemeral"
+        for route in client.app.routes
+    ) == int(replace)
+    if replace:
+        assert response.text == "replacement"
+        assert ctx.unregister_page("/ephemeral")
+    else:
+        assert response.status_code == 404
+        assert not ctx.unregister_page("/ephemeral")
+    assert calls == ["stable", "ephemeral"]
+    assert (
+        sum(
+            getattr(route, "path", "") == "/page/plugin/runtime/stable"
+            for route in client.app.routes
+        )
+        == 1
+    )
+    comp = registry._plugin_components["runtime"]
+    cache = manager._get_web_bindings()._resolved_pages["runtime"][1]
+    assert all(
+        any(declared is page for page in comp.pages) for declared, _ in cache.values()
+    )
+
+
+def test_page_factory_can_remove_another_page(runtime):
+    ctx, manager, client, _ = runtime
+    ctx.register_page("/removed", PluginPage.from_html("removed"), auth=False)
+    calls = []
+
+    def page():
+        calls.append("resolved")
+        assert ctx.unregister_page("/removed")
+        return PluginPage.from_html("remaining")
+
+    ctx.register_page("/remaining", page, auth=False)
+    assert client.get("/page/plugin/runtime/removed").status_code == 404
+    assert client.get("/page/plugin/runtime/remaining").text == "remaining"
+    assert calls == ["resolved"]
+    assert (
+        len(
+            [
+                route
+                for route in client.app.routes
+                if getattr(route, "path", "") == "/page/plugin/runtime/remaining"
+            ]
+        )
+        == 1
+    )
+    assert manager._get_web_bindings()._resolved_pages
+
+
+def test_only_page_factory_can_unregister_itself_and_register_again(runtime):
+    ctx, manager, client, _ = runtime
+
+    def ephemeral():
+        assert ctx.unregister_page("/only")
+        return PluginPage.from_html("stale")
+
+    ctx.register_page("/only", ephemeral, auth=False)
+    assert client.get("/page/plugin/runtime/only").status_code == 404
+    assert not ctx.unregister_page("/only")
+    assert not manager._get_web_bindings()._resolved_pages
+    ctx.register_page("/only", PluginPage.from_html("restored"), auth=False)
+    assert client.get("/page/plugin/runtime/only").text == "restored"
