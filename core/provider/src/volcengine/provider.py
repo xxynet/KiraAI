@@ -1,6 +1,6 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType
+from core.provider import BaseProvider, ModelType, get_provider_base_url
 
 from .model_clients import (
     VolcengineEmbeddingClient,
@@ -25,9 +25,9 @@ class VolcengineProvider(BaseProvider):
         """
         Fetch available models from Volcengine Ark API (GET /models).
         """
-        base_url = self.provider_config.get(
-            "base_url", "https://ark.cn-beijing.volces.com/api/v3"
-        ).rstrip("/")
+        base_url = get_provider_base_url(
+            self.provider_config, default="https://ark.cn-beijing.volces.com/api/v3"
+        )
         api_key = self.provider_config.get("api_key", "")
         headers = {"Authorization": f"Bearer {api_key}"}
         async with httpx.AsyncClient(timeout=10) as client:

@@ -1,6 +1,6 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType
+from core.provider import BaseProvider, ModelType, get_provider_base_url
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     OpenAICompatibleSTTClient,
@@ -26,9 +26,9 @@ class OpenAIProvider(BaseProvider):
         """
         Fetch available models from OpenAI-compatible API (GET /v1/models).
         """
-        base_url = self.provider_config.get(
-            "base_url", "https://api.openai.com/v1"
-        ).rstrip("/")
+        base_url = get_provider_base_url(
+            self.provider_config, default="https://api.openai.com/v1"
+        )
         api_key = self.provider_config.get("api_key", "")
         headers = {"Authorization": f"Bearer {api_key}"}
         async with httpx.AsyncClient(timeout=10) as client:

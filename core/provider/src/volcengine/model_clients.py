@@ -12,6 +12,7 @@ from core.provider import (
     ModelInfo,
     ProviderAPIError,
     VideoModelClient,
+    get_provider_base_url,
 )
 from core.provider.openai_compatible import OpenAICompatibleLLMClient
 
@@ -28,7 +29,7 @@ class VolcengineImageClient(ImageModelClient):
 
     async def text_to_image(self, prompt) -> Image:
         async with AsyncOpenAI(
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=get_provider_base_url(self.model.provider_config),
             api_key=self.model.provider_config.get("api_key", ""),
         ) as client:
             image_size = self.model.model_config.get("size", None)
@@ -54,8 +55,9 @@ class VolcengineImageClient(ImageModelClient):
         ref_imgs = [await img.to_data_url() for img in image]
 
         async with AsyncOpenAI(
-            base_url=self.model.provider_config.get(
-                "base_url", "https://ark.cn-beijing.volces.com/api/v3"
+            base_url=get_provider_base_url(
+                self.model.provider_config,
+                default="https://ark.cn-beijing.volces.com/api/v3",
             ),
             api_key=self.model.provider_config.get("api_key", ""),
         ) as client:
@@ -209,7 +211,7 @@ class VolcengineEmbeddingClient(EmbeddingModelClient):
 
         async with AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=get_provider_base_url(self.model.provider_config),
             timeout=validated_timeout,
         ) as client:
             try:

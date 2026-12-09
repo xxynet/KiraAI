@@ -12,6 +12,7 @@ from core.provider import (
     ImageModelClient,
     ModelInfo,
     ProviderAPIError,
+    get_provider_base_url,
 )
 
 logger = get_logger("provider", "purple")
@@ -68,7 +69,7 @@ class OpenAIImageClient(ImageModelClient):
         timeout_val = self.model.model_config.get("timeout", 120)
         timeout = Timeout(timeout_val, connect=10)
         return AsyncOpenAI(
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=get_provider_base_url(self.model.provider_config),
             api_key=self.model.provider_config.get("api_key", ""),
             default_headers=default_headers,
             timeout=timeout,
@@ -402,7 +403,7 @@ class OpenAIEmbeddingClient(EmbeddingModelClient):
 
         async with AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=get_provider_base_url(self.model.provider_config),
             timeout=timeout_sec,
             default_headers=default_headers,
         ) as client:

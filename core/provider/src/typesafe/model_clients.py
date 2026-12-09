@@ -17,6 +17,7 @@ from core.provider import (
     NoulResponse,
     ProviderAPIError,
     ScoreResponse,
+    get_provider_base_url,
 )
 
 DEFAULT_BASE_URL = "https://api.typesafe.ai/v1"
@@ -31,7 +32,7 @@ async def request_json(
         raise ProviderAPIError("TypeSafe API key is not configured")
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("TypeSafe timeout must be a positive finite number")
-    base_url = (config.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    base_url = get_provider_base_url(config, default=DEFAULT_BASE_URL)
     headers = httpx.Headers(
         {
             "Authorization": f"Bearer {api_key}",

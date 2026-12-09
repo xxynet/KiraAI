@@ -17,6 +17,7 @@ from core.provider import (
     ProviderAPIError,
     STTModelClient,
     TTSModelClient,
+    get_provider_base_url,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.utils.media_refs import resolve_media_references
@@ -55,7 +56,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=get_provider_base_url(self.model.provider_config),
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -245,8 +246,9 @@ class OpenAICompatibleTTSClient(TTSModelClient):
         request_kwargs.update(overrides)
         return request_kwargs
 
-    async def text_to_speech(self, text: str, **kwargs) -> Record:
-        section_advanced = self.model.provider_config.get("section_advanced")
+    def _build_client(self) -> AsyncOpenAI:
+        provider_config = self.model.provider_config or {}
+        section_advanced = provider_config.get("section_advanced")
         default_headers = (
             section_advanced.get("headers", {})
             if isinstance(section_advanced, dict)
@@ -254,12 +256,15 @@ class OpenAICompatibleTTSClient(TTSModelClient):
         )
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
+        return AsyncOpenAI(
+            api_key=provider_config.get("api_key", ""),
+            base_url=get_provider_base_url(provider_config),
+            default_headers=default_headers,
+        )
+
+    async def text_to_speech(self, text: str, **kwargs) -> Record:
         async with (
-            AsyncOpenAI(
-                api_key=self.model.provider_config.get("api_key", ""),
-                base_url=self.model.provider_config.get("base_url", ""),
-                default_headers=default_headers,
-            ) as client,
+            self._build_client() as client,
             client.audio.speech.with_streaming_response.create(
                 **self._build_request_kwargs(text, **kwargs)
             ) as response,
@@ -292,7 +297,7 @@ class OpenAICompatibleSTTClient(STTModelClient):
         timeout = model_config.get("timeout", 120)
         return AsyncOpenAI(
             api_key=provider_config.get("api_key", ""),
-            base_url=provider_config.get("base_url", ""),
+            base_url=get_provider_base_url(provider_config),
             default_headers=default_headers,
             timeout=timeout,
         )
