@@ -786,6 +786,8 @@ async def test_capability_cleanup_failure_preserves_retry_and_other_plugin_clean
     first.adapters["test-platform"] = {}
     first.providers["test-format"] = {}
     plugin_context.tool_mgr = Mock()
+    for owner in ("first", "second"):
+        plugins._register_plugin_tools_for(owner)
     errors = []
     extensions = manager.capability_registry
     original_block = extensions.block_owner
@@ -845,6 +847,7 @@ async def test_registration_cleanup_survives_unexpected_runtime_cleanup_failure(
     for owner in ("first", "second"):
         registry._ensure_components(owner).register_tool(owner, "test", {}, lambda: None)
         plugins.plugin_instances[owner] = SimpleNamespace(terminate=AsyncMock())
+        plugins._register_plugin_tools_for(owner)
 
     original = plugins._cleanup_plugin_runtime_components
 
@@ -880,6 +883,7 @@ async def test_capability_cleanup_cancellation_propagates_after_registration_cle
     comp = registry._plugin_components["owner"]
     comp.register_tool("owner_tool", "test", {}, lambda: None)
     plugins.plugin_instances["owner"] = SimpleNamespace(terminate=AsyncMock())
+    plugins._register_plugin_tools_for("owner")
     with monkeypatch.context() as patch:
         patch.setattr(
             manager.capability_registry, "unregister_owner",

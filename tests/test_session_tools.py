@@ -295,7 +295,7 @@ async def test_request_local_history_tools_log_arguments_and_results(session_plu
     from core.agent import tool_executor
     from core.agent.func_tool_manager import FuncToolManager
     from core.plugin.handlers import event_handler_reg
-    from core.plugin.manager import PluginManager
+    from core.plugin.component_bindings import PluginComponentBindings
     from core.provider import LLMRequest, LLMResponse
 
     manager = FuncToolManager()
@@ -303,7 +303,7 @@ async def test_request_local_history_tools_log_arguments_and_results(session_plu
         ctx=SimpleNamespace(tool_mgr=manager),
         plugin_instances={"kira_session_plugin": session_plugin},
     )
-    PluginManager._register_plugin_tools_for(owner, "kira_session_plugin")
+    PluginComponentBindings(owner).register_declared("kira_session_plugin", "tool")
     tools = manager.build_tool_set()
     assert "session_view" not in tools and "get_message_history" not in tools
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), LLMRequest(tool_set=tools))
@@ -767,7 +767,7 @@ async def test_history_headers_match_kira_ai_message_format(session_plugin, hist
 async def test_read_tool_switches_inject_request_local_schemas_and_instructions(session_plugin, config):
     """Only enabled read tools enter request-local schemas, never global registrations."""
     from core.agent.func_tool_manager import FuncToolManager
-    from core.plugin.manager import PluginManager
+    from core.plugin.component_bindings import PluginComponentBindings
     from core.prompt_manager import Prompt
     from core.provider import LLMRequest
 
@@ -777,7 +777,7 @@ async def test_read_tool_switches_inject_request_local_schemas_and_instructions(
         ctx=SimpleNamespace(tool_mgr=manager),
         plugin_instances={"kira_session_plugin": session_plugin},
     )
-    PluginManager._register_plugin_tools_for(owner, "kira_session_plugin")
+    PluginComponentBindings(owner).register_declared("kira_session_plugin", "tool")
     request = LLMRequest(
         tool_set=manager.build_tool_set(),
         system_prompt=[Prompt("base", name="tools"), Prompt("", name="sessions")],
