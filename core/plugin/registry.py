@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from core.config.config_field import BaseConfigField
+from core.utils.path_utils import is_within_directory
 
 from .base import BasePlugin
 from .components import PluginComponents
@@ -99,3 +100,24 @@ def get_obj_plugin_id(obj: Any):
                         pass
 
     return plugin_id
+
+
+def get_plugin_id_for_module(module_name: str) -> str | None:
+    plugin_id = _module_to_plugin.get(module_name)
+    if plugin_id:
+        return plugin_id
+    module_file = getattr(sys.modules.get(module_name), "__file__", None)
+    if not module_file:
+        return None
+    # File containment recognizes sibling helper modules without claiming
+    # third-party imports or similarly named plugin packages.
+    roots = sorted(
+        _plugin_module_paths.items(),
+        key=lambda item: len(Path(item[1]).parts),
+        reverse=True,
+    )
+    for owner, root in roots:
+        if is_within_directory(root, Path(module_file)):
+            _module_to_plugin[module_name] = owner
+            return owner
+    return None

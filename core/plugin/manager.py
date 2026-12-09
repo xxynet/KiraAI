@@ -35,23 +35,17 @@ from core.provider.model_migration import (
     migrate_model_select_fields,
     write_migrated_model_config,
 )
-from core.tag import BaseTag, tag_registry
 from core.utils.path_utils import (
     get_config_path,
     get_data_path,
-    is_within_directory,
     resolve_manifest_icon_path,
 )
 from core.utils.tool_utils import BaseTool
 
 from . import registry
 from .base import BasePlugin
-from .components import (
-    PluginComponents,
-    normalize_component_path,
-    resolve_component_callback,
-)
-from .handlers import event_handler_reg
+from .component_bindings import PluginComponentBindings
+from .components import PluginComponents
 from .metadata import PluginInfo
 from .plugin_context import PluginContext
 from .plugin_installer import install_requirements
@@ -67,21 +61,6 @@ PLUGIN_DATA_DIR = get_data_path() / "plugin_data"
 PLUGIN_CONFIG_DIR = get_config_path() / "plugins"
 PLUGIN_STATE_FILE = get_config_path() / "plugins.json"
 BUILTIN_PLUGINS_DIR = Path(__file__).parent / "builtin_plugins"
-
-
-def _build_tag_inst(
-    tag_name: str, tag_description: str, func: Callable, tag_parent: str | None = "msg"
-):
-    class TagInst(BaseTag):
-        name = tag_name
-        description = tag_description
-        parent = tag_parent
-
-        async def handle(self, value: str, **kwargs) -> Any:
-            res = await func(value, **kwargs)
-            return res
-
-    return TagInst()
 
 
 def _compare_versions(current: str, latest: str) -> bool:
@@ -107,7 +86,7 @@ class PluginManager:
         self.plugin_enabled: dict[str, bool] = {}
         self._web_app = None
         self._web_bindings = None
-        self._runtime_components: dict[str, list[tuple[str, tuple]]] = {}
+        self.component_bindings = PluginComponentBindings(self)
 
         self._load_plugin_state()
 
@@ -274,24 +253,7 @@ class PluginManager:
         return bool(manifest.get("uninstallable", False))
 
     def get_plugin_id_for_module(self, module_name: str) -> str | None:
-        plugin_id = registry._module_to_plugin.get(module_name)
-        if plugin_id:
-            return plugin_id
-        module_file = getattr(sys.modules.get(module_name), "__file__", None)
-        if not module_file:
-            return None
-        # File containment recognizes sibling helper modules without claiming
-        # third-party imports or similarly named plugin packages.
-        roots = sorted(
-            registry._plugin_module_paths.items(),
-            key=lambda item: len(Path(item[1]).parts),
-            reverse=True,
-        )
-        for owner, root in roots:
-            if is_within_directory(root, Path(module_file)):
-                registry._module_to_plugin[module_name] = owner
-                return owner
-        return None
+        return registry.get_plugin_id_for_module(module_name)
 
     def get_plugin_schema(self, name: str) -> list[BaseConfigField]:
         return registry._plugin_schemas.get(name, [])
@@ -691,181 +653,6 @@ class PluginManager:
         logger.info(f"Unregistered Adapter platform {platform} from plugin {plugin_id}")
         return True
 
-    @staticmethod
-    def _component_identity(kind: str, arguments: dict) -> tuple:
-        keys = {
-            "tool": ("name",),
-            "tag": ("name",),
-            "hook": ("handler", "event_type"),
-            "page": ("route",),
-            "api": ("method", "path"),
-            "ws": ("path",),
-            "static": ("path",),
-            "widget": ("widget_id",),
-        }
-        return tuple(arguments[key] for key in keys[kind])
-
-    @staticmethod
-    def _has_component(comp: PluginComponents, kind: str, identity: tuple) -> bool:
-        if kind == "tool":
-            return identity[0] in comp.tools
-        if kind == "hook":
-            return any(
-                hook.handler == identity[0] and hook.event_type == identity[1]
-                for hook in comp.hooks
-            )
-        attr, keys = {
-            "tag": ("tags", ("name",)),
-            "page": ("pages", ("route",)),
-            "api": ("api_routes", ("method", "path")),
-            "ws": ("ws_routes", ("path",)),
-            "static": ("static_dirs", ("path",)),
-            "widget": ("widgets", ("widget_id",)),
-        }[kind]
-        return any(
-            tuple(entry[key] for key in keys) == identity
-            for entry in getattr(comp, attr)
-        )
-
-    def _refresh_plugin_web_routes(self, plugin_id: str, kind: str) -> None:
-        if self._web_app is None:
-            return
-        bindings = self._get_web_bindings()
-        bindings.remove_routes(plugin_id, kind=kind, retain_page_cache=kind == "page")
-        register = {
-            "api": bindings.register_apis,
-            "ws": bindings.register_ws,
-            "page": bindings.register_pages,
-            "static": bindings.register_static,
-        }[kind]
-        register(plugin_id)
-        self._web_app.openapi_schema = None
-
-    def register_runtime_component(
-        self, plugin_id: str, kind: str, *args, **kwargs
-    ) -> None:
-        """Publish one plugin-owned component without reloading its module."""
-        if plugin_id not in self.plugin_instances or not self.is_plugin_enabled(
-            plugin_id
-        ):
-            raise RuntimeError("Plugin must be initialized and enabled")
-        comp = registry._ensure_components(plugin_id)
-        register = getattr(comp, f"register_{kind}")
-        bound = inspect.signature(register).bind(*args, **kwargs)
-        bound.apply_defaults()
-        values = bound.arguments
-        if kind == "api":
-            values["method"] = values["method"].upper()
-        if kind in {"page", "api", "ws", "static"}:
-            key = "route" if kind == "page" else "path"
-            values[key] = normalize_component_path(values[key])
-        if kind == "page":
-            from .pages import PluginPage
-
-            page = values["func"]
-            if isinstance(page, PluginPage):
-                values["func"] = None
-                values["page_obj"] = page
-            else:
-                values["returns_plugin_page"] = True
-        callback = values.get("func", values.get("handler"))
-        if callback is not None and not callable(callback):
-            raise TypeError("Component handler must be callable")
-        if callback is not None:
-            # Runtime callbacks are already bound or are standalone functions.
-            values["func" if "func" in values else "handler"] = (
-                resolve_component_callback(self.plugin_instances[plugin_id], callback)
-            )
-        identity = self._component_identity(kind, values)
-        if self._has_component(comp, kind, identity):
-            raise ValueError(f"Component {kind} {identity} is already registered")
-        if kind in {"tool", "tag"}:
-            for owner, other in registry._plugin_components.items():
-                if owner != plugin_id and self._has_component(other, kind, identity):
-                    raise ValueError(
-                        f"Component {kind} {identity[0]} is owned by {owner}"
-                    )
-            existing = (
-                self.ctx.tool_mgr.tool_set.get(identity[0])
-                if kind == "tool"
-                else tag_registry.get(identity[0])
-            )
-            if existing is not None:
-                raise ValueError(f"Component {kind} {identity[0]} already exists")
-        # Build metadata separately so validation cannot partially mutate declarations.
-        candidate = PluginComponents()
-        getattr(candidate, f"register_{kind}")(*bound.args, **bound.kwargs)
-        register(*bound.args, **bound.kwargs)
-        self._runtime_components.setdefault(plugin_id, []).append((kind, identity))
-        try:
-            if kind == "tool":
-                self.ctx.tool_mgr.register_tool(
-                    values["name"],
-                    values["description"],
-                    values["params"],
-                    values["func"],
-                )
-                comp._tool_bindings[values["name"]] = self.ctx.tool_mgr.tool_set.get(
-                    values["name"]
-                )
-            elif kind == "tag":
-                tag = _build_tag_inst(
-                    values["name"],
-                    values["description"],
-                    values["func"],
-                    values["parent"],
-                )
-                tag_registry.register(tag)
-                comp._tag_bindings[values["name"]] = tag
-            elif kind == "hook":
-                event_handler_reg.register(comp.hooks[-1])
-            elif kind in {"page", "api", "ws", "static"}:
-                self._refresh_plugin_web_routes(plugin_id, kind)
-        except Exception:
-            self.unregister_runtime_component(plugin_id, kind, *identity)
-            raise
-
-    def unregister_runtime_component(
-        self, plugin_id: str, kind: str, *identity
-    ) -> bool:
-        """Withdraw an owned declaration and its live binding, if present."""
-        comp = registry._plugin_components.get(plugin_id)
-        if kind == "api":
-            identity = (identity[0].upper(), normalize_component_path(identity[1]))
-        elif kind in {"page", "ws", "static"}:
-            identity = (normalize_component_path(identity[0]),)
-        elif kind == "hook" and plugin_id in self.plugin_instances:
-            identity = (
-                resolve_component_callback(
-                    self.plugin_instances[plugin_id], identity[0]
-                ),
-                identity[1],
-            )
-        if comp is None or not self._has_component(comp, kind, identity):
-            return False
-        if kind == "tool":
-            binding = comp._tool_bindings.pop(identity[0], None)
-            if (
-                binding is not None
-                and self.ctx.tool_mgr.tool_set.get(identity[0]) is binding
-            ):
-                self.ctx.tool_mgr.unregister_tool(identity[0])
-        elif kind == "tag":
-            binding = comp._tag_bindings.pop(identity[0], None)
-            if binding is not None and tag_registry.get(identity[0]) is binding:
-                tag_registry.unregister(identity[0])
-        elif kind == "hook":
-            for hook in list(comp.hooks):
-                if hook.handler == identity[0] and hook.event_type == identity[1]:
-                    event_handler_reg.del_handler(hook)
-        removed = getattr(comp, f"unregister_{kind}")(*identity)
-        registrations = self._runtime_components.get(plugin_id, [])
-        if (kind, identity) in registrations:
-            registrations.remove((kind, identity))
-        if kind in {"page", "api", "ws", "static"}:
-            self._refresh_plugin_web_routes(plugin_id, kind)
-        return removed
-
     def get_plugin_tools(
         self, plugin_name: str | None = None
     ) -> dict[str, dict[str, Any]]:
@@ -878,68 +665,13 @@ class PluginManager:
         return dict(comp.tools) if comp else {}
 
     def _register_plugin_tools_for(self, plugin_id: str) -> None:
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        plugin_instance = self.plugin_instances.get(plugin_id)
-        tool_names: list[str] = []
-        for tool_name, meta in comp.tools.items():
-            func = comp.tool_funcs.get(tool_name)
-            if not func:
-                continue
-            bound_func = resolve_component_callback(plugin_instance, func)
-            self.ctx.tool_mgr.register_tool(
-                name=tool_name,
-                description=meta.get("description", ""),
-                parameters=meta.get("parameters") or {},
-                func=bound_func,
-            )
-            comp._tool_bindings[tool_name] = self.ctx.tool_mgr.tool_set.get(tool_name)
-            tool_names.append(tool_name)
-        if tool_names:
-            logger.info(
-                f"Registered {len(tool_names)} tools from {plugin_id}: {tool_names}"
-            )
+        self.component_bindings.register_declared(plugin_id, "tool")
 
-    def _register_plugin_hooks_for(self, plugin_id: str):
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        plugin_instance = self.plugin_instances.get(plugin_id)
-        for hook in comp.hooks:
-            bound_handler = hook.handler
-            bound_handler = resolve_component_callback(plugin_instance, bound_handler)
-            hook.handler = bound_handler
-            if hook not in event_handler_reg.get_handlers(hook.event_type):
-                event_handler_reg.register(hook)
-        if comp.hooks:
-            logger.info(f"Registered {len(comp.hooks)} hooks from {plugin_id}")
+    def _register_plugin_hooks_for(self, plugin_id: str) -> None:
+        self.component_bindings.register_declared(plugin_id, "hook")
 
     def _register_plugin_tags_for(self, plugin_id: str) -> None:
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        plugin_instance = self.plugin_instances.get(plugin_id)
-        tag_names: list[str] = []
-        for tag_meta in comp.tags:
-            tag_name = tag_meta["name"]
-            func = comp.tag_funcs.get(tag_name)
-            if not func:
-                continue
-            bound_func = resolve_component_callback(plugin_instance, func)
-            tag = _build_tag_inst(
-                tag_name,
-                tag_meta["description"],
-                bound_func,
-                tag_meta.get("parent", "msg"),
-            )
-            tag_registry.register(tag)
-            comp._tag_bindings[tag_name] = tag
-            tag_names.append(tag_name)
-        if tag_names:
-            logger.info(
-                f"Registered {len(tag_names)} tags from {plugin_id}: {tag_names}"
-            )
+        self.component_bindings.register_declared(plugin_id, "tag")
 
     def register_plugin_tools(self) -> None:
         for plugin_id in registry._plugin_components:
@@ -1046,40 +778,7 @@ class PluginManager:
 
     def _cleanup_plugin_registration(self, plugin_id: str) -> None:
         self.clear_plugin_webui_theme(plugin_id)
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        # clean up tool registration
-        if self.ctx and getattr(self.ctx, "tool_mgr", None):
-            for tool_name, binding in list(comp._tool_bindings.items()):
-                try:
-                    if self.ctx.tool_mgr.tool_set.get(tool_name) is binding:
-                        self.ctx.tool_mgr.unregister_tool(tool_name)
-                    comp._tool_bindings.pop(tool_name, None)
-                except Exception as e:
-                    logger.error(
-                        f"Failed to unregister tool {tool_name} for plugin {plugin_id}: {e}"
-                    )
-
-        # clean up hook registration
-        for hook in comp.hooks:
-            event_handler_reg.del_handler(hook)
-
-        # clean up tag registration
-        for tag_name, binding in list(comp._tag_bindings.items()):
-            if tag_registry.get(tag_name) is binding:
-                tag_registry.unregister(tag_name)
-            comp._tag_bindings.pop(tag_name, None)
-
-        # Widget declarations are module-level metadata, just like API and page
-        # declarations.  Keep them across disable/enable so init_plugin() can
-        # make them available again without re-importing the plugin module.
-
-        # clean up FastAPI routes (API routes, page routes, static mounts)
-        self._remove_plugin_routes(plugin_id)
-
-        for kind, identity in self._runtime_components.pop(plugin_id, []):
-            getattr(comp, f"unregister_{kind}")(*identity)
+        self.component_bindings.cleanup(plugin_id)
 
     def _load_plugin_config_from_file(self, plugin_id: str) -> dict[str, Any]:
         PLUGIN_CONFIG_DIR.mkdir(parents=True, exist_ok=True)

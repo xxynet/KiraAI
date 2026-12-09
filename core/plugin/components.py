@@ -22,7 +22,10 @@ def resolve_component_callback(instance, func: Callable) -> Callable:
     declared = getattr(func, "__func__", func)
     member = getattr(type(instance), name, None) if instance is not None else None
     member_func = getattr(member, "__func__", member)
-    if member_func is not None and unwrap(member_func) is unwrap(declared):
+    if (
+        member_func is not None
+        and unwrap(member_func, stop=lambda current: current is declared) is declared
+    ):
         return getattr(instance, name)
     return func
 
@@ -36,6 +39,9 @@ def normalize_component_path(path: str) -> str:
 class PluginComponents:
     """Typed container for all components registered by a single plugin."""
 
+    runtime_registrations: list[tuple[str, tuple]] = field(
+        default_factory=list, repr=False, compare=False
+    )
     tools: dict[str, dict] = field(default_factory=dict)
     tool_funcs: dict[str, Callable] = field(default_factory=dict)
     _tool_bindings: dict[str, object] = field(
@@ -63,6 +69,41 @@ class PluginComponents:
     subagents: dict[str, "PluginSubAgentRegistration"] = field(default_factory=dict)
     webui_theme: dict[str, dict[str, str]] = field(default_factory=dict)
     webui_theme_order: int = 0
+
+    @staticmethod
+    def component_identity(kind: str, arguments: dict) -> tuple:
+        keys = {
+            "tool": ("name",),
+            "tag": ("name",),
+            "hook": ("handler", "event_type"),
+            "page": ("route",),
+            "api": ("method", "path"),
+            "ws": ("path",),
+            "static": ("path",),
+            "widget": ("widget_id",),
+        }
+        return tuple(arguments[key] for key in keys[kind])
+
+    def has_component(self, kind: str, identity: tuple) -> bool:
+        if kind == "tool":
+            return identity[0] in self.tools
+        if kind == "hook":
+            return any(
+                hook.handler == identity[0] and hook.event_type == identity[1]
+                for hook in self.hooks
+            )
+        attr, keys = {
+            "tag": ("tags", ("name",)),
+            "page": ("pages", ("route",)),
+            "api": ("api_routes", ("method", "path")),
+            "ws": ("ws_routes", ("path",)),
+            "static": ("static_dirs", ("path",)),
+            "widget": ("widgets", ("widget_id",)),
+        }[kind]
+        return any(
+            tuple(entry[key] for key in keys) == identity
+            for entry in getattr(self, attr)
+        )
 
     def has_any(self) -> bool:
         return bool(

@@ -533,6 +533,18 @@ class PluginWebBindings:
         widgets.sort(key=lambda w: w.order)
         return widgets
 
+    def refresh_routes(self, plugin_id: str, kind: str) -> None:
+        """Rebuild one route category while preserving resolved page factories."""
+        self.remove_routes(plugin_id, kind=kind, retain_page_cache=kind == "page")
+        register = {
+            "api": self.register_apis,
+            "ws": self.register_ws,
+            "page": self.register_pages,
+            "static": self.register_static,
+        }[kind]
+        register(plugin_id)
+        self.app.openapi_schema = None
+
     def remove_routes(
         self,
         plugin_id: str,

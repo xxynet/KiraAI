@@ -159,7 +159,7 @@ def test_global_names_cannot_overwrite_another_plugin(runtime, kind):
         with pytest.raises(ValueError, match="owned by other"):
             ctx.register_tag("owned", "Mine", callback)
     assert not getattr(ctx, f"unregister_{kind}")("owned")
-    assert manager._has_component(other, kind, ("owned",))
+    assert other.has_component(kind, ("owned",))
 
 
 def test_cleanup_discards_runtime_components_but_preserves_decorators(runtime):
@@ -185,7 +185,7 @@ def test_cleanup_discards_runtime_components_but_preserves_decorators(runtime):
         and not declared.tags
         and not declared.pages
     )
-    assert not manager._runtime_components
+    assert not registry._plugin_components["runtime"].runtime_registrations
     assert ctx.tool_mgr.tool_set.get("temporary") is None
     assert tag_registry.get("temporary_tag") is None
     assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
@@ -204,8 +204,8 @@ def test_invalid_registration_rolls_back_and_existing_api_survives(runtime):
         ctx.register_api("GET", "/bad", callback, invalid_fastapi_option=True)
     assert client.get("/api/plugin/runtime/good").json() == {"ok": True}
     assert client.get("/api/plugin/runtime/bad").status_code == 404
-    assert not manager._has_component(
-        registry._plugin_components["runtime"], "api", ("GET", "/bad")
+    assert not registry._plugin_components["runtime"].has_component(
+        "api", ("GET", "/bad")
     )
 
 
@@ -262,7 +262,7 @@ def test_initialize_and_terminate_remove_runtime_bindings(runtime, monkeypatch, 
     asyncio.run(manager.init_plugin("runtime"))
     if fail:
         assert "runtime" not in manager.plugin_instances
-        assert not manager._runtime_components
+        assert not registry._plugin_components["runtime"].runtime_registrations
         assert ctx.tool_mgr.tool_set.get("initialized_tool") is None
         assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
         assert client.get("/page/plugin/runtime/initialized").status_code == 404
@@ -274,7 +274,7 @@ def test_initialize_and_terminate_remove_runtime_bindings(runtime, monkeypatch, 
         assert len(event_handler_reg.get_handlers(EventType.ON_LOADED)) == 1
         assert client.get("/page/plugin/runtime/initialized").text == "initialized"
         asyncio.run(manager.terminate("runtime"))
-        assert not manager._runtime_components
+        assert not registry._plugin_components["runtime"].runtime_registrations
         assert ctx.tool_mgr.tool_set.get("initialized_tool") is None
         assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
         assert client.get("/page/plugin/runtime/initialized").status_code == 404
@@ -430,8 +430,8 @@ def test_decorator_and_runtime_paths_share_identity(runtime, kind):
     assert unregister(*unregister_args)
     assert not unregister(*unregister_args)
     if kind == "api":
-        assert manager._has_component(
-            registry._plugin_components["runtime"], "api", ("POST", "/status")
+        assert registry._plugin_components["runtime"].has_component(
+            "api", ("POST", "/status")
         )
 
 
@@ -458,10 +458,10 @@ def test_resolved_pages_follow_current_instance_and_new_declarations(runtime):
     comp = registry._ensure_components("runtime")
     comp.register_page("/version", Plugin.page, auth=False, returns_plugin_page=True)
     manager.plugin_instances["runtime"] = Plugin("first")
-    manager._refresh_plugin_web_routes("runtime", "page")
+    manager._get_web_bindings().refresh_routes("runtime", "page")
     assert client.get("/page/plugin/runtime/version").text == "first"
     manager.plugin_instances["runtime"] = Plugin("second")
-    manager._refresh_plugin_web_routes("runtime", "page")
+    manager._get_web_bindings().refresh_routes("runtime", "page")
     assert client.get("/page/plugin/runtime/version").text == "second"
     manager._cleanup_plugin_registration("runtime")
     assert not manager._get_web_bindings()._resolved_pages
@@ -508,7 +508,7 @@ def test_failed_initialization_keeps_other_plugins_live_bindings(runtime, monkey
     assert ctx.tool_mgr.tool_set.get("temporary") is None
     assert tag_registry.get("temporary_tag") is None
     assert client.get("/page/plugin/runtime/temporary").status_code == 404
-    assert not manager._runtime_components
+    assert not registry._plugin_components["runtime"].runtime_registrations
 
 
 def test_unregister_and_cleanup_do_not_remove_replaced_global_bindings(runtime):
@@ -580,7 +580,7 @@ def test_root_static_mount_removal_preserves_sibling_plugin(
     registry._plugin_module_paths["runtime2"] = root
     manager.plugin_instances["runtime2"] = SimpleNamespace()
     ctx.register_static("/", "assets")
-    manager.register_runtime_component("runtime2", "static", "/", "assets")
+    manager.component_bindings.register("runtime2", "static", "/", "assets")
     assert client.get("/static/plugin/runtime/hello.txt").text == "asset"
     assert client.get("/static/plugin/runtime2/hello.txt").text == "asset"
     if cleanup == "unregister":
@@ -604,3 +604,72 @@ def test_removing_last_page_releases_resolved_descriptor(runtime):
     assert manager._get_web_bindings()._resolved_pages
     assert ctx.unregister_page("/only")
     assert not manager._get_web_bindings()._resolved_pages
+
+
+@pytest.mark.parametrize("kind", ["tool", "tag", "hook"])
+def test_runtime_wrapped_closures_keep_their_behavior(runtime, kind):
+    from functools import wraps
+
+    ctx, manager, _, _ = runtime
+
+    class Plugin:
+        async def action(self, *args, **kwargs):
+            return "class method"
+
+    instance = Plugin()
+    manager.plugin_instances["runtime"] = instance
+    calls = []
+
+    @wraps(Plugin.action)
+    async def closure(*args, **kwargs):
+        calls.append("closure")
+        return "runtime closure"
+
+    if kind == "tool":
+        ctx.register_tool("wrapped_runtime", "Runtime closure", {}, closure)
+        assert (
+            asyncio.run(ctx.tool_mgr.tool_set.get("wrapped_runtime").execute())
+            == "runtime closure"
+        )
+    elif kind == "tag":
+        ctx.register_tag("wrapped_runtime", "Runtime closure", closure)
+        assert (
+            asyncio.run(tag_registry.get("wrapped_runtime").handle("value"))
+            == "runtime closure"
+        )
+    else:
+        ctx.register_hook(closure, Priority.MEDIUM, EventType.ON_LOADED)
+        asyncio.run(
+            event_handler_reg.get_handlers(EventType.ON_LOADED)[0].exec_handler()
+        )
+        assert ctx.unregister_hook(closure, EventType.ON_LOADED)
+    assert calls == ["closure"]
+
+
+@pytest.mark.parametrize("cleanup", [False, True])
+@pytest.mark.parametrize("parent", [None, "msg"])
+def test_tag_removal_preserves_other_namespace(runtime, cleanup, parent):
+    ctx, manager, _, _ = runtime
+
+    async def callback(*args, **kwargs):
+        return "ok"
+
+    ctx.register_tag("shared_name", "Owned", callback, parent=parent)
+    owned = tag_registry.get("shared_name")
+    other = registry._ensure_components("other")
+    other.register_tag(
+        "shared_name",
+        "Other namespace",
+        callback,
+        parent="msg" if parent is None else None,
+    )
+    manager._register_plugin_tags_for("other")
+    replacement = other._tag_bindings["shared_name"]
+    assert owned in tag_registry.get_all() + tag_registry.get_all_root()
+    if cleanup:
+        manager._cleanup_plugin_registration("runtime")
+    else:
+        assert ctx.unregister_tag("shared_name")
+    assert owned not in tag_registry.get_all() + tag_registry.get_all_root()
+    assert tag_registry.get("shared_name") is replacement
+    assert not registry._plugin_components["runtime"]._tag_bindings
