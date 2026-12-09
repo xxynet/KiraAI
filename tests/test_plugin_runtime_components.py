@@ -855,3 +855,226 @@ def test_only_page_factory_can_unregister_itself_and_register_again(runtime):
     assert not manager._get_web_bindings()._resolved_pages
     ctx.register_page("/only", PluginPage.from_html("restored"), auth=False)
     assert client.get("/page/plugin/runtime/only").text == "restored"
+
+
+@pytest.mark.parametrize("operation", ["register", "unregister"])
+def test_declared_hook_identity_before_publication(runtime, operation):
+    ctx, manager, _, _ = runtime
+
+    class Plugin:
+        async def handler(self):
+            pass
+
+    instance = Plugin()
+    manager.plugin_instances["runtime"] = instance
+    comp = registry._ensure_components("runtime")
+    comp.register_hook(Plugin.handler, Priority.MEDIUM, EventType.ON_LOADED)
+    if operation == "register":
+        with pytest.raises(ValueError, match="already registered"):
+            ctx.register_hook(instance.handler, Priority.HIGH, EventType.ON_LOADED)
+        assert comp.hooks[0].handler is Plugin.handler
+        manager.component_bindings.register_declared("runtime", "hook")
+        assert len(event_handler_reg.get_handlers(EventType.ON_LOADED)) == 1
+    else:
+        assert ctx.unregister_hook(instance.handler, EventType.ON_LOADED)
+        manager.component_bindings.register_declared("runtime", "hook")
+        assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
+
+
+@pytest.mark.parametrize("failure", ["raise", "invalid", "async"])
+def test_failed_runtime_page_does_not_reserve_route(runtime, failure):
+    ctx, manager, client, _ = runtime
+    calls = []
+
+    def stable():
+        calls.append("stable")
+        return PluginPage.from_html("stable")
+
+    ctx.register_page("/stable", stable, auth=False)
+
+    async def asynchronous():
+        return PluginPage.from_html("async")
+
+    def broken():
+        if failure == "raise":
+            raise ValueError("factory failed")
+        if failure == "async":
+            return asynchronous()
+        return None
+
+    with pytest.raises((ValueError, TypeError)):
+        ctx.register_page("/retry", broken, auth=False)
+    comp = registry._plugin_components["runtime"]
+    assert not comp.has_component("page", ("/retry",))
+    assert ("page", ("/retry",)) not in comp.runtime_registrations
+    assert client.get("/page/plugin/runtime/stable").text == "stable"
+    ctx.register_page("/retry", PluginPage.from_html("fixed"), auth=False)
+    assert client.get("/page/plugin/runtime/retry").text == "fixed"
+    assert calls == ["stable"]
+
+
+@pytest.mark.parametrize("failure", ["missing", "mount"])
+def test_failed_runtime_static_can_be_retried(runtime, monkeypatch, failure):
+    ctx, manager, client, root = runtime
+    (root / "stable").mkdir()
+    (root / "stable" / "index.txt").write_text("stable")
+    ctx.register_static("/stable", "stable")
+    if failure == "mount":
+        (root / "generated").mkdir()
+        original_mount = client.app.mount
+
+        def fail_mount(path, *args, **kwargs):
+            if path.endswith("/assets"):
+                raise ValueError("mount failed")
+            return original_mount(path, *args, **kwargs)
+
+        monkeypatch.setattr(client.app, "mount", fail_mount)
+    with pytest.raises(ValueError):
+        ctx.register_static("/assets", "generated")
+    comp = registry._plugin_components["runtime"]
+    assert not comp.has_component("static", ("/assets",))
+    assert ("static", ("/assets",)) not in comp.runtime_registrations
+    assert client.get("/static/plugin/runtime/stable/index.txt").text == "stable"
+    if failure == "mount":
+        monkeypatch.setattr(client.app, "mount", original_mount)
+    else:
+        (root / "generated").mkdir()
+    (root / "generated" / "index.txt").write_text("fixed")
+    ctx.register_static("/assets", "generated")
+    assert client.get("/static/plugin/runtime/assets/index.txt").text == "fixed"
+
+
+def test_page_factory_repeated_replacement_is_rejected(runtime):
+    ctx, manager, client, _ = runtime
+    ctx.register_page("/stable", PluginPage.from_html("stable"), auth=False)
+    calls = []
+
+    def repeating():
+        calls.append("called")
+        if len(calls) > 10:
+            raise AssertionError("unbounded page factory resolution")
+        ctx.unregister_page("/loop")
+        ctx.register_page("/loop", repeating, auth=False)
+        return PluginPage.from_html("replaced")
+
+    with pytest.raises(RuntimeError, match="page factory"):
+        ctx.register_page("/loop", repeating, auth=False)
+    assert len(calls) == 8
+    assert not registry._plugin_components["runtime"].has_component("page", ("/loop",))
+    assert client.get("/page/plugin/runtime/stable").text == "stable"
+    ctx.register_page("/loop", PluginPage.from_html("fixed"), auth=False)
+    assert client.get("/page/plugin/runtime/loop").text == "fixed"
+
+
+def test_old_suspended_callback_cannot_mutate_reenabled_plugin(runtime, monkeypatch):
+    from core.plugin import BasePlugin
+
+    ctx, manager, _, _ = runtime
+    manager.plugin_instances.clear()
+    monkeypatch.setattr(manager, "_load_plugin_config_from_file", lambda plugin_id: {})
+    monkeypatch.setattr(manager, "_save_plugin_state", lambda: None)
+    errors = []
+
+    class Plugin(BasePlugin):
+        async def initialize(self):
+            self.ctx.register_tool("search", "Search", {}, self.search)
+
+        async def terminate(self):
+            pass
+
+        async def search(self):
+            return "result"
+
+        async def callback(self, started, resume):
+            started.set()
+            await resume.wait()
+            for mutation in (
+                lambda: self.ctx.unregister_tool("search"),
+                lambda: self.ctx.register_tool("late", "Late", {}, self.search),
+            ):
+                try:
+                    mutation()
+                except RuntimeError as error:
+                    errors.append(error)
+
+    monkeypatch.setitem(registry._plugin_classes, "runtime", Plugin)
+
+    async def scenario():
+        await manager.init_plugin("runtime")
+        old = manager.plugin_instances["runtime"]
+        started, resume = asyncio.Event(), asyncio.Event()
+        task = asyncio.create_task(old.callback(started, resume))
+        await started.wait()
+        await manager.set_plugin_enabled("runtime", False)
+        await manager.set_plugin_enabled("runtime", True)
+        replacement = manager.plugin_instances["runtime"]
+        binding = ctx.tool_mgr.tool_set.get("search")
+        resume.set()
+        await task
+        assert len(errors) == 2
+        assert all("inactive plugin instance" in str(error) for error in errors)
+        assert ctx.tool_mgr.tool_set.get("search") is binding
+        assert ctx.tool_mgr.tool_set.get("late") is None
+        assert replacement.ctx.unregister_tool("search")
+
+    asyncio.run(scenario())
+
+
+
+def test_finite_repeated_page_factory_can_settle(runtime):
+    ctx, _, client, _ = runtime
+    calls = []
+
+    def factory():
+        calls.append("called")
+        if len(calls) < 3:
+            ctx.unregister_page("/finite")
+            ctx.register_page("/finite", factory, auth=False)
+        return PluginPage.from_html(f"pass {len(calls)}")
+
+    ctx.register_page("/finite", factory, auth=False)
+    assert calls == ["called"] * 3
+    assert client.get("/page/plugin/runtime/finite").text == "pass 3"
+
+
+def test_page_factory_chain_has_total_resolution_limit(runtime):
+    ctx, manager, client, _ = runtime
+    calls = []
+    ctx.register_page("/stable", PluginPage.from_html("stable"), auth=False)
+
+    def factory():
+        def next_factory():
+            calls.append("called")
+            if len(calls) > 256:
+                raise AssertionError("unbounded page factory resolution")
+            ctx.unregister_page("/chain")
+            ctx.register_page("/chain", factory(), auth=False)
+            return PluginPage.from_html("replaced")
+        return next_factory
+
+    with pytest.raises(RuntimeError, match="page factory"):
+        ctx.register_page("/chain", factory(), auth=False)
+    assert len(calls) == 128
+    assert not registry._plugin_components["runtime"].has_component("page", ("/chain",))
+    assert client.get("/page/plugin/runtime/stable").text == "stable"
+
+
+def test_failed_nested_page_does_not_leave_declarations(runtime):
+    ctx, manager, client, _ = runtime
+    ctx.register_page("/stable", PluginPage.from_html("stable"), auth=False)
+
+    def broken():
+        raise ValueError("nested failure")
+
+    def outer():
+        ctx.register_page("/nested", broken, auth=False)
+        return PluginPage.from_html("outer")
+
+    with pytest.raises(ValueError, match="nested failure"):
+        ctx.register_page("/outer", outer, auth=False)
+    comp = registry._plugin_components["runtime"]
+    assert not comp.has_component("page", ("/nested",))
+    assert not comp.has_component("page", ("/outer",))
+    assert client.get("/page/plugin/runtime/stable").text == "stable"
+    ctx.register_page("/nested", PluginPage.from_html("fixed"), auth=False)
+    assert client.get("/page/plugin/runtime/nested").text == "fixed"

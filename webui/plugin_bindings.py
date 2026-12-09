@@ -284,6 +284,9 @@ class PluginWebBindings:
         # Factories may change declarations. Finish resolving before mounting,
         # and defer nested refreshes to avoid publishing stale or duplicate routes.
         descriptors: dict[int, tuple[dict, PluginPage | None]] = {}
+        attempted: list[tuple[str, Callable]] = []
+        resolution_limit = max(128, len(comp.pages) * 2)
+        failure: Exception | None = None
         self._pages_resolving.add(plugin_id)
         try:
             while True:
@@ -292,7 +295,33 @@ class PluginWebBindings:
                 )
                 if page is None:
                     break
-                descriptors[id(page)] = (page, self._resolve_page(plugin_id, page))
+                registration = ("page", (page["route"],))
+                runtime = registration in comp.runtime_registrations
+                try:
+                    callback = page.get("func")
+                    if callback is not None:
+                        factory = (page["route"], callback)
+                        if (
+                            attempted.count(factory) >= 8
+                            or len(attempted) >= resolution_limit
+                        ):
+                            raise RuntimeError(
+                                "Repeated or excessive page factory resolution"
+                            )
+                        attempted.append(factory)
+                    descriptors[id(page)] = (
+                        page,
+                        self._resolve_page(plugin_id, page, strict=runtime),
+                    )
+                except Exception as exc:
+                    if not runtime:
+                        raise
+                    # Remove only the failed live declaration, then mount valid pages.
+                    comp.unregister_page(page["route"])
+                    if registration in comp.runtime_registrations:
+                        comp.runtime_registrations.remove(registration)
+                    if failure is None:
+                        failure = exc
         finally:
             self._pages_resolving.discard(plugin_id)
         live_ids = {id(page) for page in comp.pages}
@@ -324,7 +353,12 @@ class PluginWebBindings:
                 f"Registered {len(registered)} page routes from {plugin_id}: {registered}"
             )
 
-    def _resolve_page(self, plugin_id: str, page: dict) -> PluginPage | None:
+        if failure is not None:
+            raise failure
+
+    def _resolve_page(
+        self, plugin_id: str, page: dict, *, strict: bool = False
+    ) -> PluginPage | None:
         page_obj = page.get("page")
         if page_obj is not None:
             return page_obj
@@ -334,6 +368,10 @@ class PluginWebBindings:
         func_name = getattr(func, "__name__", type(func).__name__)
         inst = self.manager.get_plugin_inst(plugin_id)
         if inst is None:
+            if strict:
+                raise RuntimeError(
+                    f"Plugin {plugin_id}: instance not available for {func_name}"
+                )
             logger.error(f"Plugin {plugin_id}: instance not available for {func_name}")
             return None
         cached = self._resolved_pages.get(plugin_id)
@@ -350,11 +388,19 @@ class PluginWebBindings:
                 )
                 if asyncio.iscoroutine(page_obj):
                     page_obj.close()
+                if strict:
+                    raise TypeError("PluginPage factories must be synchronous")
                 return None
         except Exception as e:
+            if strict:
+                raise
             logger.error(f"Plugin {plugin_id}: failed to call {func_name}(): {e}")
             return None
         if not isinstance(page_obj, PluginPage):
+            if strict:
+                raise TypeError(
+                    f"Plugin {plugin_id}: {func_name}() did not return PluginPage"
+                )
             logger.error(f"Plugin {plugin_id}: {func_name}() did not return PluginPage")
             return None
         if cached is not None and cached[0] is inst:
@@ -493,7 +539,10 @@ class PluginWebBindings:
             path_prefix = static["path"].lstrip("/")
             full_path = f"/static/plugin/{plugin_id}/{path_prefix}"
             dir_path = plugin_root / static["directory"]
+            runtime = ("static", (static["path"],)) in comp.runtime_registrations
             if not dir_path.exists() or not dir_path.is_dir():
+                if runtime:
+                    raise ValueError(f"Static directory is unavailable: {dir_path}")
                 continue
             try:
                 self.app.mount(
@@ -507,6 +556,8 @@ class PluginWebBindings:
                 )
                 registered.append(full_path)
             except Exception as e:
+                if runtime:
+                    raise
                 logger.error(
                     f"Failed to mount static dir {dir_path} for plugin {plugin_id}: {e}"
                 )

@@ -13,7 +13,7 @@ from .components import (
     normalize_component_path,
     resolve_component_callback,
 )
-from .handlers import event_handler_reg
+from .handlers import EventHandler, event_handler_reg
 from .pages import PluginPage
 
 if TYPE_CHECKING:
@@ -41,6 +41,29 @@ class PluginComponentBindings:
 
     def __init__(self, manager: "PluginManager") -> None:
         self.manager = manager
+
+    def check_instance(self, plugin_id: str, instance: object | None) -> None:
+        if (
+            instance is not None
+            and self.manager.plugin_instances.get(plugin_id) is not instance
+        ):
+            raise RuntimeError(
+                "Cannot mutate components from an inactive plugin instance"
+            )
+
+    def _find_hook(
+        self, plugin_id: str, comp: PluginComponents, identity: tuple
+    ) -> EventHandler | None:
+        instance = self.manager.plugin_instances.get(plugin_id)
+        return next(
+            (
+                hook
+                for hook in comp.hooks
+                if hook.event_type == identity[1]
+                and resolve_component_callback(instance, hook.handler) == identity[0]
+            ),
+            None,
+        )
 
     def _refresh_routes(self, plugin_id: str, kind: str) -> None:
         if self.manager._web_app is not None:
@@ -152,7 +175,12 @@ class PluginComponentBindings:
                 )
             )
         identity = comp.component_identity(kind, values)
-        if comp.has_component(kind, identity):
+        exists = (
+            self._find_hook(plugin_id, comp, identity) is not None
+            if kind == "hook"
+            else comp.has_component(kind, identity)
+        )
+        if exists:
             raise ValueError(f"Component {kind} {identity} is already registered")
         if kind in {"tool", "tag"}:
             for owner, other in registry._plugin_components.items():
@@ -167,6 +195,12 @@ class PluginComponentBindings:
             )
             if existing is not None:
                 raise ValueError(f"Component {kind} {identity[0]} already exists")
+        if kind == "static":
+            root = manager.get_plugin_module_path(plugin_id)
+            if root is None or not (root / values["directory"]).is_dir():
+                raise ValueError(
+                    f"Static directory is unavailable: {values['directory']}"
+                )
         # Validate metadata before changing the plugin's declarations.
         candidate = PluginComponents()
         getattr(candidate, f"register_{kind}")(*bound.args, **bound.kwargs)
@@ -191,6 +225,10 @@ class PluginComponentBindings:
                 ),
                 identity[1],
             )
+        if kind == "hook" and comp is not None:
+            hook = self._find_hook(plugin_id, comp, identity)
+            if hook is not None:
+                identity = (hook.handler, hook.event_type)
         if comp is None or not comp.has_component(kind, identity):
             return False
         self.withdraw(comp, kind, identity)

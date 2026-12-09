@@ -11,11 +11,13 @@ from ..pages import PageMenu, PluginPage
 from ..subagent import SubAgentPreset
 
 if TYPE_CHECKING:
+    from ..base import BasePlugin
     from ..manager import PluginManager
 
 
 class RegistrationMixin:
     plugin_mgr: PluginManager | None
+    _component_instance: BasePlugin | None = None
 
     def set_webui_theme(
         self,
@@ -62,6 +64,9 @@ class RegistrationMixin:
             del frame
         if not plugin_id:
             raise RuntimeError("Plugin context is not associated with a loaded plugin")
+        self.plugin_mgr.component_bindings.check_instance(
+            plugin_id, self._component_instance
+        )
         return plugin_id
 
     def register_tool(
