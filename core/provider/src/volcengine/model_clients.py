@@ -18,9 +18,11 @@ from core.provider.openai_compatible import OpenAICompatibleLLMClient
 
 logger = get_logger("provider", "purple")
 
+DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+
 
 class VolcengineLLMClient(OpenAICompatibleLLMClient):
-    pass
+    DEFAULT_BASE_URL = DEFAULT_BASE_URL
 
 
 class VolcengineImageClient(ImageModelClient):
@@ -29,7 +31,9 @@ class VolcengineImageClient(ImageModelClient):
 
     async def text_to_image(self, prompt) -> Image:
         async with AsyncOpenAI(
-            base_url=get_provider_base_url(self.model.provider_config),
+            base_url=get_provider_base_url(
+                self.model.provider_config, default=DEFAULT_BASE_URL
+            ),
             api_key=self.model.provider_config.get("api_key", ""),
         ) as client:
             image_size = self.model.model_config.get("size", None)
@@ -57,7 +61,7 @@ class VolcengineImageClient(ImageModelClient):
         async with AsyncOpenAI(
             base_url=get_provider_base_url(
                 self.model.provider_config,
-                default="https://ark.cn-beijing.volces.com/api/v3",
+                default=DEFAULT_BASE_URL,
             ),
             api_key=self.model.provider_config.get("api_key", ""),
         ) as client:
@@ -211,7 +215,9 @@ class VolcengineEmbeddingClient(EmbeddingModelClient):
 
         async with AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=get_provider_base_url(self.model.provider_config),
+            base_url=get_provider_base_url(
+                self.model.provider_config, default=DEFAULT_BASE_URL
+            ),
             timeout=validated_timeout,
         ) as client:
             try:

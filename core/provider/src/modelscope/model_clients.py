@@ -24,7 +24,7 @@ class ImageGenerationTimeoutError(TimeoutError):
 
 
 class ModelScopeLLMClient(OpenAICompatibleLLMClient):
-    pass
+    DEFAULT_BASE_URL = "https://api-inference.modelscope.cn/v1"
 
 
 class ModelScopeImageClient(ImageModelClient):

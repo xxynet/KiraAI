@@ -29,15 +29,21 @@ from core.provider.src.deepseek.model_clients import (
 )
 from core.provider.src.deepseek.provider import DeepSeekProvider
 from core.provider.src.gptsovits.model_clients import GptSovitsTTSClient
+from core.provider.src.modelscope.model_clients import ModelScopeLLMClient
 from core.provider.src.openai.model_clients import (
     OpenAIEmbeddingClient,
     OpenAIImageClient,
 )
 from core.provider.src.openai.provider import OpenAIProvider
+from core.provider.src.siliconflow_cn.model_clients import (
+    SiliconflowLLMClient,
+    SiliconflowTTSClient,
+)
 from core.provider.src.typesafe.model_clients import request_json
 from core.provider.src.volcengine.model_clients import (
     VolcengineEmbeddingClient,
     VolcengineImageClient,
+    VolcengineLLMClient,
 )
 from core.provider.src.volcengine.provider import VolcengineProvider
 
@@ -107,7 +113,6 @@ def _model_info(model_type: ModelType, base_url) -> ModelInfo:
         (OpenAICompatibleTTSClient, ModelType.TTS),
         (OpenAICompatibleSTTClient, ModelType.STT),
         (OpenAIImageClient, ModelType.IMAGE),
-        (DeepSeekLLMClient, ModelType.LLM),
     ],
 )
 async def test_build_client_strips_base_url_and_uses_sdk_default_when_blank(
@@ -125,6 +130,42 @@ async def test_build_client_strips_base_url_and_uses_sdk_default_when_blank(
         blank_client = client_cls(_model_info(model_type, blank))
         async with blank_client._build_client() as sdk_client:
             assert str(sdk_client.base_url) == "https://api.openai.com/v1/"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_cls", "model_type", "expected_default_url"),
+    [
+        (DeepSeekLLMClient, ModelType.LLM, "https://api.deepseek.com"),
+        (SiliconflowLLMClient, ModelType.LLM, "https://api.siliconflow.cn/v1/"),
+        (SiliconflowTTSClient, ModelType.TTS, "https://api.siliconflow.cn/v1/"),
+        (
+            VolcengineLLMClient,
+            ModelType.LLM,
+            "https://ark.cn-beijing.volces.com/api/v3/",
+        ),
+        (
+            ModelScopeLLMClient,
+            ModelType.LLM,
+            "https://api-inference.modelscope.cn/v1/",
+        ),
+    ],
+)
+async def test_non_openai_clients_use_provider_default_when_blank(
+    monkeypatch, client_cls, model_type, expected_default_url
+):
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai-env.example/v1")
+
+    padded_client = client_cls(
+        _model_info(model_type, "  https://proxy.example/custom/v1///  ")
+    )
+    async with padded_client._build_client() as sdk_client:
+        assert str(sdk_client.base_url) == "https://proxy.example/custom/v1/"
+
+    for blank in ("", "   \t\n ", None, ...):
+        blank_client = client_cls(_model_info(model_type, blank))
+        async with blank_client._build_client() as sdk_client:
+            assert str(sdk_client.base_url) == expected_default_url
 
 
 @pytest.mark.asyncio
@@ -153,7 +194,7 @@ async def test_build_client_strips_base_url_and_uses_sdk_default_when_blank(
             "core.provider.src.volcengine.model_clients",
             VolcengineEmbeddingClient,
             "",
-            None,
+            "https://ark.cn-beijing.volces.com/api/v3",
         ),
     ],
 )
@@ -187,7 +228,7 @@ async def test_embedding_clients_pass_normalized_base_url(
     ("editing", "raw_base_url", "expected_base_url"),
     [
         (False, "  https://ark.example/api/v3/  ", "https://ark.example/api/v3"),
-        (False, "   ", None),
+        (False, "   ", "https://ark.cn-beijing.volces.com/api/v3"),
         (True, "  https://ark.example/api/v3/  ", "https://ark.example/api/v3"),
         (True, "   ", "https://ark.cn-beijing.volces.com/api/v3"),
     ],

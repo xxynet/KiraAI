@@ -49,6 +49,8 @@ def build_llm_default_headers(provider_config: dict | None) -> dict[str, str]:
 
 
 class OpenAICompatibleLLMClient(LLMModelClient):
+    DEFAULT_BASE_URL: str | None = None
+
     def __init__(self, model: ModelInfo):
         super().__init__(model)
 
@@ -56,7 +58,9 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=get_provider_base_url(self.model.provider_config),
+            base_url=get_provider_base_url(
+                self.model.provider_config, default=self.DEFAULT_BASE_URL
+            ),
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -227,6 +231,8 @@ class OpenAICompatibleLLMClient(LLMModelClient):
 
 
 class OpenAICompatibleTTSClient(TTSModelClient):
+    DEFAULT_BASE_URL: str | None = None
+
     def __init__(self, model: ModelInfo):
         super().__init__(model)
 
@@ -258,7 +264,9 @@ class OpenAICompatibleTTSClient(TTSModelClient):
             default_headers = None
         return AsyncOpenAI(
             api_key=provider_config.get("api_key", ""),
-            base_url=get_provider_base_url(provider_config),
+            base_url=get_provider_base_url(
+                provider_config, default=self.DEFAULT_BASE_URL
+            ),
             default_headers=default_headers,
         )
 
@@ -280,6 +288,8 @@ class OpenAICompatibleTTSClient(TTSModelClient):
 class OpenAICompatibleSTTClient(STTModelClient):
     """Speech-to-text client for OpenAI-compatible transcription APIs."""
 
+    DEFAULT_BASE_URL: str | None = None
+
     def __init__(self, model: ModelInfo):
         super().__init__(model)
 
@@ -297,7 +307,9 @@ class OpenAICompatibleSTTClient(STTModelClient):
         timeout = model_config.get("timeout", 120)
         return AsyncOpenAI(
             api_key=provider_config.get("api_key", ""),
-            base_url=get_provider_base_url(provider_config),
+            base_url=get_provider_base_url(
+                provider_config, default=self.DEFAULT_BASE_URL
+            ),
             default_headers=default_headers,
             timeout=timeout,
         )

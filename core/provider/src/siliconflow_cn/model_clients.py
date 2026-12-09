@@ -28,7 +28,7 @@ logger = get_logger("provider", "purple")
 
 
 class SiliconflowLLMClient(OpenAICompatibleLLMClient):
-    pass
+    DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
 
 
 class SiliconflowImageClient(ImageModelClient):
@@ -60,7 +60,7 @@ class SiliconflowImageClient(ImageModelClient):
 
 
 class SiliconflowTTSClient(OpenAICompatibleTTSClient):
-    pass
+    DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
 
 
 class SiliconflowSTTClient(STTModelClient):
