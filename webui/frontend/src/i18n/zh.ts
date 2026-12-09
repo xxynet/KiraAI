@@ -1234,6 +1234,12 @@ export default {
     new_coming_soon: '新建会话——即将推出',
   },
   logs: {
+    clear_search: '清除搜索',
+    filter: '筛选',
+    search_placeholder: '搜索日志…',
+    no_matches: '没有匹配的日志',
+    display_limit: '显示条数',
+    line_count: '{count} 条',
     title: '系统日志',
     clear: '清除日志',
     clear_confirm: '确定要清除所有日志吗？',

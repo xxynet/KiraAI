@@ -19,7 +19,7 @@ escape_codes["orange"] = "\033[38;5;208m"  # 208 是接近橙色的 ANSI 256 色
 
 logger_color_mapping = {}
 
-MAX_QUEUE_SIZE = 100
+MAX_QUEUE_SIZE = 500
 
 _log_level = "INFO"
 _log_file_path = None

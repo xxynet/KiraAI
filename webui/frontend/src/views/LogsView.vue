@@ -38,7 +38,7 @@
 
         <button
           class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors flex items-center"
-          @click="clearLogs"
+          @click="clearConfirmRef?.open()"
         >
           <IconTrash class="w-5 h-5 mr-2" />
           <span>{{ $t('logs.clear') }}</span>
@@ -55,19 +55,33 @@
 
     <!-- Filter row -->
     <div class="mb-4 flex flex-wrap gap-3 items-center">
-      <!-- Grow-to-fill wrapper: .custom-select is width:100%, which as a flex item
-           resolves to a full-width basis and forces the buttons to wrap. flex-1
-           (basis 0 + grow) instead lets it fill only the space left after the
-           buttons, so it spans the row without pushing them onto a new line;
-           min-w gives it a floor so it wraps gracefully on a narrow screen. -->
-      <div class="flex-1 min-w-[12rem]">
-        <CustomMultiSelect
-          v-model="filterLevels"
-          :options="levelOptions"
-          :placeholder="$t('logs.filter_level')"
-          @update:modelValue="applyFilter"
-        />
+      <div class="flex flex-1 min-w-0 gap-3 items-center basis-full lg:basis-0">
+        <UiButton variant="secondary" class="shrink-0 flex items-center" @click="showFilterPanel = true">
+          <IconFilter class="w-5 h-5 mr-2" />
+          <span>{{ $t('logs.filter') }}</span>
+        </UiButton>
+        <div class="relative flex-1 min-w-0">
+          <UiInput
+            ref="searchInputRef"
+            v-model="searchQuery"
+            type="search"
+            class="log-search-input w-full rounded-lg pl-3 pr-10 py-2"
+            :placeholder="$t('logs.search_placeholder')"
+            :aria-label="$t('logs.search_placeholder')"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-theme-faint text-theme-faint-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            :aria-label="$t('logs.clear_search')"
+            :title="$t('logs.clear_search')"
+            @click="clearSearch"
+          >
+            <IconClose class="w-5 h-5" />
+          </button>
+        </div>
       </div>
+
 
       <button
         class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center whitespace-nowrap"
@@ -84,6 +98,35 @@
         <span>{{ $t('logs.install_deps') }}</span>
       </button>
     </div>
+
+    <Modal v-model="showFilterPanel" content-class="max-w-md" :title="$t('logs.filter')">
+      <fieldset class="px-6 py-5">
+        <legend class="sr-only">{{ $t('logs.filter_level') }}</legend>
+        <p class="text-sm text-theme-supporting mb-3">{{ $t('logs.filter_level') }}</p>
+        <div class="grid grid-cols-2 gap-3 text-sm">
+          <label v-for="option in levelOptions" :key="option.value" class="flex cursor-pointer items-start gap-2 text-theme-body">
+            <input v-model="filterLevels" type="checkbox" :value="option.value" class="ui-checkbox mt-0.5" @change="applyFilter">
+            {{ option.label }}
+          </label>
+        </div>
+      </fieldset>
+      <div class="px-6 pb-5">
+        <label id="log-limit-label" class="block text-sm text-theme-supporting mb-2">{{ $t('logs.display_limit') }}</label>
+        <CustomSelect v-model="displayLimit" :options="limitOptions" aria-labelledby="log-limit-label" />
+      </div>
+      <template #footer>
+        <UiButton @click="showFilterPanel = false">{{ $t('common.close') }}</UiButton>
+      </template>
+    </Modal>
+
+    <ConfirmModal
+      ref="clearConfirmRef"
+      :title="$t('logs.clear')"
+      :message="$t('logs.clear_confirm')"
+      :cancel-text="$t('common.cancel')"
+      :confirm-text="$t('logs.clear')"
+      @confirm="clearLogs"
+    />
 
     <!-- Install dependencies modal -->
     <Modal v-model="showInstallPanel" content-class="max-w-md" :title="$t('logs.install_deps')">
@@ -118,8 +161,8 @@
         style="height: calc(100vh - 18rem);"
         @scroll.passive="onScroll"
       >
-        <div v-if="visibleLogs.length === 0 && pendingCount === 0" class="flex justify-center items-center h-full">
-          <p class="text-theme-subtle">{{ $t('logs.no_logs') }}</p>
+        <div v-if="visibleLogs.length === 0" class="flex justify-center items-center h-full">
+          <p class="text-theme-subtle">{{ searchQuery.trim() ? $t('logs.no_matches') : $t('logs.no_logs') }}</p>
         </div>
         <div
           v-for="log in visibleLogs"
@@ -127,7 +170,12 @@
           data-log-entry
           class="font-mono text-base whitespace-normal break-words"
         >
-          <span class="text-theme-subtle">[{{ log.timestamp }}]</span> <span :class="logLevelColor(log.level)" class="font-semibold whitespace-pre-wrap">{{ padLevel(log.level) }}</span> <span v-if="log.logger" :style="{ color: log.color || '#3b82f6' }" class="font-semibold">[{{ log.logger }}]</span> <span class="text-theme-body whitespace-pre-wrap">{{ log.message }}</span>
+          <template v-for="(part, index) in logParts(log)" :key="index">
+            <span :class="part.class" :style="part.style"><template
+              v-for="(segment, segmentIndex) in highlightText(part.text)"
+              :key="segmentIndex"
+            ><mark v-if="segment.match" class="log-search-match">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template></span>
+          </template>
         </div>
       </div>
 
@@ -158,10 +206,12 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSSE } from '@/composables/useSSE'
-import { getLogHistory, getLogConfig, installPackages } from '@/api/logs'
-import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
+import { getLogHistory, installPackages } from '@/api/logs'
+import CustomSelect from '@/components/common/CustomSelect.vue'
+import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import UiInput from '@/components/ui/UiInput.vue'
 import { notify } from '@/composables/useNotification'
-import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner } from '@/components/icons'
+import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconClose } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -185,7 +235,14 @@ const allLogs = ref<LogRow[]>([])
 // so the rendered list is completely static while the user is reading.
 const pendingLogs = ref<LogRow[]>([])
 const droppedWhileHeld = ref(0)
-const maxQueueSize = ref(100)
+const MAX_BUFFER_SIZE = 500
+const displayLimit = ref(100)
+const limitOptions = computed(() => [100, 200, 500].map(value => ({ value, label: t('logs.line_count', { count: value }) })))
+const searchQuery = ref('')
+const searchInputRef = ref<InstanceType<typeof UiInput> | null>(null)
+const searchTerm = computed(() => searchQuery.value.trim().toLowerCase())
+const showFilterPanel = ref(false)
+const clearConfirmRef = ref<InstanceType<typeof ConfirmModal> | null>(null)
 
 const isPaused = ref(false)
 const autoScroll = ref(true)
@@ -225,9 +282,50 @@ function matchesFilters(log: LogRow): boolean {
   // CRITICAL is treated the same as ERROR
   const normalized = level === 'critical' ? 'error' : level
   return filterLevels.value.includes(normalized)
+    && (!searchTerm.value || logParts(log).some(part => part.text.toLowerCase().includes(searchTerm.value)))
 }
 
-const visibleLogs = computed(() => allLogs.value.filter(matchesFilters))
+const visibleLogs = computed(() => allLogs.value.slice(-displayLimit.value).filter(matchesFilters))
+
+watch(displayLimit, (limit) => {
+  localStorage.setItem('log_display_limit', String(limit))
+  if (!isHeld.value) scrollToBottom()
+})
+
+watch(searchQuery, () => {
+  if (!isHeld.value) scrollToBottom()
+})
+
+function clearSearch() {
+  searchQuery.value = ''
+  searchInputRef.value?.focus()
+}
+
+function logParts(log: LogRow) {
+  return [
+    { text: `[${log.timestamp}] `, class: 'text-theme-subtle' },
+    { text: padLevel(log.level), class: `${logLevelColor(log.level)} font-semibold whitespace-pre-wrap` },
+    { text: log.logger ? ` [${log.logger}]` : '', class: 'font-semibold', style: { color: log.color || '#3b82f6' } },
+    { text: ` ${log.message}`, class: 'text-theme-body whitespace-pre-wrap' },
+  ]
+}
+
+function highlightText(text: string): { text: string; match: boolean }[] {
+  const term = searchTerm.value
+  if (!term) return [{ text, match: false }]
+  const parts: { text: string; match: boolean }[] = []
+  const lowerText = text.toLowerCase()
+  let offset = 0
+  let index = lowerText.indexOf(term)
+  while (index !== -1) {
+    if (index > offset) parts.push({ text: text.slice(offset, index), match: false })
+    parts.push({ text: text.slice(index, index + term.length), match: true })
+    offset = index + term.length
+    index = lowerText.indexOf(term, offset)
+  }
+  if (offset < text.length) parts.push({ text: text.slice(offset), match: false })
+  return parts
+}
 
 function applyFilter() {
   localStorage.setItem('log_filter_levels', JSON.stringify(filterLevels.value))
@@ -272,8 +370,8 @@ function flushPending() {
 }
 
 function trimVisible() {
-  // Cap at maxQueueSize to prevent memory issues
-  const overflow = allLogs.value.length - maxQueueSize.value
+  // Keep enough history for every display limit without reloading the stream.
+  const overflow = allLogs.value.length - MAX_BUFFER_SIZE
   if (overflow > 0) allLogs.value = allLogs.value.slice(overflow)
 }
 
@@ -282,7 +380,7 @@ function ingest(rows: LogRow[]) {
 
   if (isHeld.value) {
     pendingLogs.value.push(...rows)
-    const overflow = pendingLogs.value.length - maxQueueSize.value
+    const overflow = pendingLogs.value.length - MAX_BUFFER_SIZE
     if (overflow > 0) {
       pendingLogs.value = pendingLogs.value.slice(overflow)
       droppedWhileHeld.value += overflow
@@ -328,7 +426,6 @@ function toRows(entries: LogEntry[]): LogRow[] {
 }
 
 function clearLogs() {
-  if (!confirm(t('logs.clear_confirm'))) return
   allLogs.value = []
   pendingLogs.value = []
   droppedWhileHeld.value = 0
@@ -346,7 +443,7 @@ async function refreshLogs() {
   droppedWhileHeld.value = 0
   isPaused.value = false
   try {
-    const res = await getLogHistory(maxQueueSize.value)
+    const res = await getLogHistory(MAX_BUFFER_SIZE)
     allLogs.value = toRows(res.data.logs || [])
     // Defensive cap in case the backend returns more than requested.
     trimVisible()
@@ -480,15 +577,12 @@ onMounted(async () => {
     if (raw !== null) autoScroll.value = JSON.parse(raw) !== false
   } catch { /* ignore */ }
 
-  // Fetch log config (maxQueueSize)
-  try {
-    const configRes = await getLogConfig()
-    maxQueueSize.value = configRes.data.maxQueueSize || 100
-  } catch { /* ignore */ }
+  const savedLimit = Number(localStorage.getItem('log_display_limit'))
+  if ([100, 200, 500].includes(savedLimit)) displayLimit.value = savedLimit
 
   // Load history
   try {
-    const res = await getLogHistory(maxQueueSize.value)
+    const res = await getLogHistory(MAX_BUFFER_SIZE)
     allLogs.value = toRows(res.data.logs || [])
     // Defensive cap in case the backend returns more than requested.
     trimVisible()

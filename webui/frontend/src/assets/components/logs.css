@@ -36,3 +36,19 @@
 #log-container p {
   color: var(--color-log-muted);
 }
+
+.log-search-match {
+  background-color: #fde68a;
+  color: #78350f;
+  border-radius: 2px;
+}
+
+.dark .log-search-match {
+  background-color: #854d0e;
+  color: #fef3c7;
+}
+
+.log-search-input::-webkit-search-cancel-button {
+  appearance: none;
+  -webkit-appearance: none;
+}
