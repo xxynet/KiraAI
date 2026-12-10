@@ -10,8 +10,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from core.logging_manager import get_logger
 from core.utils.github_api import parse_github_url
 from core.utils.github_credentials import GitHubCredentials
+
+logger = get_logger("github", "blue")
 
 GITHUB_CLIENT_ID = "Iv23limZO733MNXsDFfP"
 
@@ -402,6 +405,14 @@ class GitHubConnection:
                                 else f"Repository unavailable: {path}",
                             }
                         }
+            for path, result in results.items():
+                error = result["error"]
+                logger.warning(
+                    "GitHub query Star status for %s failed [%s]: %s",
+                    path,
+                    error["code"],
+                    error["message"],
+                )
             return {
                 "results": {
                     repo: results[path]

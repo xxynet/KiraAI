@@ -911,3 +911,141 @@ def test_permission_error_includes_request_and_github_diagnostics_without_token(
     assert "metadata=read,starring=write" in captured.value.message
     assert "diagnostic-id" in captured.value.message
     assert "private-token" not in captured.value.message
+
+
+@pytest.fixture
+def github_logs(caplog):
+    from core.utils.github import logger
+
+    logger.addHandler(caplog.handler)
+    try:
+        yield caplog
+    finally:
+        logger.removeHandler(caplog.handler)
+
+
+@pytest.mark.parametrize(
+    "method,url,payload,operation,context",
+    [
+        ("GET", "/api/github/status", None, "current", "status"),
+        ("POST", "/api/github/device", None, "start", "start device authorization"),
+        (
+            "POST",
+            "/api/github/device/poll",
+            {"flow_id": "private-flow"},
+            "poll",
+            "poll device authorization",
+        ),
+        (
+            "DELETE",
+            "/api/github/device?flow_id=private-flow",
+            None,
+            "cancel",
+            "cancel device authorization",
+        ),
+        ("DELETE", "/api/github/connection", None, "disconnect", "disconnect"),
+        (
+            "POST",
+            "/api/github/stars",
+            {"repos": ["https://github.com/a/b"]},
+            "star_statuses",
+            "query Star statuses",
+        ),
+        (
+            "PUT",
+            "/api/github/star",
+            {"repo": "https://github.com/a/b", "starred": False},
+            "star",
+            "unstar https://github.com/a/b",
+        ),
+    ],
+)
+def test_route_failures_log_details_and_exception_chain(
+    github_logs, method, url, payload, operation, context
+):
+    app = FastAPI()
+    routes = GitHubRoutes(app)
+    routes.register()
+    app.dependency_overrides[require_auth] = lambda: "admin"
+    try:
+        raise OSError("Original storage failure")
+    except OSError as cause:
+        error = GitHubError("storage", "Full storage error", 500)
+        error.__cause__ = cause
+    setattr(routes.connection, operation, AsyncMock(side_effect=error))
+    result = TestClient(app).request(method, url, json=payload)
+    assert result.status_code == 500
+    assert result.json()["detail"] == {
+        "code": "storage",
+        "message": "Full storage error",
+    }
+    assert context in github_logs.text
+    assert "[storage]: Full storage error" in github_logs.text
+    assert "Original storage failure" in github_logs.text
+    assert "private-flow" not in github_logs.text
+
+
+def test_star_permission_failure_logs_request_diagnostics(github_logs, connection):
+    app = FastAPI()
+    routes = GitHubRoutes(app)
+    routes.connection = connection
+    routes.register()
+    app.dependency_overrides[require_auth] = lambda: "admin"
+    connected_authorization(connection)
+    connection.request.return_value = httpx.Response(
+        403,
+        json={"message": "Resource not accessible by integration"},
+        headers={
+            "x-accepted-github-permissions": "starring=write",
+            "x-github-request-id": "test-request-id",
+        },
+        request=httpx.Request(
+            "PUT",
+            "https://api.github.com/user/starred/a/b",
+            headers={"Authorization": "Bearer private-token"},
+        ),
+    )
+    result = TestClient(app).put(
+        "/api/github/star", json={"repo": "https://github.com/a/b", "starred": True}
+    )
+    assert result.status_code == 502
+    for detail in (
+        "Star https://github.com/a/b",
+        "[permission]",
+        "Resource not accessible by integration",
+        "PUT https://api.github.com/user/starred/a/b",
+        "starring=write",
+        "test-request-id",
+    ):
+        assert detail in github_logs.text
+    assert "private-token" not in github_logs.text
+    assert "Authorization" not in github_logs.text
+
+
+@pytest.mark.asyncio
+async def test_partial_star_failures_are_logged(github_logs, connection):
+    connected_authorization(connection)
+    connection.request.return_value = response(
+        data={"r0": {"viewerHasStarred": True}, "r1": None},
+        errors=[
+            {"type": "NOT_FOUND", "path": ["r1"], "message": "Full repository error"}
+        ],
+    )
+    await connection.star_statuses(["https://github.com/a/b", "https://github.com/c/d"])
+    assert "c/d failed [api]" in github_logs.text
+    assert "Full repository error" in github_logs.text
+    assert "NOT_FOUND" in github_logs.text
+    assert "private-token" not in github_logs.text
+    assert len(github_logs.records) == 1
+
+
+@pytest.mark.asyncio
+async def test_pending_authorization_does_not_log_failure(github_logs, connection):
+    connection.request.side_effect = [
+        response(device_code="private-device", user_code="ABCD-EFGH", expires_in=900),
+        response(error="authorization_pending"),
+    ]
+    started = await connection.start()
+    connection.authorization.next_poll = 0
+    assert (await connection.poll(started["flow_id"]))["status"] == "pending"
+    assert not github_logs.records
