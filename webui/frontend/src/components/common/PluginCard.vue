@@ -135,7 +135,8 @@
         </button>
       </div>
       <!-- Store mode: Install / Update button -->
-      <div v-if="mode === 'store'" class="flex items-center justify-end">
+      <div v-if="mode === 'store'" class="flex items-center justify-end gap-3">
+        <div class="mr-auto"><GitHubStarButton :repo="repo" /></div>
         <button
           v-if="installed && hasUpdate"
           type="button"
@@ -178,6 +179,7 @@ import { computed } from 'vue'
 import { IconInfo, IconGithub, IconSpinner } from '@/components/icons'
 import { useTheme } from '@/composables/useTheme'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
+import GitHubStarButton from '@/components/common/GitHubStarButton.vue'
 
 const props = withDefaults(defineProps<{
   id: string

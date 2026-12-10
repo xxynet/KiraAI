@@ -22,6 +22,7 @@ from webui.middleware import (
 from webui.routes.adapters import AdaptersRoutes
 from webui.routes.auth import AuthRoutes
 from webui.routes.config import ConfigRoutes
+from webui.routes.github import GitHubRoutes
 from webui.routes.logs import LogsRoutes
 from webui.routes.mcp import McpRoutes
 from webui.routes.overview import OverviewRoutes
@@ -160,6 +161,7 @@ class KiraWebUI:
         AdaptersRoutes(self.app, self.lifecycle).register()
         PluginsRoutes(self.app, self.lifecycle).register()
         PluginStoreRoutes(self.app, self.lifecycle).register()
+        GitHubRoutes(self.app, self.lifecycle).register()
         ProvidersRoutes(self.app, self.lifecycle).register()
         SessionsRoutes(self.app, self.lifecycle).register()
         WebChatRoutes(self.app, self.lifecycle).register()
