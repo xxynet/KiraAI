@@ -61,6 +61,7 @@ class DeepSeekLLMClient(LLMModelClient):
         model_config = self.model.model_config or {}
         thinking_enabled = model_config.get("thinking_enabled", True)
         reasoning_effort = model_config.get("reasoning_effort", "high")
+        timeout = model_config.get("timeout")
         section_advanced = model_config.get("section_advanced") or {}
         user_extra_body = section_advanced.get("extra_body")
 
@@ -81,6 +82,7 @@ class DeepSeekLLMClient(LLMModelClient):
             "tool_choice": request.tool_choice
             if request.tool_choice != "none"
             else NOT_GIVEN,
+            "timeout": timeout if timeout is not None else NOT_GIVEN,
         }
 
         if thinking_enabled:
