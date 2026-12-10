@@ -7,6 +7,7 @@ import stat
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import BinaryIO
 
 from fastapi import Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -14,6 +15,7 @@ from starlette.background import BackgroundTask
 
 from core.agent.skills_mgr import SkillsManager, SkillValidationError
 from core.logging_manager import get_logger
+from core.utils.async_utils import run_sync
 from core.utils.path_utils import is_within_directory, safe_extract_zip
 from webui.models import SkillFileItem, SkillFileUpdateRequest, SkillItem
 from webui.routes.auth import require_auth
@@ -33,6 +35,11 @@ IMAGE_MIME_TYPES = frozenset(
         "image/vnd.microsoft.icon",
     }
 )
+
+
+def _save_upload_file(path: str, source: BinaryIO) -> None:
+    with open(path, "wb") as dest:
+        shutil.copyfileobj(source, dest)
 
 
 class SkillsRoutes(Routes):
@@ -530,10 +537,11 @@ class SkillsRoutes(Routes):
             import zipfile
 
             # Create a temporary directory to extract the zip
-            with tempfile.TemporaryDirectory() as temp_dir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
                 zip_path = os.path.join(temp_dir, file.filename)
-                with open(zip_path, "wb") as f:
-                    shutil.copyfileobj(file.file, f)
+                await run_sync(
+                    _save_upload_file, zip_path, file.file, settle_timeout=10.0
+                )
 
                 # Extract the zip. safe_extract_zip rejects members whose paths
                 # escape extract_dir (Zip-Slip), unlike a bare extractall().

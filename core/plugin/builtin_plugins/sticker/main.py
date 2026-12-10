@@ -167,8 +167,7 @@ class DefaultStickerPlugin(BasePlugin):
                     logger.error(f"VLM description failed during scan: {item}")
                     continue
                 file, desc = item
-                if desc:
-                    await self.sticker_mgr.register_sticker(file, desc)
+                if desc and await self.sticker_mgr.register_scanned_sticker(file, desc):
                     logger.info(f"Registered sticker: {desc[:60]}")
         else:
             logger.info("All stickers are already registered")
