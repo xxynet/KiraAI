@@ -1,5 +1,6 @@
 """Authenticated WebUI endpoints for GitHub account connections."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Query, Response
@@ -7,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from core.logging_manager import get_logger
 from core.utils.github import GitHubConnection, GitHubError
+from core.utils.github_discussions import GitHubDiscussions
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
 
@@ -28,10 +30,17 @@ class StarRequest(BaseModel):
     starred: bool
 
 
+class PluginCommentRequest(BaseModel):
+    plugin_id: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+    body: str = Field(min_length=1, max_length=10000)
+    reply_to: str | None = Field(default=None, max_length=200)
+
+
 class GitHubRoutes(Routes):
     def __init__(self, app, lifecycle=None):
         super().__init__(app, lifecycle)
         self.connection = GitHubConnection()
+        self.discussions = GitHubDiscussions(self.connection)
 
     def get_routes(self):
         return [
@@ -43,6 +52,8 @@ class GitHubRoutes(Routes):
                 dependencies=[Depends(require_auth)],
             )
             for path, method, endpoint in [
+                ("comments", "GET", self.comments),
+                ("comments", "POST", self.post_comment),
                 ("status", "GET", self.status),
                 ("device", "POST", self.start),
                 ("device/poll", "POST", self.poll),
@@ -122,3 +133,48 @@ class GitHubRoutes(Routes):
                 exc if isinstance(exc, GitHubError) else GitHubError("invalid_repo"),
                 f"{'Star' if payload.starred else 'unstar'} {payload.repo}",
             )
+
+    async def comments(
+        self,
+        response: Response,
+        plugin_id: str = Query(
+            min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$"
+        ),
+        after: str | None = Query(default=None, max_length=200),
+        reply_to: str | None = Query(default=None, max_length=200),
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return await asyncio.wait_for(
+                self.discussions.comments(plugin_id, after, reply_to), timeout=25
+            )
+        except asyncio.TimeoutError:
+            self.fail(
+                GitHubError("network", "Plugin comments request timed out", 504),
+                f"read plugin comments for {plugin_id}",
+            )
+        except GitHubError as exc:
+            self.fail(exc, f"read plugin comments for {plugin_id}")
+
+    async def post_comment(self, payload: PluginCommentRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if not payload.body.strip():
+            raise HTTPException(422, detail="Comment body cannot be blank")
+        try:
+            return await asyncio.wait_for(
+                self.discussions.post(
+                    payload.plugin_id, payload.body, payload.reply_to
+                ),
+                timeout=25,
+            )
+        except asyncio.TimeoutError:
+            self.fail(
+                GitHubError(
+                    "network",
+                    "Comment request timed out. Check the discussion on GitHub before retrying.",
+                    504,
+                ),
+                f"post plugin comment for {payload.plugin_id}",
+            )
+        except GitHubError as exc:
+            self.fail(exc, f"post plugin comment for {payload.plugin_id}")

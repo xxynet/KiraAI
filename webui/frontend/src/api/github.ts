@@ -64,3 +64,28 @@ export function gitHubRepository(repo?: string | null): string | null {
     return null
   }
 }
+
+export interface DiscussionComment {
+  id: string
+  body: string
+  createdAt: string
+  url: string
+  author: { login: string } | null
+  replies?: { nodes: DiscussionComment[]; pageInfo: DiscussionPageInfo }
+}
+export interface DiscussionPageInfo { endCursor: string | null; hasNextPage: boolean }
+export interface PluginCommentsPage {
+  discussion: { id: string; url: string } | null
+  nodes: DiscussionComment[]
+  pageInfo: DiscussionPageInfo
+}
+export async function getPluginComments(pluginId: string, after?: string | null, replyTo?: string) {
+  return (await apiClient.get<PluginCommentsPage>('/github/comments', {
+    params: { plugin_id: pluginId, after: after || undefined, reply_to: replyTo },
+  })).data
+}
+export async function postPluginComment(pluginId: string, body: string, replyTo?: string) {
+  return (await apiClient.post<{ discussion: { id: string; url: string }; comment: DiscussionComment }>(
+    '/github/comments', { plugin_id: pluginId, body, reply_to: replyTo },
+  )).data
+}

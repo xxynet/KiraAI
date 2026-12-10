@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+import { ref, computed } from 'vue'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../src/components/common/PluginComments.vue', import.meta.url), 'utf8')
+const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
+const { outputText } = ts.transpileModule(script + '\nexport { load, send, body, error, comments, loading, sending };', {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+})
+const page = () => ({ discussion: null, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } })
+function setup(api) {
+  let reset
+  const module = { exports: {} }
+  const props = { pluginId: 'first' }
+  runInNewContext(outputText, {
+    module, exports: module.exports, defineProps: () => props,
+    require(id) {
+      if (id === 'vue') return { ref, computed, onBeforeUnmount() {}, watch: (_, callback) => { reset = callback } }
+      if (id === 'vue-i18n') return { useI18n: () => ({ t: x => x, te: () => true }) }
+      if (id === '@/stores/github') return { useGitHubStore: () => ({ connected: true, user: { login: 'user' } }) }
+      if (id === '@/api/github') return { gitHubErrorMessage: e => e.message, ...api }
+      return {}
+    },
+  })
+  return { ...module.exports, props, reset: () => reset() }
+}
+
+test('failed publishing retains the draft and full error', async () => {
+  const state = setup({ postPluginComment: async () => { throw new Error('GitHub permission failure') } })
+  state.body.value = 'draft'
+  await state.send()
+  assert.equal(state.body.value, 'draft')
+  assert.equal(state.error.value, 'GitHub permission failure')
+  assert.equal(state.sending.value, false)
+})
+
+test('switching plugins discards an older in-flight response', async () => {
+  let resolve
+  const pending = new Promise(done => { resolve = done })
+  const state = setup({ getPluginComments: id => id === 'first' ? pending : Promise.resolve(page()) })
+  const first = state.load()
+  state.props.pluginId = 'second'
+  state.reset()
+  resolve({ ...page(), nodes: [{ id: 'old-comment' }] })
+  await first
+  await Promise.resolve()
+  assert.equal(state.comments.value.length, 0)
+})
+
+test('a successful first comment becomes visible immediately', async () => {
+  const state = setup({ postPluginComment: async () => ({ discussion: { id: 'discussion' }, comment: { id: 'new', url: 'https://github.com/comment' } }) })
+  state.body.value = 'hello'
+  await state.send()
+  assert.equal(state.comments.value[0].id, 'new')
+  assert.equal(state.comments.value[0].replies.nodes.length, 0)
+  assert.equal(state.body.value, '')
+})

@@ -924,12 +924,15 @@
                 :class="pluginDetailsTab === tab ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
                 @click="pluginDetailsTab = tab"
               >
-                {{ $t(tab === 'readme' ? 'plugin.readme_title' : 'plugin.components_title') }}
+                {{ $t(tab === 'comments' ? 'pluginComments.title' : tab === 'readme' ? 'plugin.readme_title' : 'plugin.components_title') }}
               </button>
             </div>
             <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="pt-4">
               <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
               <p v-else class="text-sm text-theme-subtle">{{ $t(selectedPluginInstalled ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
+            </div>
+            <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="pt-4">
+              <PluginComments :key="selectedPlugin.id" :plugin-id="selectedPlugin.id" />
             </div>
             <div v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4">
               <p v-if="pluginComponentsLoading" class="text-sm text-theme-subtle">{{ $t('plugin.status_loading') }}</p>
@@ -1101,6 +1104,7 @@ import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
 import AlertHint from '@/components/common/AlertHint.vue'
+import PluginComments from '@/components/common/PluginComments.vue'
 import MarkdownPreview from '@/components/common/MarkdownPreview.vue'
 import SkillDetails from '@/components/common/SkillDetails.vue'
 import { fetchStoreReadme, getStoreReadmeRef } from '@/utils/pluginReadme'
@@ -1205,7 +1209,7 @@ let taskPollTimer: ReturnType<typeof setTimeout> | null = null
 let taskPollFailures = 0
 let taskQueueRevision = 0
 let taskQueueMounted = true
-const pluginDetailsTabs = ['readme', 'components'] as const
+const pluginDetailsTabs = ['readme', 'components', 'comments'] as const
 const pluginDetailsTab = ref<typeof pluginDetailsTabs[number]>('readme')
 const pluginComponents = ref<PluginComponent[]>([])
 const pluginComponentsLoading = ref(false)
