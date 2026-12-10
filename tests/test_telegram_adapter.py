@@ -4,12 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from telegram import Update
+from telegram.ext import CommandHandler, MessageHandler
 
 from core.adapter.adapter_info import AdapterInfo
 from core.adapter.adapter_registry import AdapterManager
 from core.adapter.context import AdapterContext
 from core.adapter.src.discord.discord import DiscordAdapter
 from core.adapter.src.telegram.telegram import (
+    INBOUND_MESSAGE_FILTER,
     TelegramAdapter,
     _TelegramShutdownCancellationFilter,
 )
@@ -54,6 +57,87 @@ def test_filters_only_telegram_shutdown_cancellation_log():
     )
 
     assert not _TelegramShutdownCancellationFilter().filter(record)
+
+
+def _make_update(**data):
+    return Update.de_json({"update_id": 1, **data}, None)
+
+
+def _text_message(chat_type="private", chat_id=1, **extra):
+    message = {
+        "message_id": 1,
+        "date": 0,
+        "text": "hi",
+        "chat": {"id": chat_id, "type": chat_type},
+        **extra,
+    }
+    if chat_type != "channel":
+        message["from"] = {"id": 2, "is_bot": False, "first_name": "user"}
+    return message
+
+
+def test_inbound_filter_skips_edited_and_channel_updates():
+    regular = _make_update(message=_text_message())
+    edited = _make_update(edited_message=_text_message())
+    channel = _make_update(
+        channel_post=_text_message(
+            "channel", chat_id=3, sender_chat={"id": 3, "type": "channel"}
+        )
+    )
+    business = _make_update(business_message=_text_message("private", 4))
+
+    assert INBOUND_MESSAGE_FILTER.check_update(regular)
+    assert not INBOUND_MESSAGE_FILTER.check_update(edited)
+    assert not INBOUND_MESSAGE_FILTER.check_update(channel)
+    assert INBOUND_MESSAGE_FILTER.check_update(business)
+
+
+def test_registered_handlers_ignore_edited_and_channel_updates():
+    builder = Mock()
+    builder.token.return_value = builder
+    builder.base_url.return_value = builder
+    builder.base_file_url.return_value = builder
+    builder.get_updates_connection_pool_size.return_value = builder
+    builder.get_updates_pool_timeout.return_value = builder
+
+    info = AdapterInfo(
+        adapter_id="telegram-test",
+        enabled=True,
+        name="telegram-test",
+        platform="Telegram",
+        description="",
+        config={"bot_token": "token"},
+    )
+    with patch(
+        "core.adapter.src.telegram.telegram.ApplicationBuilder",
+        return_value=builder,
+    ):
+        TelegramAdapter(AdapterContext(info, asyncio.Queue()))
+
+    handlers = [
+        call.args[0]
+        for call in builder.build.return_value.add_handler.call_args_list
+    ]
+    commands = [h for h in handlers if isinstance(h, CommandHandler)]
+    messages = [h for h in handlers if isinstance(h, MessageHandler)]
+    assert len(handlers) == 3
+    assert len(commands) == 2
+    assert len(messages) == 1
+
+    regular = _make_update(message=_text_message())
+    edited = _make_update(edited_message=_text_message())
+    channel = _make_update(
+        channel_post=_text_message(
+            "channel", chat_id=3, sender_chat={"id": 3, "type": "channel"}
+        )
+    )
+    for handler in handlers:
+        assert handler.filters.check_update(regular)
+        assert not handler.filters.check_update(edited)
+        assert not handler.filters.check_update(channel)
+    assert messages[0].filters.check_update(
+        _make_update(business_message=_text_message("private", 4))
+    )
 
 
 @pytest.mark.asyncio
