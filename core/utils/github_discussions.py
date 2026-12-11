@@ -3,7 +3,7 @@
 from core.utils.github import GitHubConnection, GitHubError
 
 CATEGORY_ID = "DIC_kwDOWOXhCs4DNJC6"
-COMMENT_FIELDS = "id body createdAt url author { login }"
+COMMENT_FIELDS = "id body createdAt url author { login avatarUrl }"
 PAGE_FIELDS = "pageInfo { endCursor hasNextPage }"
 
 

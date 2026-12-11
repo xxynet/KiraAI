@@ -70,7 +70,7 @@ export interface DiscussionComment {
   body: string
   createdAt: string
   url: string
-  author: { login: string } | null
+  author: { login: string; avatarUrl: string } | null
   replies?: { nodes: DiscussionComment[]; pageInfo: DiscussionPageInfo }
 }
 export interface DiscussionPageInfo { endCursor: string | null; hasNextPage: boolean }

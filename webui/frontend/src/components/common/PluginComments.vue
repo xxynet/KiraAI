@@ -1,41 +1,70 @@
 <template>
   <section class="space-y-4" :aria-label="t('pluginComments.title')">
-    <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
-      <span v-if="github.user" class="text-theme-body">{{ t('pluginComments.account', { account: github.user.login }) }}</span>
-      <a v-if="discussion" :href="discussion.url" target="_blank" rel="noopener noreferrer" class="text-status-info hover:underline">{{ t('pluginComments.open_github') }}</a>
-      <UiButton v-if="github.connected" variant="secondary" :disabled="loading || sending" @click="load()">{{ t('pluginComments.refresh') }}</UiButton>
-    </div>
     <UiButton v-if="!github.connected" @click="github.open()">{{ t('pluginComments.login') }}</UiButton>
     <template v-else>
       <p v-if="error" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ error }}</p>
       <p v-if="loading" role="status" class="text-sm text-theme-subtle">{{ t('pluginComments.loading') }}</p>
       <p v-if="!loading && !comments.length && !error" class="text-sm text-theme-subtle">{{ t('pluginComments.empty') }}</p>
-      <article v-for="comment in comments" :key="comment.id" class="space-y-3 rounded-lg border border-divider p-4">
-        <div class="flex flex-wrap items-center gap-3 text-xs text-theme-subtle">
-          <span class="font-medium text-theme-high">{{ comment.author?.login || t('pluginComments.deleted_user') }}</span>
-          <a :href="comment.url" target="_blank" rel="noopener noreferrer" class="hover:underline">{{ new Date(comment.createdAt).toLocaleString() }}</a>
-          <button type="button" class="text-status-info hover:underline" :disabled="sending" @click="replyTo = comment">{{ t('pluginComments.reply') }}</button>
-        </div>
-        <p class="whitespace-pre-wrap break-words text-sm text-theme-body">{{ comment.body }}</p>
-        <div v-for="reply in comment.replies?.nodes" :key="reply.id" class="ml-3 border-l border-divider pl-3">
-          <div class="flex flex-wrap gap-3 text-xs text-theme-subtle">
-            <span class="font-medium text-theme-high">{{ reply.author?.login || t('pluginComments.deleted_user') }}</span>
-            <a :href="reply.url" target="_blank" rel="noopener noreferrer" class="hover:underline">{{ new Date(reply.createdAt).toLocaleString() }}</a>
+      <article v-for="comment in comments" :key="comment.id" class="rounded-lg border border-divider p-4">
+        <div class="flex items-start gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-theme-subtle">
+            <img v-if="comment.author?.avatarUrl" :src="comment.author.avatarUrl" alt="" loading="lazy" class="h-full w-full object-cover" />
+            <IconUser v-else class="h-5 w-5" />
           </div>
-          <p class="mt-2 whitespace-pre-wrap break-words text-sm text-theme-body">{{ reply.body }}</p>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-start gap-2">
+              <div class="min-w-0 flex-1">
+                <p class="break-words text-sm font-medium text-theme-high">{{ comment.author?.login || t('pluginComments.deleted_user') }}</p>
+                <a :href="comment.url" target="_blank" rel="noopener noreferrer" class="text-xs text-theme-subtle hover:underline">{{ new Date(comment.createdAt).toLocaleString() }}</a>
+              </div>
+              <button type="button" :class="iconButtonClass" :title="t('pluginComments.reply')" :aria-label="t('pluginComments.reply')" :disabled="sending" @click="replyTo = comment">
+                <IconChat class="h-4 w-4" />
+              </button>
+            </div>
+            <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-theme-body">{{ comment.body }}</p>
+            <div v-if="comment.replies?.nodes.length" class="mt-4 space-y-4 border-l border-divider pl-3">
+              <div v-for="reply in comment.replies.nodes" :key="reply.id" class="flex items-start gap-2.5">
+                <div class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-theme-subtle">
+                  <img v-if="reply.author?.avatarUrl" :src="reply.author.avatarUrl" alt="" loading="lazy" class="h-full w-full object-cover" />
+                  <IconUser v-else class="h-4 w-4" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span class="break-words text-xs font-medium text-theme-high">{{ reply.author?.login || t('pluginComments.deleted_user') }}</span>
+                    <a :href="reply.url" target="_blank" rel="noopener noreferrer" class="text-xs text-theme-subtle hover:underline">{{ new Date(reply.createdAt).toLocaleString() }}</a>
+                  </div>
+                  <p class="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-theme-body">{{ reply.body }}</p>
+                </div>
+              </div>
+            </div>
+            <UiButton v-if="comment.replies?.pageInfo.hasNextPage" variant="secondary" class="mt-3 text-xs" :disabled="loading || sending" @click="loadReplies(comment)">{{ t('pluginComments.more_replies') }}</UiButton>
+          </div>
         </div>
-        <UiButton v-if="comment.replies?.pageInfo.hasNextPage" variant="secondary" :disabled="loading || sending" @click="loadReplies(comment)">{{ t('pluginComments.more_replies') }}</UiButton>
       </article>
       <UiButton v-if="pageInfo.hasNextPage" variant="secondary" :disabled="loading || sending" @click="load(true)">{{ t('pluginComments.more') }}</UiButton>
       <a v-if="postedUrl" :href="postedUrl" target="_blank" rel="noopener noreferrer" role="status" class="block text-sm text-status-info hover:underline">{{ t('pluginComments.posted') }}</a>
-      <form class="space-y-3" @submit.prevent="send">
+      <form class="space-y-3 border-t border-divider pt-4" @submit.prevent="send">
         <div v-if="replyTo" class="flex items-center gap-3 text-sm text-theme-subtle">
           <span>{{ t('pluginComments.replying', { account: replyTo.author?.login || t('pluginComments.deleted_user') }) }}</span>
           <button type="button" class="text-status-info hover:underline" :disabled="sending" @click="replyTo = null">{{ t('pluginComments.cancel_reply') }}</button>
         </div>
         <label :for="inputId" class="block text-sm text-theme-body">{{ t('pluginComments.write') }}</label>
         <UiTextarea :id="inputId" v-model="body" maxlength="10000" rows="4" :disabled="sending" class="w-full rounded-lg px-3 py-2 text-sm transition-colors" />
-        <UiButton type="submit" :disabled="loading || sending || !body.trim()">{{ t(sending ? 'pluginComments.sending' : 'pluginComments.send') }}</UiButton>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div v-if="github.user" class="flex min-w-0 items-center gap-2 text-xs text-theme-subtle">
+            <img v-if="github.user.avatar_url" :src="github.user.avatar_url" alt="" class="h-6 w-6 shrink-0 rounded-full object-cover" />
+            <span class="break-words">{{ t('pluginComments.account', { account: github.user.login }) }}</span>
+          </div>
+          <div class="ml-auto flex items-center gap-2">
+            <a v-if="discussion" :href="discussion.url" target="_blank" rel="noopener noreferrer" :class="iconButtonClass" :title="t('pluginComments.open_github')" :aria-label="t('pluginComments.open_github')">
+              <IconGithub class="h-4 w-4" />
+            </a>
+            <button type="button" :class="iconButtonClass" :title="t('pluginComments.refresh')" :aria-label="t('pluginComments.refresh')" :disabled="loading || sending" @click="load()">
+              <IconRefresh class="h-4 w-4" :class="{ 'animate-spin': loading }" />
+            </button>
+            <UiButton type="submit" class="text-sm" :disabled="loading || sending || !body.trim()">{{ t(sending ? 'pluginComments.sending' : 'pluginComments.send') }}</UiButton>
+          </div>
+        </div>
       </form>
     </template>
   </section>
@@ -44,10 +73,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { IconChat, IconGithub, IconRefresh, IconUser } from '@/components/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { useGitHubStore } from '@/stores/github'
 import { getPluginComments, postPluginComment, gitHubErrorMessage, type DiscussionComment, type DiscussionPageInfo } from '@/api/github'
+
+const iconButtonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50'
 
 const props = defineProps<{ pluginId: string }>()
 const { t, te } = useI18n()
