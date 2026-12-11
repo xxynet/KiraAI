@@ -101,3 +101,89 @@ test('account-state recovery preserves the comment draft', async () => {
   await Promise.resolve()
   assert.equal(state.body.value, 'unsent draft')
 })
+
+
+test('refresh retains server-updated replies and pagination for a locally posted parent beyond page one', async () => {
+  const serverParent = comment('new-parent', '13')
+  serverParent.replies = {
+    nodes: [comment('server-reply', '14')],
+    pageInfo: { hasNextPage: true, endCursor: 'reply-cursor' },
+  }
+  let request = 0
+  const state = setup({
+    postPluginComment: async () => ({ discussion: { id: 'd' }, comment: comment('new-parent', '13') }),
+    getPluginComments: async (_, after, replyTo) => {
+      if (replyTo) {
+        assert.equal(replyTo, 'new-parent')
+        assert.equal(after, 'reply-cursor')
+        return { ...page(), nodes: [comment('later-reply', '15')] }
+      }
+      request++
+      return { ...page(), discussion: { id: 'd' }, nodes: request === 1 ? [serverParent] : [comment('first-page', '11')] }
+    },
+  })
+  state.body.value = 'new parent'
+  await state.send()
+  await state.load(true)
+  await state.load()
+  let parent = state.comments.value.find(item => item.id === 'new-parent')
+  assert.deepEqual(Array.from(parent.replies.nodes, item => item.id), ['server-reply'])
+  assert.equal(parent.replies.pageInfo.hasNextPage, true)
+  assert.equal(parent.replies.pageInfo.endCursor, 'reply-cursor')
+  await state.loadReplies(parent)
+  await state.load()
+  parent = state.comments.value.find(item => item.id === 'new-parent')
+  assert.deepEqual(Array.from(parent.replies.nodes, item => item.id), ['server-reply', 'later-reply'])
+  assert.equal(parent.replies.pageInfo.hasNextPage, false)
+  assert.equal(state.comments.value.filter(item => item.id === 'new-parent').length, 1)
+})
+
+test('same-plugin account recovery keeps the reply destination when resubmitting', async () => {
+  const submitted = []
+  const state = setup({
+    getPluginComments: async () => page(),
+    postPluginComment: async (plugin, body, replyTo) => {
+      submitted.push({ plugin, body, replyTo })
+      return { discussion: { id: 'd' }, comment: comment('reply', '14') }
+    },
+  })
+  state.body.value = 'reply draft'
+  state.replyTo.value = comment('original-parent', '13')
+  state.reset()
+  await new Promise(setImmediate)
+  assert.equal(state.replyTo.value.id, 'original-parent')
+  assert.equal(state.body.value, 'reply draft')
+  await state.send()
+  assert.deepEqual(submitted, [{ plugin: 'first', body: 'reply draft', replyTo: 'original-parent' }])
+})
+
+test('an unavailable recovered reply target retains the draft without falling back to a top-level post', async () => {
+  const submitted = []
+  const state = setup({
+    getPluginComments: async () => page(),
+    postPluginComment: async (_, body, replyTo) => {
+      submitted.push(replyTo)
+      throw new Error('Reply target must be a top-level comment in this plugin discussion')
+    },
+  })
+  state.body.value = 'reply draft'
+  state.replyTo.value = comment('deleted-parent', '13')
+  state.reset()
+  await new Promise(setImmediate)
+  await state.send()
+  assert.deepEqual(submitted, ['deleted-parent'])
+  assert.equal(state.replyTo.value.id, 'deleted-parent')
+  assert.equal(state.body.value, 'reply draft')
+  assert.match(state.error.value, /Reply target/)
+})
+
+test('switching plugins clears both the reply draft and its destination', async () => {
+  const state = setup({ getPluginComments: async () => page() })
+  state.body.value = 'reply draft'
+  state.replyTo.value = comment('parent', '13')
+  state.props.pluginId = 'another-plugin'
+  state.reset()
+  await new Promise(setImmediate)
+  assert.equal(state.body.value, '')
+  assert.equal(state.replyTo.value, null)
+})

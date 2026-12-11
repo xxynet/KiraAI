@@ -134,6 +134,7 @@ async function load(append = false) {
     comments.value = mergeComments(append ? comments.value : [...published.values()], page.nodes)
     for (const comment of comments.value) {
       if (comment.replies) comment.replies.nodes = mergeComments(comment.replies.nodes, publishedReplies.get(comment.id) || [])
+      if (published.has(comment.id)) published.set(comment.id, comment)
     }
     discussion.value = page.discussion
     pageInfo.value = page.pageInfo
@@ -154,6 +155,7 @@ async function loadReplies(comment: DiscussionComment) {
     if (version !== revision || !comment.replies) return
     comment.replies.nodes = mergeComments(comment.replies.nodes, page.nodes)
     comment.replies.pageInfo = page.pageInfo
+    if (published.has(comment.id)) published.set(comment.id, comment)
   } catch (caught) {
     if (version === revision) requestError(caught)
   } finally {
@@ -203,9 +205,9 @@ watch([() => props.pluginId, () => github.user], () => {
   comments.value = []
   discussion.value = null
   pageInfo.value = { endCursor: null, hasNextPage: false }
-  replyTo.value = null
   if (draftPlugin !== props.pluginId) {
     body.value = ''
+    replyTo.value = null
     published.clear()
     publishedReplies.clear()
     draftPlugin = props.pluginId
