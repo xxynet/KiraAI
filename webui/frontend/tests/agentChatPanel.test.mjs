@@ -30,6 +30,43 @@ function setup() {
   return { state, store, added, sent }
 }
 
+test('thinking indicator follows the current turn until the agent produces visible output', () => {
+  const { state, store } = setup()
+  const user = { role: 'user', text: 'New question' }
+  const reply = { role: 'assistant', text: 'Earlier reply' }
+  store.active.status = 'queued'
+  assert.equal(state.showThinking.value, false)
+  store.active.messages = [reply, user]
+  assert.equal(state.showThinking.value, true)
+  store.active.status = 'running'
+  for (const output of [reply, { reasoning: 'Reasoning' }, { tools: [{}] }]) {
+    store.active.messages = [reply, user, { role: 'assistant', text: ' ' }]
+    assert.equal(state.showThinking.value, true)
+    Object.assign(store.active.messages.at(-1), output)
+    assert.equal(state.showThinking.value, false)
+  }
+  store.active.messages.push(user)
+  assert.equal(state.showThinking.value, true)
+  for (const status of ['stopping', 'stopped', 'done', 'error']) {
+    store.active.status = status
+    assert.equal(state.showThinking.value, false)
+  }
+})
+
+test('streaming reasoning uses the thinking label until the agent replies or calls a tool', () => {
+  const { state, store } = setup()
+  const reasoning = { role: 'assistant', status: 'streaming', text: '', reasoning: 'Looking at the request' }
+  store.active.status = 'running'
+  store.active.messages = [{ role: 'user', text: 'Question' }, reasoning]
+  assert.equal(state.showThinking.value, false)
+  assert.equal(state.isThinkingBeforeOutput(reasoning), true)
+  assert.equal(state.isThinkingBeforeOutput({ ...reasoning, text: 'Answer' }), false)
+  assert.equal(state.isThinkingBeforeOutput({ ...reasoning, tools: [{}] }), false)
+  assert.equal(state.isThinkingBeforeOutput({ ...reasoning, status: 'complete' }), false)
+  store.active.status = 'stopping'
+  assert.equal(state.isThinkingBeforeOutput(reasoning), false)
+})
+
 test('attachment selection validates total count, size and image kind before adding files', () => {
   const { state, store, added } = setup()
   state.appendAttachments([{ name: 'notes.txt', size: 1, type: 'text/plain' }], 'image')

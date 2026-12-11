@@ -103,6 +103,7 @@ export default {
     prompt_code: "请审查以下代码或改动，重点检查正确性、边界情况和潜在回归：\n\n代码或路径：\n预期行为：",
     start_chat: "开始对话",
     reasoning: "思考过程",
+    thinking: "正在思考",
     responding: "正在回复",
     response_error: "回复中断，请重试。",
     stopped: "已停止生成",

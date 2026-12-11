@@ -35,14 +35,24 @@
         <article v-for="message in conversation.messages" :key="message.id" class="flex" :class="message.role === 'user' ? 'justify-end' : 'justify-start'">
           <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6"><span v-if="message.source === 'agent'" class="mb-1 block text-xs opacity-70">{{ t('agent_chat.from_agent') }}</span><span>{{ message.text }}</span><div v-if="message.attachments?.length" class="mt-2 flex flex-wrap gap-2"><MessageMedia v-for="(attachment, index) in message.attachments" :key="index" :element="attachment" :message-id="message.id" :element-path="String(index)" :media-scope="`webchat/agents/${encodeURIComponent(conversation.id)}`" /></div></div>
           <div v-else class="min-w-0 w-full py-2 text-theme-body" :aria-busy="message.status === 'streaming'">
-            <details v-if="message.reasoning" class="mb-4 text-sm text-theme-subtle">
-              <summary class="cursor-pointer">{{ t('agent_chat.reasoning') }}</summary>
+            <details v-if="message.reasoning?.trim()" class="group mb-4 text-sm text-theme-subtle">
+              <summary class="agent-details-summary inline-flex cursor-pointer list-none items-center gap-1 leading-7 text-theme-body">
+                <span v-if="isThinkingBeforeOutput(message)" class="agent-thinking-label inline-block">{{ t('agent_chat.thinking') }}</span>
+                <span v-else>{{ t('agent_chat.reasoning') }}</span>
+                <ArrowRight class="h-3.5 w-3.5 shrink-0 text-theme-subtle group-open:rotate-90" aria-hidden="true" />
+              </summary>
               <p class="mt-3 whitespace-pre-wrap break-words leading-6">{{ message.reasoning }}</p>
             </details>
             <div class="markdown-body break-words text-sm leading-7" v-html="renderMessageMarkdown(message.text)"></div>
             <div v-if="message.tools?.length" class="mt-3 space-y-2">
-              <details v-for="call in message.tools" :key="call.id" class="rounded-xl border border-divider px-4 py-3 text-sm">
-                <summary class="cursor-pointer break-words"><span class="font-medium">{{ call.name }}</span><span class="ml-3 text-xs text-theme-subtle" :role="call.status === 'running' ? 'status' : undefined">{{ t(`agent_chat.tool_${call.status}`) }}</span></summary>
+              <details v-for="call in message.tools" :key="call.id" class="group rounded-xl border border-divider px-4 py-3 text-sm">
+                <summary class="agent-details-summary flex cursor-pointer list-none items-center gap-1">
+                  <span class="min-w-0 break-words">
+                    <span class="font-medium">{{ call.name }}</span>
+                    <span class="ml-3 text-xs text-theme-subtle" :role="call.status === 'running' ? 'status' : undefined">{{ t(`agent_chat.tool_${call.status}`) }}</span>
+                  </span>
+                  <ArrowRight class="h-3.5 w-3.5 shrink-0 text-theme-subtle group-open:rotate-90" aria-hidden="true" />
+                </summary>
                 <p class="mt-3 text-xs font-medium text-theme-subtle">{{ t('agent_chat.tool_arguments') }}</p>
                 <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{{ formatToolValue(call.arguments) }}</pre>
                 <template v-if="call.result !== undefined">
@@ -51,11 +61,14 @@
                 </template>
               </details>
             </div>
-            <span v-if="message.status === 'streaming'" class="mt-2 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-current" role="status" :aria-label="t('agent_chat.responding')"></span>
+            <span v-if="message.status === 'streaming' && !isThinkingBeforeOutput(message)" class="mt-2 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-current" role="status" :aria-label="t('agent_chat.responding')"></span>
             <p v-if="message.status === 'error'" role="alert" class="mt-3 text-sm text-status-danger">{{ t('agent_chat.response_error') }}</p>
             <p v-else-if="message.status === 'stopped'" class="mt-3 text-xs text-theme-subtle">{{ t('agent_chat.stopped') }}</p>
           </div>
         </article>
+        <p v-if="showThinking" class="text-sm font-normal leading-7 text-theme-body" role="status">
+          <span class="agent-thinking-label inline-block">{{ t('agent_chat.thinking') }}</span>
+        </p>
       </div>
     </div>
     <form class="relative mx-auto mt-auto w-full max-w-[1280px] shrink-0 px-7 pb-5 pt-3" @submit.prevent="send">
@@ -100,9 +113,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top } from '@element-plus/icons-vue'
+import { ArrowRight, Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top } from '@element-plus/icons-vue'
 import type { SubagentPreset } from '@/api/subagents'
-import { useAgentChatStore } from '@/stores/agentChat'
+import { useAgentChatStore, type AgentChatMessage } from '@/stores/agentChat'
 import MessageMedia from '@/components/sessions/MessageMedia.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { IconRobot } from '@/components/icons'
@@ -113,6 +126,27 @@ defineEmits<{ delete: []; 'retry-presets': [] }>()
 const { t } = useI18n()
 const store = useAgentChatStore()
 const conversation = computed(() => store.active)
+const isWaitingForOutput = computed(() => conversation.value?.status === 'queued' || conversation.value?.status === 'running')
+
+function hasReplyOutput(message: AgentChatMessage) {
+  return Boolean(message.text.trim() || message.tools?.length)
+}
+
+function isThinkingBeforeOutput(message: AgentChatMessage) {
+  return isWaitingForOutput.value && message.status === 'streaming' && !hasReplyOutput(message)
+}
+
+const showThinking = computed(() => {
+  const current = conversation.value
+  if (!current || !isWaitingForOutput.value) return false
+
+  for (let index = current.messages.length - 1; index >= 0; index--) {
+    const message = current.messages[index]!
+    if (message.role === 'user') return true
+    if (hasReplyOutput(message) || message.reasoning?.trim()) return false
+  }
+  return false
+})
 const composerActionLabel = computed(() => {
   if (store.isRunning) return t('agent_chat.stop')
   return t(store.busy ? 'webchat.sending' : 'webchat.send')
@@ -178,6 +212,7 @@ function resizeComposer() {
 }
 watch(() => conversation.value?.draft, resizeComposer, { flush: 'post' })
 watch(() => conversation.value?.messages.map(message => [message.text, message.reasoning, message.status, message.tools, message.attachments]), scrollToLatest, { deep: true, flush: 'post' })
+watch(showThinking, scrollToLatest, { flush: 'post' })
 watch(() => conversation.value?.id, () => { attachmentError.value = ''; followLatest = true; void scrollToLatest(); void nextTick(resizeComposer) })
 onMounted(() => { resizeComposer(); void scrollToLatest() })
 </script>
@@ -189,5 +224,19 @@ onMounted(() => { resizeComposer(); void scrollToLatest() })
 .composer-settings:hover { background-color: var(--color-hover); }
 .composer-settings:focus-visible,
 .composer-send:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.agent-details-summary::-webkit-details-marker { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-thinking-label {
+    background-image: linear-gradient(90deg, var(--color-text-body) 38%, var(--color-text-strong) 50%, var(--color-text-body) 62%);
+    background-size: 250% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: agent-thinking-sweep 2s linear infinite;
+  }
+}
+@keyframes agent-thinking-sweep {
+  from { background-position: 100% 50%; }
+  to { background-position: 0% 50%; }
+}
 @media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none; } }
 </style>

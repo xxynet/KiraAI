@@ -103,6 +103,7 @@ export default {
     prompt_code: "Review this code or change for correctness, edge cases, and potential regressions:\n\nCode or path:\nExpected behavior:",
     start_chat: "Start chatting",
     reasoning: "Reasoning",
+    thinking: "Thinking",
     responding: "Responding",
     response_error: "The response was interrupted. Please try again.",
     stopped: "Generation stopped",
