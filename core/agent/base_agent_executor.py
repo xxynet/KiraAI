@@ -633,7 +633,16 @@ class BaseAgentExecutor(Generic[ContextT]):
                                         function.get("arguments") or ""
                                     )
                                 if chunk.usage is not None:
-                                    usage.update(chunk.usage)
+                                    for key, value in chunk.usage.items():
+                                        if value is None:
+                                            continue
+                                        existing = usage.get(key)
+                                        if existing is None or (
+                                            isinstance(value, (int, float))
+                                            and not isinstance(value, bool)
+                                            and (value > 0 or existing == 0)
+                                        ):
+                                            usage[key] = value
                                 final_received |= chunk.is_final
                                 if chunk.response is not None:
                                     fallback_response = chunk.response
