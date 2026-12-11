@@ -28,6 +28,8 @@ class GitHubAuthorization:
     interval: int = 5
     next_poll: float = 0
     access_token: str = field(default="", repr=False)
+    refresh_token: str = field(default="", repr=False)
+    refresh_expires_at: float = 0
     user: dict | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
@@ -115,7 +117,7 @@ class GitHubConnection:
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             raise GitHubError("storage", str(exc), 500) from exc
 
-    async def _current(self) -> GitHubAuthorization:
+    async def _current(self, *, refresh=True) -> GitHubAuthorization:
         """Resolve the shared authorization while storage_lock is held."""
         if self.authorization is None:
             payload = await self.storage(self.credentials.load)
@@ -124,7 +126,11 @@ class GitHubConnection:
                     remaining = float(payload["expires_at"]) - time.time()
                     token = payload["access_token"]
                     user = payload["user"]
-                    if remaining <= 0:
+                    refresh_token = payload.get("refresh_token", "")
+                    refresh_remaining = (
+                        float(payload.get("refresh_expires_at", 0)) - time.time()
+                    )
+                    if remaining <= 0 and not (refresh_token and refresh_remaining > 0):
                         await self.storage(self.credentials.delete)
                         raise GitHubError("expired", status=409)
                     if (
@@ -133,7 +139,9 @@ class GitHubConnection:
                         or not isinstance(user, dict)
                         or not isinstance(user.get("login"), str)
                         or not isinstance(user.get("avatar_url"), str)
-                        or not 0 < remaining <= 28800
+                        or remaining > 28800
+                        or not isinstance(refresh_token, str)
+                        or refresh_remaining > 15897600
                     ):
                         raise ValueError("Invalid GitHub credential payload")
                     self.authorization = GitHubAuthorization(
@@ -141,6 +149,8 @@ class GitHubConnection:
                         expires_at=time.monotonic() + remaining,
                         device_code="",
                         access_token=token,
+                        refresh_token=refresh_token,
+                        refresh_expires_at=time.monotonic() + refresh_remaining,
                         user=user,
                     )
                 except (ValueError, TypeError, KeyError, OverflowError) as exc:
@@ -148,11 +158,95 @@ class GitHubConnection:
         authorization = self.authorization
         if authorization is None:
             raise GitHubError("disconnected", status=409)
+        if (
+            refresh
+            and authorization.user
+            and authorization.refresh_token
+            and authorization.refresh_expires_at > time.monotonic()
+            and authorization.expires_at <= time.monotonic() + 60
+        ):
+            task = asyncio.create_task(self._refresh(authorization))
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
         if authorization.expires_at <= time.monotonic():
             await self.storage(self.credentials.delete)
             self.authorization = None
             raise GitHubError("expired", status=409)
         return authorization
+
+    async def _save_tokens(self, authorization, result, profile):
+        try:
+            token = result["access_token"]
+            lifetime = min(int(result.get("expires_in", 28800)), 28800)
+            refresh = result.get("refresh_token", "")
+            refresh_lifetime = (
+                min(int(result.get("refresh_token_expires_in", 15897600)), 15897600)
+                if refresh
+                else 0
+            )
+            if (
+                not isinstance(token, str)
+                or not token
+                or not isinstance(refresh, str)
+                or lifetime <= 0
+                or (refresh and refresh_lifetime <= 0)
+            ):
+                raise ValueError("Invalid GitHub token response")
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise GitHubError("api", str(exc), 502) from exc
+        await self.storage(
+            self.credentials.save,
+            {
+                "access_token": token,
+                "user": profile,
+                "expires_at": time.time() + lifetime,
+                "refresh_token": refresh,
+                "refresh_expires_at": time.time() + refresh_lifetime,
+            },
+        )
+        authorization.access_token = token
+        authorization.refresh_token = refresh
+        authorization.refresh_expires_at = time.monotonic() + refresh_lifetime
+        authorization.expires_at = time.monotonic() + lifetime
+        authorization.device_code = ""
+        authorization.user = profile
+
+    async def _refresh(self, authorization):
+        """Rotate and persist tokens while storage_lock serializes account operations."""
+        response = await self.request(
+            "POST",
+            "/login/oauth/access_token",
+            data={
+                "client_id": GITHUB_CLIENT_ID,
+                "grant_type": "refresh_token",
+                "refresh_token": authorization.refresh_token,
+            },
+        )
+        self.check_response(response)
+        try:
+            result = response.json()
+            if not isinstance(result, dict):
+                raise ValueError("Invalid GitHub refresh response")
+        except ValueError as exc:
+            raise GitHubError("api", response.text, 502) from exc
+        if result.get("error"):
+            if result["error"] == "bad_refresh_token":
+                await self.storage(self.credentials.delete)
+                self.authorization = None
+                raise GitHubError(
+                    "expired", result.get("error_description", result["error"]), 409
+                )
+            raise GitHubError(
+                "authorization", result.get("error_description", result["error"]), 502
+            )
+        if not result.get("refresh_token"):
+            raise GitHubError(
+                "api", "GitHub did not return a rotated refresh token", 502
+            )
+        await self._save_tokens(authorization, result, authorization.user)
 
     async def current(self) -> GitHubAuthorization:
         async with self.storage_lock:
@@ -258,27 +352,13 @@ class GitHubConnection:
             async with self.storage_lock:
                 if await self._current() is not authorization:
                     raise GitHubError("disconnected", status=409)
-                lifetime = min(int(result.get("expires_in", 28800)), 28800)
-                if lifetime <= 0:
-                    raise GitHubError("expired", status=409)
                 profile = {"login": user["login"], "avatar_url": user["avatar_url"]}
-                await self.storage(
-                    self.credentials.save,
-                    {
-                        "access_token": token,
-                        "user": profile,
-                        "expires_at": time.time() + lifetime,
-                    },
-                )
-                authorization.access_token = token
-                authorization.device_code = ""
-                authorization.expires_at = time.monotonic() + lifetime
-                authorization.user = profile
+                await self._save_tokens(authorization, result, profile)
             return {"status": "connected", "user": authorization.user}
 
     async def check_authorized_response(self, authorization, response):
         async with self.storage_lock:
-            if await self._current() is not authorization:
+            if await self._current(refresh=False) is not authorization:
                 raise GitHubError("disconnected", status=409)
             try:
                 self.check_response(response)

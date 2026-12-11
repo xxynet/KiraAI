@@ -42,10 +42,14 @@ class GitHubCredentials:
             except FileExistsError:
                 pass
             else:
-                with os.fdopen(descriptor, "wb") as stream:
-                    stream.write(secrets.token_bytes(32))
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                try:
+                    with os.fdopen(descriptor, "wb") as stream:
+                        stream.write(secrets.token_bytes(32))
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                except BaseException:
+                    path.unlink(missing_ok=True)
+                    raise
         key = path.read_bytes()
         if len(key) != 32:
             raise ValueError("Invalid GitHub credential master key")
@@ -89,3 +93,8 @@ class GitHubCredentials:
 
     def delete(self):
         self.path.unlink(missing_ok=True)
+
+    def reset(self):
+        """Explicitly discard local authorization and its encryption key."""
+        self.delete()
+        self.master_path.unlink(missing_ok=True)

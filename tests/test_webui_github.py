@@ -716,3 +716,145 @@ async def test_pending_authorization_does_not_log_failure(github_logs, connectio
     connection.authorization.next_poll = 0
     assert (await connection.poll(started["flow_id"]))["status"] == "pending"
     assert not github_logs.records
+
+
+@pytest.mark.asyncio
+async def test_refresh_rotates_tokens_and_restores_after_restart(connection):
+    connected_authorization(connection)
+    auth = connection.authorization
+    auth.refresh_token = "refresh-old"
+    auth.refresh_expires_at = time.monotonic() + 1000
+    auth.expires_at = time.monotonic() - 10
+    await connection.storage(
+        connection.credentials.save,
+        {
+            "access_token": auth.access_token,
+            "user": auth.user,
+            "expires_at": time.time() - 10,
+            "refresh_token": "refresh-old",
+            "refresh_expires_at": time.time() + 1000,
+        },
+    )
+    restored = GitHubConnection(connection.credentials)
+    restored.request = AsyncMock(
+        return_value=response(
+            access_token="new-access",
+            expires_in=28800,
+            refresh_token="new-refresh",
+            refresh_token_expires_in=15897600,
+        )
+    )
+    results = await asyncio.gather(restored.current(), restored.current())
+    assert results[0] is results[1]
+    assert results[0].access_token == "new-access"
+    assert results[0].refresh_token == "new-refresh"
+    assert restored.request.await_count == 1
+    assert restored.request.call_args.kwargs["data"] == {
+        "client_id": GITHUB_CLIENT_ID,
+        "grant_type": "refresh_token",
+        "refresh_token": "refresh-old",
+    }
+    saved = connection.credentials.load()
+    assert saved["refresh_token"] == "new-refresh"
+    again = await GitHubConnection(connection.credentials).current()
+    assert again.access_token == "new-access"
+    assert again.refresh_token == "new-refresh"
+
+
+@pytest.mark.asyncio
+async def test_refresh_transient_failure_preserves_credentials_and_retries(connection):
+    connected_authorization(connection)
+    auth = connection.authorization
+    auth.expires_at = time.monotonic() - 1
+    auth.refresh_token = "refresh"
+    auth.refresh_expires_at = time.monotonic() + 1000
+    connection.request.side_effect = [
+        GitHubError("network", "offline", 502),
+        response(
+            access_token="new",
+            expires_in=28800,
+            refresh_token="rotated",
+            refresh_token_expires_in=15897600,
+        ),
+    ]
+    with pytest.raises(GitHubError, match="offline"):
+        await connection.current()
+    assert connection.authorization is auth
+    assert (await connection.current()).access_token == "new"
+
+
+@pytest.mark.asyncio
+async def test_invalid_refresh_requires_relogin(connection):
+    connected_authorization(connection)
+    auth = connection.authorization
+    auth.expires_at = time.monotonic() - 1
+    auth.refresh_token = "refresh"
+    auth.refresh_expires_at = time.monotonic() + 1000
+    connection.request.return_value = response(error="bad_refresh_token")
+    with pytest.raises(GitHubError, match="bad_refresh_token") as captured:
+        await connection.current()
+    assert captured.value.code == "expired"
+    assert connection.authorization is None
+
+
+def test_failed_master_creation_can_be_retried(connection, monkeypatch):
+    import os
+
+    original = os.fsync
+
+    def fail_sync(descriptor):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "fsync", fail_sync)
+    with pytest.raises(OSError, match="disk full"):
+        connection.credentials.save({"access_token": "secret"})
+    assert not connection.credentials.master_path.exists()
+    monkeypatch.setattr(os, "fsync", original)
+    connection.credentials.save({"access_token": "secret"})
+    assert connection.credentials.load()["access_token"] == "secret"
+
+
+@pytest.mark.asyncio
+async def test_explicit_reset_recovers_corrupt_key(connection):
+    connection.credentials.directory.mkdir(parents=True)
+    connection.credentials.path.write_bytes(b"corrupt")
+    connection.credentials.master_path.write_bytes(b"bad-key")
+    with pytest.raises(GitHubError) as captured:
+        await connection.current()
+    assert captured.value.code == "storage"
+    await connection.storage(connection.credentials.reset)
+    connection.credentials.save({"access_token": "new"})
+    assert connection.credentials.load()["access_token"] == "new"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_refresh_finishes_rotation_before_disconnect(connection):
+    connected_authorization(connection)
+    auth = connection.authorization
+    auth.expires_at = time.monotonic() - 1
+    auth.refresh_token = "refresh"
+    auth.refresh_expires_at = time.monotonic() + 1000
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def refresh(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return response(
+            access_token="new",
+            expires_in=28800,
+            refresh_token="rotated",
+            refresh_token_expires_in=15897600,
+        )
+
+    connection.request.side_effect = refresh
+    pending = asyncio.create_task(connection.current())
+    await entered.wait()
+    pending.cancel()
+    disconnected = asyncio.create_task(connection.disconnect())
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    await disconnected
+    assert connection.authorization is None
+    assert not connection.credentials.path.exists()

@@ -47,6 +47,7 @@ class GitHubRoutes(Routes):
                 ("device/poll", "POST", self.poll),
                 ("device", "DELETE", self.cancel),
                 ("connection", "DELETE", self.disconnect),
+                ("connection/reset", "POST", self.reset),
             ]
         ]
 
@@ -99,6 +100,15 @@ class GitHubRoutes(Routes):
             await self.connection.disconnect()
         except GitHubError as exc:
             self.fail(exc, "disconnect")
+        return {"success": True}
+
+    async def reset(self):
+        try:
+            async with self.connection.storage_lock:
+                await self.connection.storage(self.connection.credentials.reset)
+                self.connection.authorization = None
+        except GitHubError as exc:
+            self.fail(exc, "reset credentials")
         return {"success": True}
 
     async def comments(

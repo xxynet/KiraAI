@@ -70,7 +70,7 @@ class GitHubDiscussions:
             await self.validate_reply(discussion["id"], reply_to)
             query = (
                 "query($id:ID!, $after:String) { node(id:$id) { ... on DiscussionComment { "
-                "replies(first:20, after:$after) { nodes { "
+                "replies(first:10, after:$after) { nodes { "
                 + COMMENT_FIELDS
                 + " } "
                 + PAGE_FIELDS
@@ -84,9 +84,9 @@ class GitHubDiscussions:
         else:
             query = (
                 "query($id:ID!, $after:String) { node(id:$id) { ... on Discussion { "
-                "comments(first:20, after:$after) { nodes { "
+                "comments(first:10, after:$after) { nodes { "
                 + COMMENT_FIELDS
-                + " replies(first:20) { nodes { "
+                + " replies(first:10) { nodes { "
                 + COMMENT_FIELDS
                 + " } "
                 + PAGE_FIELDS

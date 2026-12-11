@@ -29,6 +29,7 @@
           <UiButton v-if="!github.busy" variant="secondary" @click="github.start()">{{ t('github.retry') }}</UiButton>
         </template>
       </template>
+      <UiButton v-if="!github.user && github.error && gitHubErrorCode(github.error) === 'storage'" variant="secondary" :disabled="github.busy" @click="github.resetCredentials()">{{ t('github.reset_credentials') }}</UiButton>
       <p v-if="github.error" role="alert" class="break-words text-status-danger">{{ gitHubErrorMessage(github.error, t, te) }}</p>
     </div>
   </Modal>
@@ -39,7 +40,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconGithub } from '@/components/icons'
 import { useGitHubStore } from '@/stores/github'
-import { gitHubErrorMessage } from '@/api/github'
+import { gitHubErrorCode, gitHubErrorMessage } from '@/api/github'
 import Modal from './Modal.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 

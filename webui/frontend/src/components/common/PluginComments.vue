@@ -5,9 +5,9 @@
       <p v-if="error" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ error }}</p>
       <div v-if="!loading && !comments.length && !error" class="flex flex-col items-center justify-center gap-3 py-12 text-theme-subtle">
         <IconChat class="h-10 w-10" aria-hidden="true" />
-        <p class="text-sm">{{ t('pluginComments.empty') }}</p>
+        <p class="text-sm">{{ t(discussion ? 'pluginComments.empty' : 'github.error_discussion_pending') }}</p>
       </div>
-      <article v-for="comment in comments" :key="comment.id" class="rounded-lg border border-divider p-4">
+      <article v-for="comment in comments" :key="comment.id" :data-comment-id="comment.id" class="rounded-lg border border-divider p-4">
         <div class="flex items-start gap-3">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-theme-subtle">
             <img v-if="comment.author?.avatarUrl" :src="comment.author.avatarUrl" alt="" loading="lazy" class="h-full w-full object-cover" />
@@ -25,7 +25,7 @@
             </div>
             <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-theme-body">{{ comment.body }}</p>
             <div v-if="comment.replies?.nodes.length" class="mt-4 space-y-4 border-l border-divider pl-3">
-              <div v-for="reply in comment.replies.nodes" :key="reply.id" class="flex items-start gap-2.5">
+              <div v-for="reply in comment.replies.nodes" :key="reply.id" :data-comment-id="reply.id" class="flex items-start gap-2.5">
                 <div class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-theme-subtle">
                   <img v-if="reply.author?.avatarUrl" :src="reply.author.avatarUrl" alt="" loading="lazy" class="h-full w-full object-cover" />
                   <IconUser v-else class="h-4 w-4" />
@@ -85,13 +85,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconChat, IconGithub, IconRefresh, IconUser } from '@/components/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { useGitHubStore } from '@/stores/github'
-import { getPluginComments, postPluginComment, gitHubErrorMessage, type DiscussionComment, type DiscussionPageInfo } from '@/api/github'
+import { getPluginComments, postPluginComment, gitHubErrorCode, gitHubErrorMessage, type DiscussionComment, type DiscussionPageInfo } from '@/api/github'
 
 const iconButtonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50'
 
@@ -107,7 +107,20 @@ const replyTo = ref<DiscussionComment | null>(null)
 const loading = ref(false)
 const sending = ref(false)
 const error = ref('')
+const published = new Map<string, DiscussionComment>()
+const publishedReplies = new Map<string, DiscussionComment[]>()
+let draftPlugin = props.pluginId
 let revision = 0
+
+function mergeComments(existing: DiscussionComment[], incoming: DiscussionComment[]) {
+  return [...new Map([...existing, ...incoming].map(comment => [comment.id, comment])).values()]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+function requestError(caught: unknown) {
+  error.value = gitHubErrorMessage(caught, t, te)
+  if (['expired', 'disconnected'].includes(gitHubErrorCode(caught))) void github.initialize()
+}
 onBeforeUnmount(() => { revision++ })
 
 async function load(append = false) {
@@ -118,11 +131,14 @@ async function load(append = false) {
   try {
     const page = await getPluginComments(props.pluginId, append ? pageInfo.value.endCursor : null)
     if (version !== revision) return
-    comments.value = append ? [...comments.value, ...page.nodes] : page.nodes
+    comments.value = mergeComments(append ? comments.value : [...published.values()], page.nodes)
+    for (const comment of comments.value) {
+      if (comment.replies) comment.replies.nodes = mergeComments(comment.replies.nodes, publishedReplies.get(comment.id) || [])
+    }
     discussion.value = page.discussion
     pageInfo.value = page.pageInfo
   } catch (caught) {
-    if (version === revision) error.value = gitHubErrorMessage(caught, t, te)
+    if (version === revision) requestError(caught)
   } finally {
     if (version === revision) loading.value = false
   }
@@ -136,10 +152,10 @@ async function loadReplies(comment: DiscussionComment) {
   try {
     const page = await getPluginComments(props.pluginId, comment.replies?.pageInfo.endCursor, comment.id)
     if (version !== revision || !comment.replies) return
-    comment.replies.nodes.push(...page.nodes)
+    comment.replies.nodes = mergeComments(comment.replies.nodes, page.nodes)
     comment.replies.pageInfo = page.pageInfo
   } catch (caught) {
-    if (version === revision) error.value = gitHubErrorMessage(caught, t, te)
+    if (version === revision) requestError(caught)
   } finally {
     if (version === revision) loading.value = false
   }
@@ -156,18 +172,27 @@ async function send() {
     if (version !== revision) return
     discussion.value = result.discussion
     const visibleTarget = comments.value.find(comment => comment.id === target?.id)
-    if (visibleTarget?.replies && !visibleTarget.replies.pageInfo.hasNextPage) {
-      visibleTarget.replies.nodes.push(result.comment)
-    } else if (!target && !pageInfo.value.hasNextPage) {
-      comments.value.push({
+    if (visibleTarget?.replies) {
+      publishedReplies.set(visibleTarget.id, mergeComments(publishedReplies.get(visibleTarget.id) || [], [result.comment]))
+      visibleTarget.replies.nodes = mergeComments(visibleTarget.replies.nodes, [result.comment])
+    } else if (!target) {
+      const comment = {
         ...result.comment,
         replies: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-      })
+      }
+      published.set(comment.id, comment)
+      comments.value = mergeComments(comments.value, [comment])
     }
     body.value = ''
     replyTo.value = null
+    await nextTick()
+    if (version === revision) {
+      const element = Array.from(document.querySelectorAll<HTMLElement>('[data-comment-id]'))
+        .find(node => node.dataset.commentId === result.comment.id)
+      element?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' })
+    }
   } catch (caught) {
-    if (version === revision) error.value = gitHubErrorMessage(caught, t, te)
+    if (version === revision) requestError(caught)
   } finally {
     if (version === revision) sending.value = false
   }
@@ -179,7 +204,12 @@ watch([() => props.pluginId, () => github.user], () => {
   discussion.value = null
   pageInfo.value = { endCursor: null, hasNextPage: false }
   replyTo.value = null
-  body.value = ''
+  if (draftPlugin !== props.pluginId) {
+    body.value = ''
+    published.clear()
+    publishedReplies.clear()
+    draftPlugin = props.pluginId
+  }
   error.value = ''
   loading.value = false
   sending.value = false

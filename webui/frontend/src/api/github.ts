@@ -65,3 +65,7 @@ export async function postPluginComment(pluginId: string, body: string, replyTo?
     '/github/comments', { plugin_id: pluginId, body, reply_to: replyTo },
   )).data
 }
+
+export async function resetGitHubCredentials() {
+  await apiClient.post('/github/connection/reset')
+}

@@ -156,3 +156,29 @@ test('revoked authorization clears the shared account and reports the error', as
   assert.equal(store.user.value, null)
   assert.equal(store.error.value, failure)
 })
+
+
+test('credential reset clears damaged storage before starting device login', async () => {
+  const calls = []
+  const { store } = setup({
+    resetGitHubCredentials: async () => { calls.push('reset') },
+    startGitHubDevice: async () => { calls.push('start'); return device },
+  })
+  await store.resetCredentials()
+  assert.deepEqual(calls, ['reset', 'start'])
+  assert.equal(store.device.value.flow_id, device.flow_id)
+  assert.equal(store.busy.value, true)
+})
+
+test('failed credential reset retains the error without starting login', async () => {
+  let started = false
+  const failure = new Error('storage unavailable')
+  const { store } = setup({
+    resetGitHubCredentials: async () => { throw failure },
+    startGitHubDevice: async () => { started = true; return device },
+  })
+  await store.resetCredentials()
+  assert.equal(store.error.value, failure)
+  assert.equal(store.busy.value, false)
+  assert.equal(started, false)
+})

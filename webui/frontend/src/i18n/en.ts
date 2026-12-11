@@ -39,6 +39,7 @@ export default {
     error_denied: "GitHub authorization was declined.",
     error_permission: "GitHub denied access. The current authorization cannot perform this action.",
     error_rate_limit: "GitHub API rate limit reached. Please try again later.",
+    reset_credentials: "Reset credentials and sign in again",
     error_storage: "Unable to read, decrypt, save or delete local GitHub credentials.",
   },
   agent_chat: {

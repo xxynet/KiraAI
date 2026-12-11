@@ -39,6 +39,7 @@ export default {
     error_denied: "已拒绝 GitHub 授权。",
     error_permission: "GitHub 拒绝访问，当前授权无权执行此操作。",
     error_rate_limit: "GitHub API 已限流，请稍后重试。",
+    reset_credentials: "重置凭据并重新登录",
     error_storage: "无法读取、解密、保存或删除本地 GitHub 凭证。",
   },
   agent_chat: {

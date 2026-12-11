@@ -2,7 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import {
   getGitHubStatus, startGitHubDevice, pollGitHubDevice, cancelGitHubDevice, disconnectGitHub,
-  gitHubErrorCode,
+  gitHubErrorCode, resetGitHubCredentials,
   type GitHubUser, type GitHubDevice,
 } from '@/api/github'
 
@@ -120,6 +120,22 @@ export const useGitHubStore = defineStore('github', () => {
     }
   }
 
+  async function resetCredentials() {
+    if (busy.value) return
+    busy.value = true
+    error.value = null
+    try {
+      await resetGitHubCredentials()
+      forget()
+    } catch (caught) {
+      handleError(caught)
+      return
+    } finally {
+      busy.value = false
+    }
+    await start()
+  }
+
   async function disconnect() {
     stopPolling()
     const version = revision
@@ -137,5 +153,5 @@ export const useGitHubStore = defineStore('github', () => {
     }
   }
 
-  return { user, connected, dialog, busy, device, error, initialize, open, close, cancel, start, disconnect }
+  return { user, connected, dialog, busy, device, error, initialize, open, close, cancel, start, disconnect, resetCredentials }
 })
