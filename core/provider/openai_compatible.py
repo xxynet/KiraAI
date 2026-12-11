@@ -47,6 +47,102 @@ def build_llm_default_headers(provider_config: dict | None) -> dict[str, str]:
     return headers
 
 
+def _read_usage_field(obj: object, field: str) -> object:
+    """Read a field from either a dict or an SDK usage model object."""
+    if obj is None:
+        return None
+    if isinstance(obj, dict):
+        return obj.get(field)
+    value = getattr(obj, field, None)
+    if value is not None:
+        return value
+    extra = getattr(obj, "model_extra", None)
+    if isinstance(extra, dict):
+        return extra.get(field)
+    return None
+
+
+def _coerce_usage_int(value: object) -> int | None:
+    """Convert a numeric usage value to int while ignoring mocks and booleans."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def extract_openai_usage(usage_obj: object) -> dict[str, int | None] | None:
+    """Extract normalized token usage from an OpenAI-compatible usage payload.
+
+    Supports official OpenAI fields and common compatible-gateway variants for
+    input, output, and cached prompt tokens.
+    """
+    if usage_obj is None:
+        return None
+
+    input_tokens = _coerce_usage_int(_read_usage_field(usage_obj, "prompt_tokens"))
+    if input_tokens is None:
+        input_tokens = _coerce_usage_int(_read_usage_field(usage_obj, "input_tokens"))
+
+    output_tokens = _coerce_usage_int(_read_usage_field(usage_obj, "completion_tokens"))
+    if output_tokens is None:
+        output_tokens = _coerce_usage_int(_read_usage_field(usage_obj, "output_tokens"))
+
+    prompt_details = _read_usage_field(usage_obj, "prompt_tokens_details")
+    input_details = _read_usage_field(usage_obj, "input_tokens_details")
+    cached_candidates = (
+        _coerce_usage_int(_read_usage_field(prompt_details, "cached_tokens")),
+        _coerce_usage_int(_read_usage_field(usage_obj, "prompt_cache_hit_tokens")),
+        _coerce_usage_int(_read_usage_field(usage_obj, "cache_read_input_tokens")),
+        _coerce_usage_int(_read_usage_field(input_details, "cached_tokens")),
+    )
+    cached_tokens: int | None = None
+    for candidate in cached_candidates:
+        if candidate is None:
+            continue
+        if candidate > 0:
+            cached_tokens = candidate
+            break
+        if cached_tokens is None:
+            cached_tokens = candidate
+
+    if input_tokens is None and output_tokens is None and cached_tokens is None:
+        return None
+
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cached_tokens": cached_tokens,
+    }
+
+
+def merge_stream_usage(
+    current: dict[str, int | None] | None,
+    incoming: dict[str, int | None] | None,
+) -> dict[str, int | None] | None:
+    """Merge streaming usage updates without clobbering non-zero counts with 0/None."""
+    if incoming is None:
+        return current
+    if current is None:
+        return dict(incoming)
+    merged = dict(current)
+    for key in ("input_tokens", "output_tokens", "cached_tokens"):
+        value = incoming.get(key)
+        if value is None:
+            continue
+        existing = merged.get(key)
+        if existing is None or value > 0 or existing == 0:
+            merged[key] = value
+    return merged
+
+
 class OpenAICompatibleLLMClient(LLMModelClient):
     def __init__(self, model: ModelInfo):
         super().__init__(model)
@@ -128,15 +224,11 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             llm_resp.text_response = content
             llm_resp.reasoning_content = reasoning_content
 
-            if response.usage:
-                llm_resp.input_tokens = response.usage.prompt_tokens
-                llm_resp.output_tokens = response.usage.completion_tokens
-                # cached tokens (prompt_tokens_details.cached_tokens)
-                prompt_details = getattr(response.usage, "prompt_tokens_details", None)
-                if prompt_details:
-                    llm_resp.cached_tokens = getattr(
-                        prompt_details, "cached_tokens", None
-                    )
+            usage = extract_openai_usage(getattr(response, "usage", None))
+            if usage is not None:
+                llm_resp.input_tokens = usage["input_tokens"]
+                llm_resp.output_tokens = usage["output_tokens"]
+                llm_resp.cached_tokens = usage["cached_tokens"]
         return llm_resp
 
     async def chat_stream(
@@ -147,7 +239,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             request_kwargs = self._build_request_kwargs(
                 request, messages=messages, stream=True, **kwargs
             )
-            request_kwargs["stream_options"] = {"include_usage": True}
+            request_kwargs.setdefault("stream_options", {"include_usage": True})
 
             # APIStatusError: HTTP errors, e.g. unsupported function calling,
             # invalid API keys (401), or missing permissions (403).
@@ -158,29 +250,24 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                 raise ProviderAPIError(
                     f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
                 )
+            merged_usage: dict[str, int | None] | None = None
+            emitted_usage: dict[str, int | None] | None = None
             async for event in stream:
                 if not isinstance(getattr(event, "choices", None), list):
                     raise ProviderAPIError(
                         f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}"
                     )
+                event_usage = extract_openai_usage(getattr(event, "usage", None))
+                if event_usage is not None:
+                    merged_usage = merge_stream_usage(merged_usage, event_usage)
+
                 # Usage-only event (sent by OpenAI API after the final choice chunk)
                 if not event.choices:
-                    if event.usage:
-                        prompt_details = getattr(
-                            event.usage, "prompt_tokens_details", None
-                        )
-                        cached = (
-                            getattr(prompt_details, "cached_tokens", None)
-                            if prompt_details
-                            else None
-                        )
+                    if event_usage is not None and merged_usage is not None:
+                        emitted_usage = dict(merged_usage)
                         yield LLMStreamChunk(
                             is_final=True,
-                            usage={
-                                "input_tokens": event.usage.prompt_tokens,
-                                "output_tokens": event.usage.completion_tokens,
-                                "cached_tokens": cached,
-                            },
+                            usage=dict(merged_usage),
                         )
                     continue
 
@@ -221,8 +308,14 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                 if finish_reason:
                     chunk.is_final = True
                     chunk.finish_reason = finish_reason
+                    if merged_usage is not None:
+                        chunk.usage = dict(merged_usage)
+                        emitted_usage = dict(merged_usage)
 
                 yield chunk
+
+            if merged_usage is not None and merged_usage != emitted_usage:
+                yield LLMStreamChunk(usage=dict(merged_usage))
 
 
 class OpenAICompatibleTTSClient(TTSModelClient):

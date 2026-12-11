@@ -22,7 +22,11 @@ from core.provider import (
     TTSModelClient,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
-from core.provider.openai_compatible import build_llm_default_headers
+from core.provider.openai_compatible import (
+    build_llm_default_headers,
+    extract_openai_usage,
+    merge_stream_usage,
+)
 from core.utils.media_refs import resolve_media_references
 
 logger = get_logger("provider", "purple")
@@ -139,13 +143,11 @@ class DeepSeekLLMClient(LLMModelClient):
             llm_resp.text_response = content
             llm_resp.reasoning_content = reasoning_content
 
-            if response.usage:
-                llm_resp.input_tokens = response.usage.prompt_tokens
-                llm_resp.output_tokens = response.usage.completion_tokens
-                # DeepSeek cache hit tokens
-                llm_resp.cached_tokens = getattr(
-                    response.usage, "prompt_cache_hit_tokens", None
-                )
+            usage = extract_openai_usage(getattr(response, "usage", None))
+            if usage is not None:
+                llm_resp.input_tokens = usage["input_tokens"]
+                llm_resp.output_tokens = usage["output_tokens"]
+                llm_resp.cached_tokens = usage["cached_tokens"]
 
         return llm_resp
 
@@ -157,30 +159,31 @@ class DeepSeekLLMClient(LLMModelClient):
             request_kwargs = self._build_request_kwargs(
                 request, messages=messages, stream=True, **kwargs
             )
-            request_kwargs["stream_options"] = {"include_usage": True}
+            request_kwargs.setdefault("stream_options", {"include_usage": True})
 
             stream = await client.chat.completions.create(**request_kwargs)
             if not hasattr(stream, "__aiter__"):
                 raise ProviderAPIError(
                     f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
                 )
+            merged_usage: dict[str, int | None] | None = None
+            emitted_usage: dict[str, int | None] | None = None
             async for event in stream:
                 if not isinstance(getattr(event, "choices", None), list):
                     raise ProviderAPIError(
                         f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}"
                     )
+                event_usage = extract_openai_usage(getattr(event, "usage", None))
+                if event_usage is not None:
+                    merged_usage = merge_stream_usage(merged_usage, event_usage)
+
                 # Usage-only event (sent by OpenAI API after the final choice chunk)
                 if not event.choices:
-                    if event.usage:
+                    if event_usage is not None and merged_usage is not None:
+                        emitted_usage = dict(merged_usage)
                         yield LLMStreamChunk(
                             is_final=True,
-                            usage={
-                                "input_tokens": event.usage.prompt_tokens,
-                                "output_tokens": event.usage.completion_tokens,
-                                "cached_tokens": getattr(
-                                    event.usage, "prompt_cache_hit_tokens", None
-                                ),
-                            },
+                            usage=dict(merged_usage),
                         )
                     continue
 
@@ -221,8 +224,14 @@ class DeepSeekLLMClient(LLMModelClient):
                 if finish_reason:
                     chunk.is_final = True
                     chunk.finish_reason = finish_reason
+                    if merged_usage is not None:
+                        chunk.usage = dict(merged_usage)
+                        emitted_usage = dict(merged_usage)
 
                 yield chunk
+
+            if merged_usage is not None and merged_usage != emitted_usage:
+                yield LLMStreamChunk(usage=dict(merged_usage))
 
 
 async def _post_audio_tool(model: ModelInfo, tool: str, **kwargs) -> httpx.Response:
