@@ -135,7 +135,15 @@
         </button>
       </div>
       <!-- Store mode: Install / Update button -->
-      <div v-if="mode === 'store'" class="flex items-center justify-end">
+      <div v-if="mode === 'store'" class="flex items-center justify-end gap-3">
+        <button
+          type="button"
+          class="mr-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-theme-subtle transition-colors hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-800"
+          @click.stop="emit('comments')"
+        >
+          <IconChat class="h-4 w-4" />
+          {{ $t('pluginComments.title') }}
+        </button>
         <button
           v-if="installed && hasUpdate"
           type="button"
@@ -175,7 +183,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { IconInfo, IconGithub, IconSpinner } from '@/components/icons'
+import { IconInfo, IconGithub, IconSpinner, IconChat } from '@/components/icons'
 import { useTheme } from '@/composables/useTheme'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 
@@ -232,6 +240,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
+  comments: []
   details: []
   toggle: []
   configure: []
