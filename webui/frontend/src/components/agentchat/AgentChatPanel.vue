@@ -77,10 +77,20 @@
             <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_file')" :title="t('webchat.add_file')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="fileInput?.click()"><Paperclip class="h-5 w-5" /></button>
             <button type="button" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" :aria-expanded="detailsOpen" aria-controls="agent-details" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors" @click="detailsOpen = !detailsOpen"><Setting class="h-5 w-5" aria-hidden="true" /></button>
           </div>
-          <div class="flex items-center gap-2">
-            <button v-if="store.isRunning" type="button" :aria-label="t('agent_chat.stop')" :title="t('agent_chat.stop')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full" :disabled="conversation.status === 'stopping'" @click="store.interrupt(conversation.id)"><VideoPause class="h-5 w-5" aria-hidden="true" /></button>
-            <button type="submit" :aria-busy="store.busy" :disabled="store.busy || !store.connected || (!conversation.draft.trim() && !conversation.attachments.length)" :aria-label="t(store.busy ? 'webchat.sending' : 'webchat.send')" :title="t(store.busy ? 'webchat.sending' : 'webchat.send')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"><Top class="h-5 w-5" aria-hidden="true" /></button>
-          </div>
+          <button
+            :type="store.isRunning ? 'button' : 'submit'"
+            :aria-busy="store.isRunning ? conversation.status === 'stopping' : store.busy"
+            :disabled="store.isRunning ? conversation.status === 'stopping' : store.busy || !store.connected || (!conversation.draft.trim() && !conversation.attachments.length)"
+            :aria-label="composerActionLabel"
+            :title="composerActionLabel"
+            class="composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            @click="store.isRunning && store.interrupt(conversation.id)"
+          >
+            <svg v-if="store.isRunning" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <rect x="4" y="4" width="12" height="12" rx="2" />
+            </svg>
+            <Top v-else class="h-5 w-5" aria-hidden="true" />
+          </button>
         </div>
       </div>
     </form>
@@ -90,7 +100,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top, VideoPause } from '@element-plus/icons-vue'
+import { Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top } from '@element-plus/icons-vue'
 import type { SubagentPreset } from '@/api/subagents'
 import { useAgentChatStore } from '@/stores/agentChat'
 import MessageMedia from '@/components/sessions/MessageMedia.vue'
@@ -103,6 +113,10 @@ defineEmits<{ delete: []; 'retry-presets': [] }>()
 const { t } = useI18n()
 const store = useAgentChatStore()
 const conversation = computed(() => store.active)
+const composerActionLabel = computed(() => {
+  if (store.isRunning) return t('agent_chat.stop')
+  return t(store.busy ? 'webchat.sending' : 'webchat.send')
+})
 const preset = computed(() => props.presets.find(item => item.id === conversation.value?.presetId))
 const detailsOpen = ref(false)
 const messageList = ref<HTMLElement>()
