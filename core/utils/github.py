@@ -1,20 +1,13 @@
 """Shared GitHub device authorization and user actions for the WebUI."""
 
 import asyncio
-import json
-import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
 import httpx
 
-from core.logging_manager import get_logger
-from core.utils.github_api import parse_github_url
 from core.utils.github_credentials import GitHubCredentials
-
-logger = get_logger("github", "blue")
 
 GITHUB_CLIENT_ID = "Iv23limZO733MNXsDFfP"
 
@@ -27,27 +20,6 @@ class GitHubError(Exception):
         self.status = status
 
 
-def repository_path(url: str) -> str:
-    """Accept only GitHub repository URLs, never arbitrary API destinations."""
-    parsed = urlsplit(url)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or parsed.netloc.lower() not in {"github.com", "www.github.com"}
-        or parsed.username
-        or parsed.password
-    ):
-        raise GitHubError("invalid_repo")
-    owner, repo = parse_github_url(parsed.path.lstrip("/"))
-    repo = repo.removesuffix(".git")
-    if (
-        not re.fullmatch(r"[A-Za-z0-9-]+", owner)
-        or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo)
-        or repo in {".", ".."}
-    ):
-        raise GitHubError("invalid_repo")
-    return f"{owner}/{repo}"
-
-
 @dataclass
 class GitHubAuthorization:
     flow_id: str
@@ -58,8 +30,6 @@ class GitHubAuthorization:
     access_token: str = field(default="", repr=False)
     user: dict | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
-    star_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
-    stars: dict[str, tuple[bool, float]] = field(default_factory=dict, repr=False)
 
 
 class GitHubConnection:
@@ -306,7 +276,7 @@ class GitHubConnection:
                 authorization.user = profile
             return {"status": "connected", "user": authorization.user}
 
-    async def check_star_response(self, authorization, response):
+    async def check_authorized_response(self, authorization, response):
         async with self.storage_lock:
             if await self._current() is not authorization:
                 raise GitHubError("disconnected", status=409)
@@ -317,128 +287,3 @@ class GitHubConnection:
                     await self.storage(self.credentials.delete)
                     self.authorization = None
                 raise
-
-    async def star_statuses(self, repos: list[str]) -> dict:
-        paths = {repo: repository_path(repo).lower() for repo in repos}
-        authorization = await self.current()
-        if not authorization.access_token:
-            raise GitHubError("disconnected", status=409)
-        async with authorization.star_lock:
-            if await self.current() is not authorization:
-                raise GitHubError("disconnected", status=409)
-            now = time.monotonic()
-            authorization.stars = {
-                path: entry
-                for path, entry in authorization.stars.items()
-                if entry[1] > now
-            }
-            missing = list(
-                dict.fromkeys(
-                    path for path in paths.values() if path not in authorization.stars
-                )
-            )
-            results = {}
-            for offset in range(0, len(missing), 50):
-                batch = missing[offset : offset + 50]
-                fields = []
-                for index, path in enumerate(batch):
-                    owner, name = path.split("/")
-                    fields.append(
-                        f"r{index}: repository(owner: {json.dumps(owner)}, "
-                        f"name: {json.dumps(name)}) {{ viewerHasStarred }}"
-                    )
-                response = await self.request(
-                    "POST",
-                    "/graphql",
-                    token=authorization.access_token,
-                    json={"query": "query { " + " ".join(fields) + " }"},
-                )
-                await self.check_star_response(authorization, response)
-                try:
-                    payload = response.json()
-                    data = payload.get("data") or {}
-                    errors = payload.get("errors") or []
-                    if (
-                        not isinstance(data, dict)
-                        or not isinstance(errors, list)
-                        or any(
-                            not isinstance(error, dict)
-                            or (
-                                error.get("path") is not None
-                                and not isinstance(error["path"], list)
-                            )
-                            for error in errors
-                        )
-                    ):
-                        raise ValueError("Invalid GitHub GraphQL response")
-                except (ValueError, AttributeError) as exc:
-                    raise GitHubError("api", response.text, 502) from exc
-                for index, path in enumerate(batch):
-                    alias = f"r{index}"
-                    relevant = [
-                        error
-                        for error in errors
-                        if not error.get("path") or error["path"][0] == alias
-                    ]
-                    node = data.get(alias)
-                    if (
-                        not relevant
-                        and isinstance(node, dict)
-                        and isinstance(node.get("viewerHasStarred"), bool)
-                    ):
-                        starred = node["viewerHasStarred"]
-                        authorization.stars[path] = (starred, time.monotonic() + 600)
-                    else:
-                        code = (
-                            "rate_limit"
-                            if any(
-                                error.get("type") == "RATE_LIMITED"
-                                for error in relevant
-                            )
-                            else "api"
-                        )
-                        results[path] = {
-                            "error": {
-                                "code": code,
-                                "message": json.dumps(relevant, ensure_ascii=False)
-                                if relevant
-                                else f"Repository unavailable: {path}",
-                            }
-                        }
-            for path, result in results.items():
-                error = result["error"]
-                logger.warning(
-                    "GitHub query Star status for %s failed [%s]: %s",
-                    path,
-                    error["code"],
-                    error["message"],
-                )
-            return {
-                "results": {
-                    repo: results[path]
-                    if path in results
-                    else {"starred": authorization.stars[path][0]}
-                    for repo, path in paths.items()
-                }
-            }
-
-    async def star(self, repo: str, starred: bool) -> dict:
-        path = repository_path(repo).lower()
-        authorization = await self.current()
-        if not authorization.access_token:
-            raise GitHubError("disconnected", status=409)
-        async with authorization.star_lock:
-            if await self.current() is not authorization:
-                raise GitHubError("disconnected", status=409)
-            try:
-                response = await self.request(
-                    "PUT" if starred else "DELETE",
-                    f"/user/starred/{path}",
-                    token=authorization.access_token,
-                )
-                await self.check_star_response(authorization, response)
-            except BaseException:
-                authorization.stars.pop(path, None)
-                raise
-            authorization.stars[path] = (starred, time.monotonic() + 600)
-        return {"starred": starred}

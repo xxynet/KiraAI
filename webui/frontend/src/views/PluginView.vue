@@ -576,6 +576,7 @@
           @install="handleStoreInstall(item)"
           @update="handleStoreUpdate(item)"
           @details="openPluginDetails(item)"
+          @comments="openPluginDetails(item, 'comments')"
         />
       </div>
 
@@ -1344,9 +1345,9 @@ function openConfirm(title: string, message: string, buttonText: string, action:
   confirmModalRef.value?.open()
 }
 
-async function openPluginDetails(plugin: PluginItem | PluginStoreItem) {
+async function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: typeof pluginDetailsTabs[number] = 'readme') {
   const request = ++pluginDetailsRequest
-  pluginDetailsTab.value = 'readme'
+  pluginDetailsTab.value = tab
   pluginComponents.value = []
   pluginComponentsError.value = false
   pluginComponentsLoading.value = false

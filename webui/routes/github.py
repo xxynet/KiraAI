@@ -1,7 +1,6 @@
 """Authenticated WebUI endpoints for GitHub account connections."""
 
 import asyncio
-from typing import Annotated
 
 from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -17,17 +16,6 @@ logger = get_logger("github", "blue")
 
 class DeviceRequest(BaseModel):
     flow_id: str = Field(min_length=1, max_length=100)
-
-
-class StarStatusesRequest(BaseModel):
-    repos: list[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(
-        min_length=1, max_length=50
-    )
-
-
-class StarRequest(BaseModel):
-    repo: str = Field(min_length=1, max_length=2048)
-    starred: bool
 
 
 class PluginCommentRequest(BaseModel):
@@ -59,8 +47,6 @@ class GitHubRoutes(Routes):
                 ("device/poll", "POST", self.poll),
                 ("device", "DELETE", self.cancel),
                 ("connection", "DELETE", self.disconnect),
-                ("stars", "POST", self.star_statuses),
-                ("star", "PUT", self.set_star),
             ]
         ]
 
@@ -114,25 +100,6 @@ class GitHubRoutes(Routes):
         except GitHubError as exc:
             self.fail(exc, "disconnect")
         return {"success": True}
-
-    async def star_statuses(self, payload: StarStatusesRequest, response: Response):
-        response.headers["Cache-Control"] = "no-store"
-        try:
-            return await self.connection.star_statuses(payload.repos)
-        except (GitHubError, ValueError) as exc:
-            self.fail(
-                exc if isinstance(exc, GitHubError) else GitHubError("invalid_repo"),
-                f"query Star statuses for {payload.repos!r}",
-            )
-
-    async def set_star(self, payload: StarRequest):
-        try:
-            return await self.connection.star(payload.repo, payload.starred)
-        except (GitHubError, ValueError) as exc:
-            self.fail(
-                exc if isinstance(exc, GitHubError) else GitHubError("invalid_repo"),
-                f"{'Star' if payload.starred else 'unstar'} {payload.repo}",
-            )
 
     async def comments(
         self,

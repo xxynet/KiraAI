@@ -42,7 +42,6 @@
         </div>
       </article>
       <UiButton v-if="pageInfo.hasNextPage" variant="secondary" :disabled="loading || sending" @click="load(true)">{{ t('pluginComments.more') }}</UiButton>
-      <a v-if="postedUrl" :href="postedUrl" target="_blank" rel="noopener noreferrer" role="status" class="block text-sm text-status-info hover:underline">{{ t('pluginComments.posted') }}</a>
       <form class="space-y-3 border-t border-divider pt-4" @submit.prevent="send">
         <div v-if="replyTo" class="flex items-center gap-3 text-sm text-theme-subtle">
           <span>{{ t('pluginComments.replying', { account: replyTo.author?.login || t('pluginComments.deleted_user') }) }}</span>
@@ -93,7 +92,6 @@ const replyTo = ref<DiscussionComment | null>(null)
 const loading = ref(false)
 const sending = ref(false)
 const error = ref('')
-const postedUrl = ref('')
 let revision = 0
 onBeforeUnmount(() => { revision++ })
 
@@ -141,7 +139,6 @@ async function send() {
   try {
     const result = await postPluginComment(props.pluginId, body.value, target?.id)
     if (version !== revision) return
-    postedUrl.value = result.comment.url
     discussion.value = result.discussion
     const visibleTarget = comments.value.find(comment => comment.id === target?.id)
     if (visibleTarget?.replies && !visibleTarget.replies.pageInfo.hasNextPage) {
@@ -168,7 +165,6 @@ watch([() => props.pluginId, () => github.user], () => {
   pageInfo.value = { endCursor: null, hasNextPage: false }
   replyTo.value = null
   body.value = ''
-  postedUrl.value = ''
   error.value = ''
   loading.value = false
   sending.value = false

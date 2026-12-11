@@ -12,9 +12,9 @@ from core.utils.github import (
     GitHubAuthorization,
     GitHubConnection,
     GitHubError,
-    repository_path,
 )
 from core.utils.github_credentials import GitHubCredentials
+from core.utils.github_discussions import GitHubDiscussions
 from webui.routes.auth import require_auth
 from webui.routes.github import GitHubRoutes
 
@@ -41,38 +41,6 @@ def connected_authorization(connection):
             "avatar_url": "https://avatars.githubusercontent.com/u/1",
         },
     )
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://github.com/owner/repo.git",
-        "https://www.github.com/owner/repo/tree/main",
-        "http://github.com/owner/repo",
-    ],
-)
-def test_repository_normalization(url):
-    assert repository_path(url) == "owner/repo"
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://github.com.evil.test/owner/repo",
-        "https://evil.test/github.com/owner/repo",
-        "https://github.com@evil.test/owner/repo",
-        "https://user@github.com/owner/repo",
-        "https://github.com:9999/owner/repo",
-        "file:///owner/repo",
-        "https://github.com/owner",
-        "https://github.com/owner/repo%2Fetc",
-        "https://github.com/owner/.git",
-        "https://github.com/owner/..",
-    ],
-)
-def test_invalid_repository_destinations(url):
-    with pytest.raises((GitHubError, ValueError)):
-        repository_path(url)
 
 
 @pytest.mark.asyncio
@@ -185,32 +153,11 @@ async def test_cancel_during_oauth_response_does_not_restore_session(connection)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "starred,status,method,expected",
-    [
-        (True, 204, "PUT", True),
-        (False, 204, "DELETE", False),
-    ],
-)
-async def test_star_uses_current_users_identity(
-    connection, starred, status, method, expected
-):
-    connected_authorization(connection)
-    connection.request.return_value = response(status)
-    assert await connection.star("https://github.com/author/plugin.git", starred) == {
-        "starred": expected
-    }
-    connection.request.assert_awaited_once_with(
-        method, "/user/starred/author/plugin", token="private-token"
-    )
-
-
-@pytest.mark.asyncio
 async def test_revoked_github_token_removes_connection_without_webui_401(connection):
     connected_authorization(connection)
     connection.request.return_value = response(401, message="Bad credentials")
     with pytest.raises(GitHubError) as captured:
-        await connection.star("https://github.com/author/plugin", True)
+        await GitHubDiscussions(connection).graphql("query { viewer { login } }")
     assert captured.value.status == 409
     assert captured.value.code == "disconnected"
     assert connection.authorization is None
@@ -223,7 +170,7 @@ async def test_github_permission_errors_preserve_upstream_message(connection):
         403, message="Resource not accessible by integration"
     )
     with pytest.raises(GitHubError) as captured:
-        await connection.star("https://github.com/author/plugin", True)
+        await GitHubDiscussions(connection).graphql("query { viewer { login } }")
     assert captured.value.code == "permission"
     assert captured.value.message == "Resource not accessible by integration"
 
@@ -242,8 +189,8 @@ def test_routes_require_webui_auth_and_do_not_return_tokens(monkeypatch, tmp_pat
         == 401
     )
     assert (
-        client.put(
-            "/api/github/star", json={"repo": "https://github.com/a/b", "starred": True}
+        client.post(
+            "/api/github/comments", json={"plugin_id": "plugin", "body": "hello"}
         ).status_code
         == 401
     )
@@ -299,8 +246,8 @@ async def test_authenticated_http_never_uses_download_mirrors_or_redirects(monke
         return original_client(transport=httpx.MockTransport(handle), **kwargs)
 
     monkeypatch.setattr("core.utils.github.httpx.AsyncClient", client)
-    await GitHubConnection().request("PUT", "/user/starred/a/b", token="private-token")
-    assert str(seen[0].url) == "https://api.github.com/user/starred/a/b"
+    await GitHubConnection().request("POST", "/graphql", token="private-token")
+    assert str(seen[0].url) == "https://api.github.com/graphql"
     assert seen[0].headers["Authorization"] == "Bearer private-token"
     assert seen[0].headers["Content-Length"] == "0"
 
@@ -335,10 +282,10 @@ async def test_credentials_use_shared_directory_and_restore_without_browser_stat
     assert authorization.user["login"] == "octocat"
     assert 3590 < authorization.expires_at - time.monotonic() <= 3600
     restored.request = AsyncMock(
-        return_value=response(data={"r0": {"viewerHasStarred": True}})
+        return_value=response(data={"viewer": {"login": "octocat"}})
     )
-    assert (await restored.star_statuses(["https://github.com/a/b"]))["results"] == {
-        "https://github.com/a/b": {"starred": True}
+    assert await GitHubDiscussions(restored).graphql("query { viewer { login } }") == {
+        "viewer": {"login": "octocat"}
     }
     assert restored.request.call_args.args == ("POST", "/graphql")
     assert restored.request.call_args.kwargs["token"] == "private-token"
@@ -393,7 +340,7 @@ async def test_revocation_deletes_persisted_credentials(connection):
     restored = GitHubConnection(connection.credentials)
     restored.request = AsyncMock(return_value=response(401))
     with pytest.raises(GitHubError, match="disconnected"):
-        await restored.star("https://github.com/a/b", True)
+        await GitHubDiscussions(restored).graphql("query { viewer { login } }")
     assert not connection.credentials.path.exists()
     assert restored.authorization is None
 
@@ -545,7 +492,7 @@ async def test_cancelling_completed_own_flow_removes_saved_credentials(connectio
 
 
 @pytest.mark.asyncio
-async def test_old_star_response_cannot_disconnect_a_new_account(connection):
+async def test_old_graphql_response_cannot_disconnect_a_new_account(connection):
     started = asyncio.Event()
     release = asyncio.Event()
     connected_authorization(connection)
@@ -556,7 +503,9 @@ async def test_old_star_response_cannot_disconnect_a_new_account(connection):
         return response(401)
 
     connection.request = request
-    task = asyncio.create_task(connection.star("https://github.com/a/b", True))
+    task = asyncio.create_task(
+        GitHubDiscussions(connection).graphql("query { viewer { login } }")
+    )
     await started.wait()
     await connection.disconnect()
     connected_authorization(connection)
@@ -611,256 +560,6 @@ def test_device_poll_and_cancel_routes_use_only_temporary_flow_id(tmp_path):
     assert client.delete("/api/github/device").status_code == 422
 
 
-@pytest.mark.asyncio
-async def test_star_batch_deduplicates_repositories_and_shares_cached_results(
-    connection,
-):
-    connected_authorization(connection)
-    connection.request.return_value = response(
-        data={
-            "r0": {"viewerHasStarred": True},
-            "r1": {"viewerHasStarred": False},
-        }
-    )
-    repos = [
-        "https://github.com/A/B",
-        "https://github.com/a/b.git",
-        "https://github.com/c/d",
-    ]
-    result = await connection.star_statuses(repos)
-    assert result["results"] == {
-        repos[0]: {"starred": True},
-        repos[1]: {"starred": True},
-        repos[2]: {"starred": False},
-    }
-    assert (await connection.star_statuses(repos)) == result
-    connection.request.assert_awaited_once()
-    query = connection.request.call_args.kwargs["json"]["query"]
-    assert query.count("viewerHasStarred") == 2
-    assert "starredRepositories" not in query
-
-
-@pytest.mark.asyncio
-async def test_expired_star_cache_is_queried_again(connection):
-    connected_authorization(connection)
-    connection.authorization.stars["a/b"] = (False, 0)
-    connection.request.return_value = response(data={"r0": {"viewerHasStarred": True}})
-    assert (await connection.star_statuses(["https://github.com/a/b"]))["results"][
-        "https://github.com/a/b"
-    ] == {"starred": True}
-    connection.request.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_concurrent_star_reads_reuse_first_response(connection):
-    connected_authorization(connection)
-    started, release = asyncio.Event(), asyncio.Event()
-
-    async def request(*args, **kwargs):
-        started.set()
-        await release.wait()
-        return response(data={"r0": {"viewerHasStarred": True}})
-
-    connection.request.side_effect = request
-    first = asyncio.create_task(connection.star_statuses(["https://github.com/a/b"]))
-    await started.wait()
-    second = asyncio.create_task(connection.star_statuses(["https://github.com/a/b"]))
-    release.set()
-    assert await first == await second
-    connection.request.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_partial_graphql_error_does_not_cache_missing_repository_as_unstarred(
-    connection,
-):
-    connected_authorization(connection)
-    error = {"type": "NOT_FOUND", "path": ["r1"], "message": "Repository unavailable"}
-    connection.request.return_value = response(
-        data={"r0": {"viewerHasStarred": True}, "r1": None},
-        errors=[error],
-    )
-    result = (
-        await connection.star_statuses(
-            ["https://github.com/a/b", "https://github.com/c/d"]
-        )
-    )["results"]
-    assert result["https://github.com/a/b"] == {"starred": True}
-    assert result["https://github.com/c/d"]["error"]["code"] == "api"
-    assert (
-        "Repository unavailable" in result["https://github.com/c/d"]["error"]["message"]
-    )
-    assert "c/d" not in connection.authorization.stars
-    connection.request.return_value = response(data={"r0": {"viewerHasStarred": False}})
-    result = (await connection.star_statuses(["https://github.com/c/d"]))["results"]
-    assert result["https://github.com/c/d"] == {"starred": False}
-    assert connection.request.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_graphql_rate_limit_leaves_all_states_unknown(connection):
-    connected_authorization(connection)
-    connection.request.return_value = response(
-        errors=[
-            {
-                "type": "RATE_LIMITED",
-                "message": "API rate limit exceeded",
-            }
-        ]
-    )
-    result = (await connection.star_statuses(["https://github.com/a/b"]))["results"]
-    assert result["https://github.com/a/b"]["error"]["code"] == "rate_limit"
-    assert not connection.authorization.stars
-
-
-@pytest.mark.asyncio
-async def test_star_mutation_updates_cache_and_failed_write_invalidates_it(connection):
-    connected_authorization(connection)
-    connection.request.return_value = response(204)
-    repo = "https://github.com/a/b"
-    await connection.star(repo, True)
-    assert (await connection.star_statuses([repo]))["results"][repo] == {
-        "starred": True
-    }
-    connection.request.assert_awaited_once()
-    connection.request.return_value = response(500, message="Write failed")
-    with pytest.raises(GitHubError):
-        await connection.star(repo, False)
-    assert "a/b" not in connection.authorization.stars
-
-
-@pytest.mark.asyncio
-async def test_inflight_read_cannot_overwrite_later_mutation(connection):
-    connected_authorization(connection)
-    started, release = asyncio.Event(), asyncio.Event()
-
-    async def request(method, *args, **kwargs):
-        if method == "POST":
-            started.set()
-            await release.wait()
-            return response(data={"r0": {"viewerHasStarred": False}})
-        return response(204)
-
-    connection.request.side_effect = request
-    repo = "https://github.com/a/b"
-    read = asyncio.create_task(connection.star_statuses([repo]))
-    await started.wait()
-    write = asyncio.create_task(connection.star(repo, True))
-    release.set()
-    await read
-    await write
-    assert (await connection.star_statuses([repo]))["results"][repo] == {
-        "starred": True
-    }
-    assert connection.request.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_stale_batch_cannot_publish_or_disconnect_new_account(connection):
-    connected_authorization(connection)
-    old = connection.authorization
-    started, release = asyncio.Event(), asyncio.Event()
-
-    async def request(*args, **kwargs):
-        started.set()
-        await release.wait()
-        return response(401)
-
-    connection.request.side_effect = request
-    task = asyncio.create_task(connection.star_statuses(["https://github.com/a/b"]))
-    await started.wait()
-    await connection.disconnect()
-    connected_authorization(connection)
-    release.set()
-    with pytest.raises(GitHubError, match="disconnected"):
-        await task
-    assert connection.authorization is not old
-    assert not connection.authorization.stars
-
-
-def test_batch_routes_auth_validation_and_cache_headers(tmp_path):
-    app = FastAPI()
-    routes = GitHubRoutes(app)
-    routes.connection = GitHubConnection(GitHubCredentials(tmp_path / "github"))
-    routes.register()
-    client = TestClient(app)
-    repo = "https://github.com/a/b"
-    assert client.post("/api/github/stars", json={"repos": [repo]}).status_code == 401
-    app.dependency_overrides[require_auth] = lambda: "admin"
-    connected_authorization(routes.connection)
-    routes.connection.request = AsyncMock(
-        return_value=response(
-            data={
-                "r0": {"viewerHasStarred": False},
-            }
-        )
-    )
-    result = client.post("/api/github/stars", json={"repos": [repo]})
-    assert result.status_code == 200
-    assert result.headers["cache-control"] == "no-store"
-    assert result.json() == {"results": {repo: {"starred": False}}}
-    assert "private-token" not in result.text
-    for repos in [[], [repo] * 51, [""], ["x" * 2049]]:
-        assert (
-            client.post("/api/github/stars", json={"repos": repos}).status_code == 422
-        )
-    assert (
-        client.post(
-            "/api/github/stars", json={"repos": ["https://evil.test/a/b"]}
-        ).status_code
-        == 400
-    )
-
-
-@pytest.mark.asyncio
-async def test_graphql_http_request_uses_json(monkeypatch):
-    original_client = httpx.AsyncClient
-    seen = []
-
-    async def handle(request):
-        seen.append(request)
-        return response(data={"r0": {"viewerHasStarred": False}})
-
-    def client(**kwargs):
-        return original_client(transport=httpx.MockTransport(handle), **kwargs)
-
-    monkeypatch.setattr("core.utils.github.httpx.AsyncClient", client)
-    service = GitHubConnection()
-    connected_authorization(service)
-    result = await service.star_statuses(["https://github.com/a/b"])
-    assert result["results"]["https://github.com/a/b"] == {"starred": False}
-    assert str(seen[0].url) == "https://api.github.com/graphql"
-    assert seen[0].headers["Content-Type"] == "application/json"
-    assert seen[0].headers["Authorization"] == "Bearer private-token"
-    assert b"viewerHasStarred" in seen[0].content
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "payload", [{"data": [], "errors": ["invalid"]}, {"errors": [{"path": 42}]}]
-)
-async def test_malformed_graphql_response_is_reported_without_caching(
-    connection, payload
-):
-    connected_authorization(connection)
-    connection.request.return_value = response(**payload)
-    with pytest.raises(GitHubError) as captured:
-        await connection.star_statuses(["https://github.com/a/b"])
-    assert captured.value.code == "api"
-    assert not connection.authorization.stars
-
-
-@pytest.mark.asyncio
-async def test_revoked_token_during_batch_disconnects(connection):
-    connected_authorization(connection)
-    connection.request.return_value = response(401)
-    with pytest.raises(GitHubError) as captured:
-        await connection.star_statuses(["https://github.com/a/b"])
-    assert captured.value.code == "disconnected"
-    assert captured.value.status == 409
-    assert connection.authorization is None
-
-
 @pytest.mark.parametrize(
     "status,headers,message,code",
     [
@@ -892,12 +591,12 @@ def test_permission_error_includes_request_and_github_diagnostics_without_token(
     upstream = httpx.Response(
         403,
         request=httpx.Request(
-            "PUT",
-            "https://api.github.com/user/starred/owner/plugin",
+            "POST",
+            "https://api.github.com/graphql",
             headers={"Authorization": "Bearer private-token"},
         ),
         headers={
-            "x-accepted-github-permissions": "metadata=read,starring=write",
+            "x-accepted-github-permissions": "metadata=read,discussions=write",
             "x-github-request-id": "diagnostic-id",
         },
         json={"message": "Resource not accessible by integration"},
@@ -905,17 +604,15 @@ def test_permission_error_includes_request_and_github_diagnostics_without_token(
     with pytest.raises(GitHubError) as captured:
         GitHubConnection.check_response(upstream)
     assert captured.value.code == "permission"
-    assert (
-        "PUT https://api.github.com/user/starred/owner/plugin" in captured.value.message
-    )
-    assert "metadata=read,starring=write" in captured.value.message
+    assert "POST https://api.github.com/graphql" in captured.value.message
+    assert "metadata=read,discussions=write" in captured.value.message
     assert "diagnostic-id" in captured.value.message
     assert "private-token" not in captured.value.message
 
 
 @pytest.fixture
 def github_logs(caplog):
-    from core.utils.github import logger
+    from webui.routes.github import logger
 
     logger.addHandler(caplog.handler)
     try:
@@ -944,20 +641,6 @@ def github_logs(caplog):
             "cancel device authorization",
         ),
         ("DELETE", "/api/github/connection", None, "disconnect", "disconnect"),
-        (
-            "POST",
-            "/api/github/stars",
-            {"repos": ["https://github.com/a/b"]},
-            "star_statuses",
-            "query Star statuses",
-        ),
-        (
-            "PUT",
-            "/api/github/star",
-            {"repo": "https://github.com/a/b", "starred": False},
-            "star",
-            "unstar https://github.com/a/b",
-        ),
     ],
 )
 def test_route_failures_log_details_and_exception_chain(
@@ -985,10 +668,11 @@ def test_route_failures_log_details_and_exception_chain(
     assert "private-flow" not in github_logs.text
 
 
-def test_star_permission_failure_logs_request_diagnostics(github_logs, connection):
+def test_comment_permission_failure_logs_request_diagnostics(github_logs, connection):
     app = FastAPI()
     routes = GitHubRoutes(app)
     routes.connection = connection
+    routes.discussions = GitHubDiscussions(connection)
     routes.register()
     app.dependency_overrides[require_auth] = lambda: "admin"
     connected_authorization(connection)
@@ -996,47 +680,30 @@ def test_star_permission_failure_logs_request_diagnostics(github_logs, connectio
         403,
         json={"message": "Resource not accessible by integration"},
         headers={
-            "x-accepted-github-permissions": "starring=write",
+            "x-accepted-github-permissions": "discussions=write",
             "x-github-request-id": "test-request-id",
         },
         request=httpx.Request(
-            "PUT",
-            "https://api.github.com/user/starred/a/b",
+            "POST",
+            "https://api.github.com/graphql",
             headers={"Authorization": "Bearer private-token"},
         ),
     )
-    result = TestClient(app).put(
-        "/api/github/star", json={"repo": "https://github.com/a/b", "starred": True}
+    result = TestClient(app).post(
+        "/api/github/comments", json={"plugin_id": "plugin", "body": "hello"}
     )
     assert result.status_code == 502
     for detail in (
-        "Star https://github.com/a/b",
+        "post plugin comment for plugin",
         "[permission]",
         "Resource not accessible by integration",
-        "PUT https://api.github.com/user/starred/a/b",
-        "starring=write",
+        "POST https://api.github.com/graphql",
+        "discussions=write",
         "test-request-id",
     ):
         assert detail in github_logs.text
     assert "private-token" not in github_logs.text
     assert "Authorization" not in github_logs.text
-
-
-@pytest.mark.asyncio
-async def test_partial_star_failures_are_logged(github_logs, connection):
-    connected_authorization(connection)
-    connection.request.return_value = response(
-        data={"r0": {"viewerHasStarred": True}, "r1": None},
-        errors=[
-            {"type": "NOT_FOUND", "path": ["r1"], "message": "Full repository error"}
-        ],
-    )
-    await connection.star_statuses(["https://github.com/a/b", "https://github.com/c/d"])
-    assert "c/d failed [api]" in github_logs.text
-    assert "Full repository error" in github_logs.text
-    assert "NOT_FOUND" in github_logs.text
-    assert "private-token" not in github_logs.text
-    assert len(github_logs.records) == 1
 
 
 @pytest.mark.asyncio

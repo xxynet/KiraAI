@@ -19,7 +19,7 @@ class GitHubDiscussions:
             token=authorization.access_token,
             json={"query": query, "variables": variables},
         )
-        await self.connection.check_star_response(authorization, response)
+        await self.connection.check_authorized_response(authorization, response)
         try:
             payload = response.json()
             if payload.get("errors"):

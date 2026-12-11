@@ -29,16 +29,6 @@ export async function disconnectGitHub() {
   await apiClient.delete('/github/connection')
 }
 
-export type GitHubStarResult = { starred: boolean; error?: never } | { starred?: never; error: { code: string; message: string } }
-
-export async function getGitHubStars(repos: string[]) {
-  return (await apiClient.post<{ results: Record<string, GitHubStarResult> }>('/github/stars', { repos })).data
-}
-
-export async function setGitHubStar(repo: string, starred: boolean) {
-  return (await apiClient.put<{ starred: boolean }>('/github/star', { repo, starred })).data
-}
-
 export function gitHubErrorCode(error: any): string {
   return error?.response?.data?.detail?.code || 'network'
 }
@@ -49,20 +39,6 @@ export function gitHubErrorMessage(error: any, t: (key: string) => string, te: (
   const detail = error?.response?.data?.detail
   const message = typeof detail === 'string' ? detail : detail?.message
   return message ? `${label}: ${message}` : label
-}
-
-export function gitHubRepository(repo?: string | null): string | null {
-  if (!repo) return null
-  try {
-    const url = new URL(repo)
-    if (!['https:', 'http:'].includes(url.protocol) || !['github.com', 'www.github.com'].includes(url.host.toLowerCase()) || url.username || url.password) return null
-    const [owner, rawName] = url.pathname.split('/').filter(Boolean)
-    const name = rawName?.replace(/\.git$/, '')
-    if (!owner || !name || !/^[a-z\d-]+$/i.test(owner) || !/^[\w.-]+$/.test(name) || ['.', '..'].includes(name)) return null
-    return `https://github.com/${owner}/${name}`.toLowerCase()
-  } catch {
-    return null
-  }
 }
 
 export interface DiscussionComment {
