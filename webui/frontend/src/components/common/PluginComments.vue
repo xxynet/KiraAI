@@ -3,8 +3,10 @@
     <UiButton v-if="!github.connected" @click="github.open()">{{ t('pluginComments.login') }}</UiButton>
     <template v-else>
       <p v-if="error" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ error }}</p>
-      <p v-if="loading" role="status" class="text-sm text-theme-subtle">{{ t('pluginComments.loading') }}</p>
-      <p v-if="!loading && !comments.length && !error" class="text-sm text-theme-subtle">{{ t('pluginComments.empty') }}</p>
+      <div v-if="!loading && !comments.length && !error" class="flex flex-col items-center justify-center gap-3 py-12 text-theme-subtle">
+        <IconChat class="h-10 w-10" aria-hidden="true" />
+        <p class="text-sm">{{ t('pluginComments.empty') }}</p>
+      </div>
       <article v-for="comment in comments" :key="comment.id" class="rounded-lg border border-divider p-4">
         <div class="flex items-start gap-3">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-theme-subtle">
@@ -41,6 +43,19 @@
           </div>
         </div>
       </article>
+      <div v-if="loading" role="status" :aria-label="t('pluginComments.loading')" class="space-y-4">
+        <div v-for="index in (comments.length ? 1 : 3)" :key="index" aria-hidden="true" class="flex gap-3 rounded-lg border border-divider p-4 motion-safe:animate-pulse">
+          <div class="h-9 w-9 shrink-0 rounded-full bg-gray-200 dark:bg-gray-700" />
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="h-4 w-24 rounded bg-gray-200 dark:bg-gray-700" />
+            <div class="h-3 w-32 rounded bg-gray-100 dark:bg-gray-800" />
+            <div class="space-y-2 pt-2">
+              <div class="h-3 w-full rounded bg-gray-200 dark:bg-gray-700" />
+              <div class="h-3 w-2/3 rounded bg-gray-200 dark:bg-gray-700" />
+            </div>
+          </div>
+        </div>
+      </div>
       <UiButton v-if="pageInfo.hasNextPage" variant="secondary" :disabled="loading || sending" @click="load(true)">{{ t('pluginComments.more') }}</UiButton>
       <form class="space-y-3 border-t border-divider pt-4" @submit.prevent="send">
         <div v-if="replyTo" class="flex items-center gap-3 text-sm text-theme-subtle">

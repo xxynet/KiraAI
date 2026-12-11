@@ -6,7 +6,7 @@ export default {
     refresh: "Refresh",
     login: "Connect GitHub to view and post comments",
     loading: "Loading comments…",
-    empty: "No comments yet.",
+    empty: "No comments yet",
     deleted_user: "Deleted user",
     reply: "Reply",
     replying: "Replying to {account}",

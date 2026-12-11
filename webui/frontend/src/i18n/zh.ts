@@ -6,7 +6,7 @@ export default {
     refresh: "刷新",
     login: "连接 GitHub 查看和发表评论",
     loading: "正在加载评论…",
-    empty: "暂无评论。",
+    empty: "暂无评论",
     deleted_user: "已注销用户",
     reply: "回复",
     replying: "回复 {account}",
