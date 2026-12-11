@@ -32,6 +32,10 @@ export interface AgentConversation {
 const STORAGE_KEY = 'agent_chat_inputs'
 const running = new Set(['queued', 'running', 'stopping'])
 
+export function isAgentConversationRunning(status: string) {
+  return running.has(status)
+}
+
 export const useAgentChatStore = defineStore('agentChat', () => {
   const conversations = ref<AgentConversation[]>([])
   const activeId = ref<string | null>(null)
@@ -49,7 +53,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
     }
   } catch (cause) { storageError.value = true; console.error('Failed to load Agent input drafts:', cause) }
   const active = computed(() => conversations.value.find(item => item.id === activeId.value) ?? null)
-  const isRunning = computed(() => !!active.value && running.has(active.value.status))
+  const isRunning = computed(() => !!active.value && isAgentConversationRunning(active.value.status))
   watch(() => JSON.stringify(Object.fromEntries(conversations.value.map(item => [item.id, item.draft]))), value => {
     Object.assign(drafts, JSON.parse(value))
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts)); storageError.value = false }
@@ -86,7 +90,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
             attachments: message._extra.attachments || [],
             tools: (message.tool_calls || []).map(call => ({
               id: call.id, name: call.function.name, arguments: call.function.arguments,
-              status: message._extra.tool_status?.[call.id] ?? (results.has(call.id) ? 'complete' : running.has(snapshot.status) ? 'pending' : 'stopped'),
+              status: message._extra.tool_status?.[call.id] ?? (results.has(call.id) ? 'complete' : isAgentConversationRunning(snapshot.status) ? 'pending' : 'stopped'),
               result: results.get(call.id),
             })),
             text: message._extra.display_text ?? (typeof message.content === 'string' ? message.content : Array.isArray(message.content)

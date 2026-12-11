@@ -22,7 +22,16 @@
           <p v-if="!store.conversations.length" class="px-3 py-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.no_conversations') }}</p>
           <button v-for="conversation in store.conversations" :key="conversation.id" type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="store.activeId === conversation.id ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="store.activeId === conversation.id ? 'true' : undefined" @click="select(conversation.id)">
             <ConversationAvatar />
-            <span class="min-w-0 flex-1"><span class="block truncate text-base font-semibold text-theme-strong">{{ conversation.title }}</span><span class="mt-1 block truncate text-sm text-theme-subtle">{{ conversation.draft || conversation.messages.at(-1)?.text || conversation.result || t('agent_chat.start_chat') }}</span></span>
+            <span class="min-w-0 flex-1">
+              <span class="flex items-center justify-between gap-2">
+                <span class="truncate text-base font-semibold text-theme-strong">{{ conversation.title }}</span>
+                <template v-if="isAgentConversationRunning(conversation.status)">
+                  <span class="size-4 shrink-0 rounded-full border-2 border-current border-b-[color:var(--color-border-divider)] text-theme-subtle motion-safe:animate-spin" aria-hidden="true"></span>
+                  <span class="sr-only">{{ t(`agent_chat.status_${conversation.status}`) }}</span>
+                </template>
+              </span>
+              <span class="mt-1 block truncate text-sm text-theme-subtle">{{ conversation.draft || conversation.messages.at(-1)?.text || conversation.result || t('agent_chat.start_chat') }}</span>
+            </span>
           </button>
         </nav>
         <button type="button" class="mx-3 mb-4 flex items-center justify-center gap-2 rounded-lg border border-control px-3 py-2.5 text-sm text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800" @click="openCreate"><Plus class="h-4 w-4" aria-hidden="true" />{{ t('agent_chat.new') }}</button>
@@ -54,7 +63,7 @@ import { Menu, Plus } from '@element-plus/icons-vue'
 import { getActivePersona, getPersonaReferenceImage } from '@/api/persona'
 import type { SubagentPreset } from '@/api/subagents'
 import { getAgentPresets } from '@/api/agentChat'
-import { useAgentChatStore } from '@/stores/agentChat'
+import { isAgentConversationRunning, useAgentChatStore } from '@/stores/agentChat'
 import AgentChatPanel from '@/components/agentchat/AgentChatPanel.vue'
 import WebChatView from './WebChatView.vue'
 import Modal from '@/components/common/Modal.vue'
