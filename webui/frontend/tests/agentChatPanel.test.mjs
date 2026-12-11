@@ -67,6 +67,35 @@ test('streaming reasoning uses the thinking label until the agent replies or cal
   assert.equal(state.isThinkingBeforeOutput(reasoning), false)
 })
 
+test('the reasoning pane follows new text until the reader scrolls up', () => {
+  const { state } = setup()
+  const panel = {
+    scrollHeight: 800,
+    clientHeight: 200,
+    position: 0,
+    get scrollTop() { return this.position },
+    set scrollTop(value) { this.position = Math.min(value, this.scrollHeight - this.clientHeight) },
+  }
+  state.vFollowReasoning.mounted(panel, { value: true })
+  assert.equal(panel.scrollTop, 600)
+
+  panel.scrollTop = 300
+  state.onReasoningScroll({ currentTarget: panel })
+  panel.scrollHeight = 900
+  state.vFollowReasoning.updated(panel, { value: true })
+  assert.equal(panel.scrollTop, 300)
+
+  panel.scrollTop = 700
+  state.onReasoningScroll({ currentTarget: panel })
+  panel.scrollHeight = 1000
+  state.vFollowReasoning.updated(panel, { value: true })
+  assert.equal(panel.scrollTop, 800)
+
+  panel.scrollHeight = 1100
+  state.vFollowReasoning.updated(panel, { value: false })
+  assert.equal(panel.scrollTop, 800)
+})
+
 test('attachment selection validates total count, size and image kind before adding files', () => {
   const { state, store, added } = setup()
   state.appendAttachments([{ name: 'notes.txt', size: 1, type: 'text/plain' }], 'image')

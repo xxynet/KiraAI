@@ -35,13 +35,20 @@
         <article v-for="message in conversation.messages" :key="message.id" class="flex" :class="message.role === 'user' ? 'justify-end' : 'justify-start'">
           <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6"><span v-if="message.source === 'agent'" class="mb-1 block text-xs opacity-70">{{ t('agent_chat.from_agent') }}</span><span>{{ message.text }}</span><div v-if="message.attachments?.length" class="mt-2 flex flex-wrap gap-2"><MessageMedia v-for="(attachment, index) in message.attachments" :key="index" :element="attachment" :message-id="message.id" :element-path="String(index)" :media-scope="`webchat/agents/${encodeURIComponent(conversation.id)}`" /></div></div>
           <div v-else class="min-w-0 w-full py-2 text-theme-body" :aria-busy="message.status === 'streaming'">
-            <details v-if="message.reasoning?.trim()" class="group mb-4 text-sm text-theme-subtle">
+            <details v-if="message.reasoning?.trim()" :open="isThinkingBeforeOutput(message)" class="group mb-4 text-sm text-theme-subtle">
               <summary class="agent-details-summary inline-flex cursor-pointer list-none items-center gap-1 leading-7 text-theme-body">
                 <span v-if="isThinkingBeforeOutput(message)" class="agent-thinking-label inline-block">{{ t('agent_chat.thinking') }}</span>
                 <span v-else>{{ t('agent_chat.reasoning') }}</span>
                 <ArrowRight class="h-3.5 w-3.5 shrink-0 text-theme-subtle group-open:rotate-90" aria-hidden="true" />
               </summary>
-              <p class="mt-3 whitespace-pre-wrap break-words leading-6">{{ message.reasoning }}</p>
+              <div
+                v-follow-reasoning="isThinkingBeforeOutput(message)"
+                class="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words leading-6 [overflow-anchor:none] sm:max-h-64"
+                role="region"
+                :aria-label="t('agent_chat.reasoning')"
+                tabindex="0"
+                @scroll.passive="onReasoningScroll"
+              >{{ message.reasoning }}</div>
             </details>
             <div class="markdown-body break-words text-sm leading-7" v-html="renderMessageMarkdown(message.text)"></div>
             <div v-if="message.tools?.length" class="mt-3 space-y-2">
@@ -111,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, type DirectiveBinding } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top } from '@element-plus/icons-vue'
 import type { SubagentPreset } from '@/api/subagents'
@@ -180,6 +187,17 @@ function formatToolValue(value: unknown): string {
   try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
 }
 const suggestions = ['research', 'plan', 'code'] as const
+const pausedReasoningScroll = new WeakSet<HTMLElement>()
+function onReasoningScroll(event: Event) {
+  const panel = event.currentTarget as HTMLElement
+  if (panel.scrollHeight - panel.scrollTop - panel.clientHeight > 8) pausedReasoningScroll.add(panel)
+  else pausedReasoningScroll.delete(panel)
+}
+function followReasoning(el: HTMLElement, { value: thinking }: DirectiveBinding<boolean>) {
+  if (thinking && !pausedReasoningScroll.has(el)) el.scrollTop = el.scrollHeight
+}
+const vFollowReasoning = { mounted: followReasoning, updated: followReasoning }
+
 let followLatest = true
 function onScroll() {
   const list = messageList.value
