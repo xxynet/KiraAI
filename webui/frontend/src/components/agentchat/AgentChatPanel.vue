@@ -7,22 +7,24 @@
         <button type="button" class="rounded-lg border border-control p-2 text-theme-subtle" :aria-label="t('agent_chat.delete_title')" @click="$emit('delete')"><Delete class="h-4 w-4" aria-hidden="true" /></button>
       </div>
     </header>
+    <div v-if="detailsOpen" class="mx-auto w-full max-w-[1280px] shrink-0 px-4 pt-4 sm:px-6">
+      <section id="agent-details" class="max-h-[40dvh] overflow-y-auto rounded-xl border border-divider p-4">
+        <h3 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.details') }}</h3>
+        <dl class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.model') }}</dt><dd class="mt-1 break-words text-theme-body">{{ presetModelLabel }}</dd></div>
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
+        </dl>
+        <p v-if="preset?.description" class="mt-4 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
+        <p class="mt-4 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
+        <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
+        <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
+      </section>
+    </div>
     <div ref="messageList" @scroll="onScroll" class="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
       <div class="mx-auto max-w-[1280px] space-y-6">
         <p v-if="store.storageError" role="alert" class="text-sm text-status-danger">{{ t('agent_chat.storage_error') }}</p>
-        <section v-if="detailsOpen" id="agent-details" class="rounded-xl border border-divider p-4">
-          <h3 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.details') }}</h3>
-          <dl class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.model') }}</dt><dd class="mt-1 break-all text-theme-body">{{ preset?.model || t('agent_chat.default_model') }}</dd></div>
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
-          </dl>
-          <p v-if="preset?.description" class="mt-4 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
-          <p class="mt-4 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
-          <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
-          <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
-        </section>
         <p v-if="conversation.error" role="alert" class="whitespace-pre-wrap text-sm text-status-danger">{{ conversation.error }}</p>
         <div v-if="!conversation.messages.length" class="py-8 sm:py-12">
           <IconRobot class="h-9 w-9 text-theme-faint" />
@@ -120,7 +122,7 @@
 import { computed, nextTick, onMounted, ref, watch, type DirectiveBinding } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Close, Delete, InfoFilled, Setting, Top } from '@element-plus/icons-vue'
-import type { SubagentPreset } from '@/api/subagents'
+import type { AgentChatPreset } from '@/api/agentChat'
 import { useAgentChatStore, type AgentChatMessage } from '@/stores/agentChat'
 import MessageMedia from '@/components/sessions/MessageMedia.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
@@ -128,7 +130,7 @@ import ComposerAttachmentMenu from '@/components/webchat/ComposerAttachmentMenu.
 import { IconRobot } from '@/components/icons'
 import { renderMessageMarkdown } from '@/utils/markdownMath'
 
-const props = defineProps<{ presets: SubagentPreset[]; loadingPresets: boolean; presetError: boolean }>()
+const props = defineProps<{ presets: AgentChatPreset[]; loadingPresets: boolean; presetError: boolean }>()
 defineEmits<{ delete: []; 'retry-presets': [] }>()
 const { t } = useI18n()
 const store = useAgentChatStore()
@@ -159,6 +161,13 @@ const composerActionLabel = computed(() => {
   return t(store.busy ? 'webchat.sending' : 'webchat.send')
 })
 const preset = computed(() => props.presets.find(item => item.id === conversation.value?.presetId))
+const presetModelLabel = computed(() => {
+  if (preset.value) {
+    return preset.value.model_name || t(preset.value.model ? 'agent_chat.unavailable_model' : 'agent_chat.default_model')
+  }
+  if (!conversation.value?.presetId) return t('agent_chat.default_model')
+  return t(props.loadingPresets ? 'agent_chat.loading_presets' : 'agent_chat.unavailable_model')
+})
 const detailsOpen = ref(false)
 const messageList = ref<HTMLElement>()
 const composerTextarea = ref<InstanceType<typeof UiTextarea>>()
@@ -248,6 +257,7 @@ onMounted(() => { resizeComposer(); void scrollToLatest() })
 .composer-settings:focus-visible,
 .composer-send:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 .agent-details-summary::-webkit-details-marker { display: none; }
+.markdown-body :deep(.md-code-head) { border-bottom: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .agent-thinking-label {
     background-image: linear-gradient(90deg, var(--color-text-body) 38%, var(--color-text-strong) 50%, var(--color-text-body) 62%);

@@ -83,6 +83,7 @@ export default {
     unavailable_preset: "预设已不可用",
     model: "模型",
     default_model: "使用默认模型",
+    unavailable_model: "模型不可用",
     tools: "工具模式",
     tools_inherit: "继承工具",
     tools_exclude: "排除指定工具",

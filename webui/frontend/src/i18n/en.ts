@@ -83,6 +83,7 @@ export default {
     unavailable_preset: "Preset unavailable",
     model: "Model",
     default_model: "Use default model",
+    unavailable_model: "Model unavailable",
     tools: "Tool mode",
     tools_inherit: "Inherit tools",
     tools_exclude: "Exclude selected tools",

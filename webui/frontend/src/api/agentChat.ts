@@ -31,7 +31,11 @@ export interface AgentSnapshot extends AgentInfo {
 }
 export interface AgentUpdate { agents: AgentInfo[]; conversation: AgentSnapshot | null }
 
-export const getAgentPresets = () => apiClient.get<{ presets: SubagentPreset[] }>('/webchat/agents/presets')
+export interface AgentChatPreset extends SubagentPreset {
+  model_name: string | null
+}
+
+export const getAgentPresets = () => apiClient.get<{ presets: AgentChatPreset[] }>('/webchat/agents/presets')
 export const createAgent = (title: string, preset_id: string) => apiClient.post<AgentInfo>('/webchat/agents', { title, preset_id })
 export const deleteAgent = (id: string) => apiClient.delete(`/webchat/agents/${encodeURIComponent(id)}`)
 export function sendAgentMessage(id: string, text: string, attachments: WebChatAttachment[] = []) {

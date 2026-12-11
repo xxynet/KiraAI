@@ -12,6 +12,7 @@ from core.agent.workspace import get_workspace_root
 from core.chat.message_utils import MessageChain
 from core.config.tool_execution import build_tool_execution_config
 from core.provider import ProviderAPIError
+from core.provider.model_identity import resolve_model_entry
 from core.utils.media_refs import MEDIA_REF_TYPE, MEDIA_ROOT_NAME
 from core.utils.path_utils import get_data_path
 from webui.routes.auth import require_auth
@@ -99,13 +100,21 @@ class WebChatAgentRoutes(Routes):
 
     async def presets(self):
         scope = await self.scope()
-        return {
-            "presets": [
-                item
-                for item in self.manager.presets.list(enabled_only=True)
-                if self.manager.presets.is_preset_allowed(item["id"], scope.sid)
-            ]
-        }
+        providers = self.lifecycle.kira_config.get("providers", {})
+        presets = []
+        for item in self.manager.presets.list(enabled_only=True):
+            if not self.manager.presets.is_preset_allowed(item["id"], scope.sid):
+                continue
+            model_name = None
+            if item["model"]:
+                provider_id, model_id = item["model"].split(":", 1)
+                resolved = resolve_model_entry(
+                    providers.get(provider_id, {}), model_id, "llm"
+                )
+                if resolved:
+                    model_name = resolved[2].get("model_name")
+            presets.append({**item, "model_name": model_name})
+        return {"presets": presets}
 
     async def create(self, payload: AgentConversationCreate):
         scope = await self.scope()

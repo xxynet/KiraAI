@@ -61,8 +61,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Menu, Plus } from '@element-plus/icons-vue'
 import { getActivePersona, getPersonaReferenceImage } from '@/api/persona'
-import type { SubagentPreset } from '@/api/subagents'
-import { getAgentPresets } from '@/api/agentChat'
+import { getAgentPresets, type AgentChatPreset } from '@/api/agentChat'
 import { isAgentConversationRunning, useAgentChatStore } from '@/stores/agentChat'
 import AgentChatPanel from '@/components/agentchat/AgentChatPanel.vue'
 import WebChatView from './WebChatView.vue'
@@ -79,7 +78,7 @@ const listOpen = ref(false)
 const creating = ref(false)
 const title = ref('')
 const presetId = ref('')
-const presets = ref<SubagentPreset[]>([])
+const presets = ref<AgentChatPreset[]>([])
 const loadingPresets = ref(false)
 const presetError = ref(false)
 const deleteModal = ref<InstanceType<typeof ConfirmModal>>()

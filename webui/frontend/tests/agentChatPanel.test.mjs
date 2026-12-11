@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(compileScript(parse(source).descriptor, { id
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText
 
-function setup() {
+function setup(presets = []) {
   const exports = {}, added = [], sent = []
   const store = Vue.reactive({ active: { id: 'child', draft: '', attachments: [], messages: [] }, connected: true,
     addAttachments: (files, kind) => added.push([files, kind]), sendMessage: () => sent.push(true),
@@ -26,9 +26,25 @@ function setup() {
       throw new Error(`Unexpected dependency: ${id}`)
     },
   })
-  const state = exports.default.setup({ presets: [], loadingPresets: false, presetError: false }, { expose() {}, emit() {} })
+  const state = exports.default.setup({ presets, loadingPresets: false, presetError: false }, { expose() {}, emit() {} })
   return { state, store, added, sent }
 }
+
+test('agent settings show a model name or a localized fallback without exposing the model ID', () => {
+  const { state, store } = setup([
+    { id: 'resolved', model: 'provider:stable-id', model_name: 'gpt-test' },
+    { id: 'missing', model: 'provider:removed-id', model_name: null },
+    { id: 'default', model: null, model_name: null },
+  ])
+  store.active.presetId = 'resolved'
+  assert.equal(state.presetModelLabel.value, 'gpt-test')
+  store.active.presetId = 'missing'
+  assert.equal(state.presetModelLabel.value, 'agent_chat.unavailable_model')
+  store.active.presetId = 'default'
+  assert.equal(state.presetModelLabel.value, 'agent_chat.default_model')
+  store.active.presetId = 'removed-preset'
+  assert.equal(state.presetModelLabel.value, 'agent_chat.unavailable_model')
+})
 
 test('thinking indicator follows the current turn until the agent produces visible output', () => {
   const { state, store } = setup()
