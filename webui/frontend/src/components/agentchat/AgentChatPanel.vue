@@ -92,9 +92,8 @@
       <div class="ui-textarea composer-input rounded-3xl px-3 pb-3 pt-4">
         <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" @paste="pasteAttachments" />
         <div class="mt-3 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-1">
-            <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_image')" :title="t('webchat.add_image')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="imageInput?.click()"><Picture class="h-5 w-5" /></button>
-            <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_file')" :title="t('webchat.add_file')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="fileInput?.click()"><Paperclip class="h-5 w-5" /></button>
+          <div class="flex items-center gap-2">
+            <ComposerAttachmentMenu :disabled="store.busy" @select="chooseAttachment" />
             <button type="button" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" :aria-expanded="detailsOpen" aria-controls="agent-details" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors" @click="detailsOpen = !detailsOpen"><Setting class="h-5 w-5" aria-hidden="true" /></button>
           </div>
           <button
@@ -120,11 +119,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch, type DirectiveBinding } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top } from '@element-plus/icons-vue'
+import { ArrowRight, Close, Delete, InfoFilled, Setting, Top } from '@element-plus/icons-vue'
 import type { SubagentPreset } from '@/api/subagents'
 import { useAgentChatStore, type AgentChatMessage } from '@/stores/agentChat'
 import MessageMedia from '@/components/sessions/MessageMedia.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
+import ComposerAttachmentMenu from '@/components/webchat/ComposerAttachmentMenu.vue'
 import { IconRobot } from '@/components/icons'
 import { renderMessageMarkdown } from '@/utils/markdownMath'
 
@@ -165,6 +165,11 @@ const composerTextarea = ref<InstanceType<typeof UiTextarea>>()
 const imageInput = ref<HTMLInputElement>()
 const fileInput = ref<HTMLInputElement>()
 const attachmentError = ref('')
+function chooseAttachment(kind: 'image' | 'file') {
+  if (store.busy) return
+  const picker = kind === 'image' ? imageInput.value : fileInput.value
+  picker?.click()
+}
 function appendAttachments(files: File[], kind: 'image' | 'file') {
   const current = conversation.value?.attachments || []
   if (current.length + files.length > 10) { attachmentError.value = t('webchat.error_attachment_count', { count: 10 }); return }

@@ -15,6 +15,7 @@ const textExports = {}
 runInNewContext(compile('../src/components/webchat/messageText.ts'), { exports: textExports })
 const compiled = compile('../src/components/webchat/MessageActions.vue')
 const viewCompiled = compile('../src/views/WebChatView.vue')
+const attachmentMenuCompiled = compile('../src/components/webchat/ComposerAttachmentMenu.vue')
 const message = { id: 'original', chain: [{ type: 'text', text: '**Raw text**' }], sender_name: 'Kira' }
 
 function setup(code = compiled, props = { message, disabled: false }, api = {}) {
@@ -38,7 +39,7 @@ function setup(code = compiled, props = { message, disabled: false }, api = {}) 
     setTimeout: fn => { timeout = fn; cleared = false; return 1 },
     clearTimeout: () => { cleared = true },
     require(id) {
-      if (id === 'vue') return { ...Vue, onMounted: fn => mounted.push(fn), onBeforeUnmount() {}, watch() {} }
+      if (id === 'vue') return { ...Vue, onMounted: fn => mounted.push(fn), onBeforeUnmount() {}, onDeactivated() {}, useId: () => 'test-menu', watch() {} }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key, locale: Vue.ref('en') }) }
       if (id === '@/composables/useNotification') return { notify: (...args) => notifications.push(args) }
       if (id === './messageText' || id === '@/components/webchat/messageText') return textExports
@@ -72,6 +73,35 @@ test('menus fit viewport, keyboard selection works, and quoting emits original m
   state.quote()
   assert.equal(state.opened.value, false)
   assert.deepEqual(events, [['reply', message]])
+})
+
+test('the composer attachment menu supports keyboard navigation, selection, and outside dismissal', async () => {
+  const { state, events, context, mount, documentListeners } = setup(attachmentMenuCompiled, { disabled: false })
+  const focused = []
+  const items = [0, 1].map(index => ({ focus: () => focused.push(index) }))
+  state.menu.value = { contains: node => items.includes(node), querySelector: () => items[0], querySelectorAll: () => items }
+  state.trigger.value = { focus: () => focused.push('trigger') }
+  mount()
+
+  await state.toggle()
+  assert.equal(state.open.value, true)
+  assert.equal(focused.at(-1), 0)
+  context.document.activeElement = items[0]
+  state.onMenuKey({ key: 'ArrowDown', preventDefault() {} })
+  assert.equal(focused.at(-1), 1)
+  state.select('file')
+  assert.equal(state.open.value, false)
+  assert.deepEqual(events, [['select', 'file']])
+
+  await state.toggle()
+  state.close(true)
+  await Vue.nextTick()
+  assert.equal(focused.at(-1), 'trigger')
+  await state.toggle()
+  documentListeners.get('pointerdown')({ target: items[0] })
+  assert.equal(state.open.value, true)
+  documentListeners.get('pointerdown')({ target: {} })
+  assert.equal(state.open.value, false)
 })
 
 test('long presses open menus while touch movement cancels them', () => {

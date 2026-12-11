@@ -114,6 +114,18 @@ test('attachment selection validates total count, size and image kind before add
   assert.equal(state.attachmentError.value, '')
 })
 
+test('choosing an attachment opens the matching Agent file picker', () => {
+  const { state, store } = setup()
+  const opened = []
+  state.imageInput.value = { click: () => opened.push('image') }
+  state.fileInput.value = { click: () => opened.push('file') }
+  state.chooseAttachment('image')
+  state.chooseAttachment('file')
+  store.busy = true
+  state.chooseAttachment('file')
+  assert.deepEqual(opened, ['image', 'file'])
+})
+
 test('pasting images selects attachments and keyboard submission respects composition and connection', async () => {
   const { state, store, added, sent } = setup()
   let prevented = 0

@@ -96,23 +96,7 @@
           <input ref="filePicker" type="file" multiple class="hidden" @change="addAttachments($event, 'file')" />
           <div class="mt-3 flex items-center justify-between gap-3">
             <div class="flex items-center gap-2">
-              <div ref="attachmentMenu" class="relative" @focusout="onAttachmentMenuFocusOut" @keydown.esc.prevent.stop="closeAttachmentMenu(true)">
-                <button ref="attachmentTrigger" type="button" :disabled="!profile || sending" :aria-label="t('webchat.add_attachment')" :title="t('webchat.add_attachment')" aria-haspopup="menu" :aria-expanded="attachmentMenuOpen" aria-controls="webchat-attachment-menu" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors disabled:cursor-not-allowed disabled:opacity-40" @click="toggleAttachmentMenu">
-                  <Plus aria-hidden="true" class="h-5 w-5" />
-                </button>
-                <Transition name="attachment-menu">
-                  <div v-if="attachmentMenuOpen" id="webchat-attachment-menu" role="menu" :aria-label="t('webchat.add_attachment')" class="absolute bottom-full left-0 z-40 mb-2 min-w-48 rounded-xl border border-divider bg-white/95 p-1.5 text-theme-supporting shadow-lg dark:bg-[#1b1b1f]/95" @keydown="onAttachmentMenuKey">
-                    <button type="button" role="menuitem" class="attachment-menu-item hover:bg-gray-100 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:focus-visible:bg-[#2b2b2e]" @click="chooseAttachment('image')">
-                      <Picture aria-hidden="true" class="h-5 w-5" />
-                      <span>{{ t('webchat.add_image') }}</span>
-                    </button>
-                    <button type="button" role="menuitem" class="attachment-menu-item hover:bg-gray-100 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:focus-visible:bg-[#2b2b2e]" @click="chooseAttachment('file')">
-                      <Document aria-hidden="true" class="h-5 w-5" />
-                      <span>{{ t('webchat.add_file') }}</span>
-                    </button>
-                  </div>
-                </Transition>
-              </div>
+              <ComposerAttachmentMenu :disabled="!profile || sending" @select="chooseAttachment" />
               <button type="button" :disabled="!profile" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors disabled:cursor-not-allowed disabled:opacity-40" @click="editProfile">
                 <Setting aria-hidden="true" focusable="false" class="h-5 w-5" />
               </button>
@@ -150,10 +134,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Setting, Plus, Picture, Document, Close, CloseBold } from '@element-plus/icons-vue'
+import { Setting, Document, Close, CloseBold } from '@element-plus/icons-vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import { notify } from '@/composables/useNotification'
+import ComposerAttachmentMenu from '@/components/webchat/ComposerAttachmentMenu.vue'
 import MessageActions from '@/components/webchat/MessageActions.vue'
 import { messageText } from '@/components/webchat/messageText'
 import MessageChain from '@/components/sessions/MessageChain.vue'
@@ -237,9 +222,6 @@ interface DraftAttachment extends WebChatAttachment {
   preview: string
 }
 const attachments = ref<DraftAttachment[]>([])
-const attachmentMenuOpen = ref(false)
-const attachmentMenu = ref<HTMLElement | null>(null)
-const attachmentTrigger = ref<HTMLButtonElement | null>(null)
 const imagePicker = ref<HTMLInputElement | null>(null)
 const filePicker = ref<HTMLInputElement | null>(null)
 const maxAttachments = 10
@@ -254,33 +236,7 @@ function showError(cause: any) {
   const code = cause?.response?.data?.detail
   error.value = t(['setup_required', 'request_conflict', 'unavailable', 'attachment_count', 'attachments_too_large', 'invalid_attachment', 'invalid_image', 'attachment_failed', 'empty_message', 'reply_not_found'].includes(code) ? `webchat.error_${code}` : 'webchat.error', { count: maxAttachments, size: maxAttachmentBytes / 1024 / 1024 })
 }
-function closeAttachmentMenu(restoreFocus = false) {
-  attachmentMenuOpen.value = false
-  if (restoreFocus) nextTick(() => attachmentTrigger.value?.focus())
-}
-async function toggleAttachmentMenu() {
-  if (attachmentMenuOpen.value) return closeAttachmentMenu()
-  attachmentMenuOpen.value = true
-  await nextTick()
-  attachmentMenu.value?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
-}
-function onAttachmentMenuOutsideClick(event: PointerEvent) {
-  if (!attachmentMenu.value?.contains(event.target as Node)) closeAttachmentMenu()
-}
-function onAttachmentMenuFocusOut(event: FocusEvent) {
-  if (!attachmentMenu.value?.contains(event.relatedTarget as Node | null)) closeAttachmentMenu()
-}
-function onAttachmentMenuKey(event: KeyboardEvent) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  const items = Array.from(attachmentMenu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') || [])
-  if (!items.length) return
-  event.preventDefault()
-  const current = items.indexOf(document.activeElement as HTMLButtonElement)
-  const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
-  items[index]?.focus()
-}
 function chooseAttachment(kind: WebChatAttachment['kind']) {
-  closeAttachmentMenu()
   if (!profile.value || sending.value) return
   const picker = kind === 'image' ? imagePicker.value : filePicker.value
   picker?.click()
@@ -370,7 +326,6 @@ function setChatMarkdownEnabled(enabled: boolean) {
 }
 function editProfile() {
   historyDeleted.value = false
-  closeAttachmentMenu()
   const container = messageList.value
   chatScroll = container ? {
     top: container.scrollTop,
@@ -544,7 +499,6 @@ async function send() {
   if (!profile.value || (!text && !attachments.value.length) || sending.value || deleting.value) return
   sending.value = true
   error.value = ''
-  closeAttachmentMenu()
   if (!pending || pending.replyTo !== replyTarget.value?.id || pending.text !== text || pending.attachments.length !== attachments.value.length || pending.attachments.some((item, index) => item.id !== attachments.value[index]?.id)) {
     pending = { id: requestId(), text, attachments: [...attachments.value], replyTo: replyTarget.value?.id }
   }
@@ -612,7 +566,6 @@ onMounted(() => {
   restoreDraft()
   window.addEventListener('pagehide', persistDraft)
   document.addEventListener('visibilitychange', onDraftVisibilityChange)
-  document.addEventListener('pointerdown', onAttachmentMenuOutsideClick)
   void refresh()
 })
 onBeforeUnmount(() => {
@@ -623,7 +576,6 @@ onBeforeUnmount(() => {
   composerObserver?.disconnect()
   controller.abort()
   if (timer) clearTimeout(timer)
-  document.removeEventListener('pointerdown', onAttachmentMenuOutsideClick)
   attachments.value.forEach(item => { if (item.preview) URL.revokeObjectURL(item.preview) })
 })
 </script>
@@ -631,11 +583,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .composer-input:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 2px var(--color-focus-ring); }
 .composer-textarea.ui-textarea { border: 0; border-radius: 0; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; outline: none; }
-.attachment-menu-item { display: flex; align-items: center; gap: 0.75rem; width: 100%; padding: 0.625rem 0.75rem; border-radius: 0.625rem; color: inherit; text-align: left; transition: background-color 0.15s ease; }
-.attachment-menu-enter-active,
-.attachment-menu-leave-active { transform-origin: bottom left; transition: opacity 0.16s ease, transform 0.16s ease; }
-.attachment-menu-enter-from,
-.attachment-menu-leave-to { opacity: 0; transform: translateY(0.5rem) scale(0.96); }
 .composer-send { background-color: var(--color-accent); color: var(--color-text-on-accent); }
 .composer-settings:hover:not(:disabled) { background-color: var(--color-hover); }
 .composer-settings:focus-visible,
