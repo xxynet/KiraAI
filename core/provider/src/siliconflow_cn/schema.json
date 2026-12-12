@@ -107,6 +107,32 @@
             "hint": "Voice ID, upload reference audio at https://docs.siliconflow.cn/cn/api-reference/audio/upload-voice to get a voice name"
           }
         }
+      },
+      "section_advanced": {
+        "type": "section",
+        "name": "高级设置",
+        "hint": "高级模型配置选项",
+        "collapsed": true,
+        "locales": {
+          "en": {
+            "name": "Advanced Settings",
+            "hint": "Advanced model configuration options"
+          }
+        },
+        "fields": {
+          "extra_body": {
+            "name": "自定义请求体",
+            "type": "json",
+            "default": {},
+            "hint": "语音合成的默认附加参数（JSON 对象）。同名字段会覆盖上方设置。",
+            "locales": {
+              "en": {
+                "name": "Extra Body",
+                "hint": "Default speech parameters as a JSON object. Matching fields override the settings above."
+              }
+            }
+          }
+        }
       }
     },
     "stt": {},

@@ -1,8 +1,10 @@
+import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
+from urllib.parse import unquote_to_bytes
 
 from core.chat.message_elements import Image, Record, Video
 
@@ -125,14 +127,42 @@ class LLMModelClient(BaseModelClient):
 class TTSModelClient(BaseModelClient):
     type = ModelType.TTS
 
-    def __init__(self, model: ModelInfo):
-        super().__init__(model)
-
     async def health_check(self) -> None:
-        await self.text_to_speech("ping")
+        """Require a complete clip even when the provider signals failure with None."""
+        if await self.text_to_speech("ping") is None:
+            raise ProviderAPIError("Speech synthesis returned no audio")
 
-    async def text_to_speech(self, text: str, **kwargs) -> Record:
-        pass
+    async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        """Return a complete clip. Providers may raise or return None on failure."""
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        """Yield raw audio bytes in order, with no MIME type attached.
+
+        Chunks need not be independently decodable, and a stream may yield no
+        chunks. Callers that stop consuming early should close the generator to
+        release resources. This method's presence does not imply native streaming:
+        the default implementation waits for a complete clip and yields it once
+        if non-empty.
+        """
+        record = await self.text_to_speech(text, **kwargs)
+        if record is None:
+            return
+        if record.file_type == "data_url":
+            header, separator, payload = record.file.partition(",")
+            if not separator:
+                raise ValueError("Invalid data URL")
+            audio = unquote_to_bytes(payload)
+            if header.lower().endswith(";base64"):
+                audio = base64.b64decode(audio)
+        else:
+            encoded = await record.to_base64()
+            if not encoded:
+                return
+            audio = base64.b64decode(encoded)
+        if audio:
+            yield audio
 
 
 class STTModelClient(BaseModelClient):
