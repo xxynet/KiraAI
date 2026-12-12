@@ -19,6 +19,10 @@ from core.provider import (
     TTSModelClient,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
+from core.provider.token_usage import (
+    TokenUsage,
+    extract_openai_usage,
+)
 from core.utils.media_refs import resolve_media_references
 
 DEFAULT_USER_AGENT = f"kira-ai/{VERSION.removeprefix('v')}"
@@ -128,15 +132,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             llm_resp.text_response = content
             llm_resp.reasoning_content = reasoning_content
 
-            if response.usage:
-                llm_resp.input_tokens = response.usage.prompt_tokens
-                llm_resp.output_tokens = response.usage.completion_tokens
-                # cached tokens (prompt_tokens_details.cached_tokens)
-                prompt_details = getattr(response.usage, "prompt_tokens_details", None)
-                if prompt_details:
-                    llm_resp.cached_tokens = getattr(
-                        prompt_details, "cached_tokens", None
-                    )
+            llm_resp.usage = extract_openai_usage(getattr(response, "usage", None))
         return llm_resp
 
     async def chat_stream(
@@ -147,7 +143,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             request_kwargs = self._build_request_kwargs(
                 request, messages=messages, stream=True, **kwargs
             )
-            request_kwargs["stream_options"] = {"include_usage": True}
+            request_kwargs.setdefault("stream_options", {"include_usage": True})
 
             # APIStatusError: HTTP errors, e.g. unsupported function calling,
             # invalid API keys (401), or missing permissions (403).
@@ -158,29 +154,24 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                 raise ProviderAPIError(
                     f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
                 )
+            usage = TokenUsage()
+            emitted_usage = usage
             async for event in stream:
                 if not isinstance(getattr(event, "choices", None), list):
                     raise ProviderAPIError(
                         f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}"
                     )
+                event_usage = extract_openai_usage(getattr(event, "usage", None))
+                if event_usage is not None:
+                    usage = usage.merge(event_usage)
+
                 # Usage-only event (sent by OpenAI API after the final choice chunk)
                 if not event.choices:
-                    if event.usage:
-                        prompt_details = getattr(
-                            event.usage, "prompt_tokens_details", None
-                        )
-                        cached = (
-                            getattr(prompt_details, "cached_tokens", None)
-                            if prompt_details
-                            else None
-                        )
+                    if event_usage is not None:
+                        emitted_usage = usage
                         yield LLMStreamChunk(
                             is_final=True,
-                            usage={
-                                "input_tokens": event.usage.prompt_tokens,
-                                "output_tokens": event.usage.completion_tokens,
-                                "cached_tokens": cached,
-                            },
+                            usage=usage,
                         )
                     continue
 
@@ -221,8 +212,14 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                 if finish_reason:
                     chunk.is_final = True
                     chunk.finish_reason = finish_reason
+                    if usage.has_counts:
+                        chunk.usage = usage
+                        emitted_usage = usage
 
                 yield chunk
+
+            if usage != emitted_usage:
+                yield LLMStreamChunk(usage=usage)
 
 
 class OpenAICompatibleTTSClient(TTSModelClient):

@@ -13,7 +13,7 @@ from core.agent.config import AgentExecutionConfig
 from core.agent.hooks import AgentExecutionHooks
 from core.agent.message import OpenAIMessage
 from core.agent.tool import ToolSet
-from core.provider import LLMModelClient, LLMRequest, LLMResponse, LLMStreamChunk, ModelInfo, ModelType, ProviderAPIError
+from core.provider import LLMModelClient, LLMRequest, LLMResponse, LLMStreamChunk, ModelInfo, ModelType, ProviderAPIError, TokenUsage
 from tests.test_base_agent_executor import ProbeTool
 
 
@@ -46,7 +46,7 @@ async def test_stream_yields_deltas_before_history_and_collects_trailing_usage()
             yield LLMStreamChunk(delta_reasoning="think ")
             yield LLMStreamChunk(delta_text="hello", delta_reasoning="more")
             yield LLMStreamChunk(delta_text=" world", is_final=True, finish_reason="stop")
-            yield LLMStreamChunk(usage={"input_tokens": 12, "output_tokens": 4, "cached_tokens": 2})
+            yield LLMStreamChunk(usage=TokenUsage(12, 4, 2))
         finally:
             closed.append(True)
 

@@ -122,8 +122,8 @@ async def test_usage_only_stream_chunk_is_valid(llm_client):
     create.return_value = events()
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert len(chunks) == 1
-    assert chunks[0].usage["input_tokens"] == 10
-    assert chunks[0].usage["output_tokens"] == 2
+    assert chunks[0].usage.input_tokens == 10
+    assert chunks[0].usage.output_tokens == 2
 
 
 @pytest.mark.asyncio

@@ -33,6 +33,7 @@ from core.provider import (
     ModelInfo,
     ProviderAPIError,
 )
+from core.provider.token_usage import TokenUsage
 from core.utils.media_refs import MEDIA_REF_TYPE
 
 from .config import AgentExecutionConfig
@@ -602,7 +603,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                         reasoning_parts: list[str] = []
                         tool_fragments: dict[int, dict] = {}
                         complete_tools: list[dict] = []
-                        usage: dict = {}
+                        usage = TokenUsage()
                         final_received = False
                         fallback_response = None
                         async with aclosing(model.chat_stream(request)) as stream:
@@ -633,7 +634,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                                         function.get("arguments") or ""
                                     )
                                 if chunk.usage is not None:
-                                    usage.update(chunk.usage)
+                                    usage = usage.merge(chunk.usage)
                                 final_received |= chunk.is_final
                                 if chunk.response is not None:
                                     fallback_response = chunk.response
@@ -649,19 +650,20 @@ class BaseAgentExecutor(Generic[ContextT]):
                                 "LLM stream ended without a final chunk"
                             )
                         # Read through EOF: usage can arrive after the finish marker.
-                        llm_resp = fallback_response or LLMResponse(
-                            text_response="".join(text_parts),
-                            reasoning_content="".join(reasoning_parts),
-                            tool_calls=complete_tools
-                            + [
-                                tool_fragments[index]
-                                for index in sorted(tool_fragments)
-                            ],
-                            input_tokens=usage.get("input_tokens"),
-                            output_tokens=usage.get("output_tokens"),
-                            cached_tokens=usage.get("cached_tokens"),
-                            time_consumed=perf_counter() - started,
-                        )
+                        if fallback_response is not None:
+                            llm_resp = fallback_response
+                        else:
+                            llm_resp = LLMResponse(
+                                text_response="".join(text_parts),
+                                reasoning_content="".join(reasoning_parts),
+                                tool_calls=complete_tools
+                                + [
+                                    tool_fragments[index]
+                                    for index in sorted(tool_fragments)
+                                ],
+                                time_consumed=perf_counter() - started,
+                            )
+                            llm_resp.usage = usage
                     if model_idx > 0:
                         llm_logger.info(
                             f"[{sid}] Successfully switched to model: {model_name} ({provider_name})"

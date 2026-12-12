@@ -6,7 +6,7 @@ import pytest
 from anthropic import AnthropicError, AsyncAnthropic, DefaultAsyncHttpxClient
 
 from core.agent.message import OpenAIMessage
-from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError
+from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError, TokenUsage
 from core.provider.openai_compatible import DEFAULT_USER_AGENT
 from core.provider.src.anthropic.model_clients import (
     AnthropicCompatibleLLMClient,
@@ -362,11 +362,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monke
     assert chunks[2].tool_calls_delta[0]["function"]["arguments"] == '{"q":"Kira"}'
     assert chunks[3].is_final is True
     assert chunks[3].finish_reason == "tool_calls"
-    assert chunks[3].usage == {
-        "input_tokens": 6,
-        "output_tokens": 5,
-        "cached_tokens": 3,
-    }
+    assert chunks[3].usage == TokenUsage(6, 5, 3)
 
 
 @pytest.mark.anyio
