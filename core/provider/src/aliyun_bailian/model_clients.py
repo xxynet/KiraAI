@@ -12,6 +12,7 @@ import wave
 from dataclasses import dataclass
 from io import BytesIO
 from math import gcd, sqrt
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -33,6 +34,7 @@ from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     build_llm_default_headers,
 )
+from core.utils.async_utils import run_sync
 
 logger = get_logger("provider", "purple")
 
@@ -1702,8 +1704,9 @@ class BailianSTTClient(STTModelClient):
                 suffix = f".{audio_format}" if audio_format else ".wav"
                 fd, tmp_path = tempfile.mkstemp(suffix=suffix)
                 os.close(fd)
-                with open(tmp_path, "wb") as f:
-                    f.write(audio_bytes)
+                await run_sync(
+                    Path(tmp_path).write_bytes, audio_bytes, settle_timeout=10.0
+                )
                 file_path = tmp_path
 
             text = await asyncio.wait_for(
@@ -1734,7 +1737,11 @@ class BailianSTTClient(STTModelClient):
             logger.error(f"Bailian STT failed: {e}")
             return ""
         finally:
-            if tmp_path and os.path.exists(tmp_path):
+            # The temp-file write is settled (up to a 10 s deadline) before
+            # cancellation propagates; a write that outlives that bound may
+            # still race the removal. A recognition worker that outlived a
+            # timeout may still hold the file (pre-existing Windows caveat).
+            if tmp_path is not None:
                 with contextlib.suppress(OSError):
                     os.remove(tmp_path)
 

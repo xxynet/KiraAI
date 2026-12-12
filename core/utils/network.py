@@ -1,11 +1,17 @@
+import contextlib
 import time
+from contextlib import ExitStack
 from typing import Any
 
 import httpx
 
 from core.logging_manager import get_logger
+from core.utils.async_utils import run_sync
 
 logger = get_logger("network", "cyan")
+
+# Bound how long cancellation waits for a stuck file worker before giving up.
+_CANCEL_SETTLE_TIMEOUT = 5.0
 
 
 async def get_json(url: str, timeout: float = 60.0) -> Any:
@@ -42,12 +48,35 @@ async def download_file(
                     raise ValueError(f"Download exceeds the {max_bytes} byte limit")
 
             downloaded_bytes = 0
-            with open(path, "wb") as f:
+            output_stack = ExitStack()
+
+            def open_output():
+                return output_stack.enter_context(open(path, "wb"))
+
+            ok = False
+            try:
+                # Register cleanup before the file handle crosses the await.
+                f = await run_sync(open_output, settle_timeout=_CANCEL_SETTLE_TIMEOUT)
                 async for chunk in resp.aiter_bytes():
                     downloaded_bytes += len(chunk)
                     if max_bytes is not None and downloaded_bytes > max_bytes:
                         raise ValueError(f"Download exceeds the {max_bytes} byte limit")
-                    f.write(chunk)
+                    await run_sync(
+                        f.write, chunk, settle_timeout=_CANCEL_SETTLE_TIMEOUT
+                    )
+                ok = True
+            finally:
+                # A close/flush failure must not mask the exception that is
+                # already propagating (e.g. a size-limit or network error).
+                if ok:
+                    await run_sync(
+                        output_stack.close, settle_timeout=_CANCEL_SETTLE_TIMEOUT
+                    )
+                else:
+                    with contextlib.suppress(BaseException):
+                        await run_sync(
+                            output_stack.close, settle_timeout=_CANCEL_SETTLE_TIMEOUT
+                        )
         return resp
 
 

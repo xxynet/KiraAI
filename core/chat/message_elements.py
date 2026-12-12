@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -11,10 +12,12 @@ import re
 import uuid
 from abc import ABC, abstractmethod
 from enum import Enum
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote, urlparse
 
 from core.logging_manager import get_logger
+from core.utils.async_utils import run_sync
 from core.utils.network import download_file, get_file_content
 from core.utils.path_utils import get_data_path
 
@@ -87,6 +90,20 @@ def _move_no_clobber(source: str, candidate: str) -> str | None:
             os.unlink(candidate)
         return None
     return candidate
+
+
+def _read_base64_file(path: str) -> str:
+    return base64.b64encode(Path(path).read_bytes()).decode()
+
+
+def _write_base64_file(path: str, b64: str) -> None:
+    Path(path).write_bytes(base64.b64decode(b64))
+
+
+def _file_md5(path: str) -> str:
+    h = hashlib.new("md5")
+    h.update(Path(path).read_bytes())
+    return h.hexdigest()
 
 
 class ElementType(Enum):
@@ -218,6 +235,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
         self.size: str = size  # Bytes
         self.file = file
         self._temp_path: str | None = None
+        self._path_lock = asyncio.Lock()
         self.file_type: Literal["url", "path", "base64", "data_url"] = (
             self.check_file_type()
         )
@@ -226,6 +244,23 @@ class BaseMediaElement(BaseMessageElement, ABC):
         # guessed from a URL or filename may be replaced by stronger evidence
         # (response Content-Type, magic bytes) at the point of use.
         self._mime_from_caller = bool(mime)
+
+    def __getstate__(self) -> dict:
+        # asyncio.Lock binds to the running loop once contended; a deep copy or
+        # pickle of it fails. Message history snapshots chains, so never carry
+        # the lock across copies. A copy taken mid-conversion must not inherit
+        # the half-written temp path either.
+        state = self.__dict__.copy()
+        lock = state.pop("_path_lock", None)
+        if lock is not None and lock.locked():
+            state["_temp_path"] = None
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._path_lock = asyncio.Lock()
+        if "_temp_path" not in self.__dict__:
+            self._temp_path = None
 
     def check_file_type(self) -> Literal["url", "path", "base64", "data_url"]:
         if not isinstance(self.file, str) or not self.file.strip():
@@ -292,6 +327,17 @@ class BaseMediaElement(BaseMessageElement, ABC):
         return None
 
     async def to_path(self) -> str:
+        # Serialize conversions so a concurrent caller never observes the
+        # reserved placeholder before its content has been written.
+        async with self._path_lock:
+            return await self._to_path()
+
+    def _discard_temp(self, file_path: str) -> None:
+        with contextlib.suppress(OSError):
+            os.unlink(file_path)
+        self._temp_path = None
+
+    async def _to_path(self) -> str:
         if self.file_type == "path" and self.file:
             return os.path.abspath(self.file)
         if self._temp_path:
@@ -300,27 +346,48 @@ class BaseMediaElement(BaseMessageElement, ABC):
             guessed_name = self.guess_name()
             if guessed_name:
                 self.name = guessed_name
-        file_path = _build_temp_file_path(self.name, self.mime)
+        file_path = ""
+        reserved = False
+        try:
+            for _ in range(10):
+                file_path = _build_temp_file_path(self.name, self.mime)
+                os.makedirs(os.path.dirname(file_path), exist_ok=True)
+                # Reserve the path right away: the allocator only avoids
+                # existing names, so a concurrent element could otherwise pick
+                # the same path before this one is created.
+                try:
+                    os.close(os.open(file_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                except FileExistsError:
+                    # Another element reserved this candidate first; pick the
+                    # next free name instead of sharing the path.
+                    continue
+                reserved = True
+                break
+            else:
+                raise OSError(f"Unable to reserve a temp file for {self.name!r}")
+        except BaseException:
+            # Only remove a path this element actually created; the last
+            # candidate may still belong to another element.
+            if reserved:
+                self._discard_temp(file_path)
+            raise
         self._temp_path = file_path
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        # Reserve the path right away: the allocator only avoids existing
-        # names, so without this placeholder a concurrent element could pick
-        # the same path while this download is still awaiting the network.
-        with contextlib.suppress(FileExistsError):
-            os.close(os.open(file_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         if self.file_type in ("base64", "data_url"):
-            b64 = await self.to_base64()
-            with open(file_path, "wb") as f:
-                f.write(base64.b64decode(b64))
+            try:
+                b64 = await self.to_base64()
+                await run_sync(_write_base64_file, file_path, b64, settle_timeout=10.0)
+            except BaseException:
+                self._discard_temp(file_path)
+                raise
             return file_path
         if self.file_type == "url" and self.file:
             try:
                 resp = await download_file(self.file, file_path)
-            except Exception:
-                # Drop the reserved placeholder so a retry can start fresh.
-                with contextlib.suppress(OSError):
-                    os.unlink(file_path)
-                self._temp_path = None
+            except BaseException:
+                # CancelledError is not an Exception; drop the reserved
+                # placeholder and the cached path for every failure so a retry
+                # starts clean.
+                self._discard_temp(file_path)
                 raise
             # Record the server-declared Content-Type before any rename so the
             # stored file name can be built with the correct extension. A MIME
@@ -403,8 +470,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
             except IndexError as err:
                 raise ValueError("Invalid data URL") from err
         if self.file_type == "path" and self.file is not None:
-            with open(self.file, "rb") as f:
-                return base64.b64encode(f.read()).decode()
+            return await asyncio.to_thread(_read_base64_file, self.file)
         if self.file_type == "url" and self.file is not None:
             data = await get_file_content(self.file)
             if not self._mime_from_caller:
@@ -514,11 +580,7 @@ class Image(BaseMediaElement):
         if self.image and self.image_type == "url":
             return await self._hash_image_from_url()
         if self.image and self.image_type == "path" and os.path.exists(self.image):
-            with open(self.image, "rb") as f:
-                data = f.read()
-            h = hashlib.new("md5")
-            h.update(data)
-            md5 = h.hexdigest()
+            md5 = await asyncio.to_thread(_file_md5, self.image)
             self.md5 = md5
             return md5
         raise ValueError("No image data available to hash")
@@ -576,11 +638,7 @@ class Sticker(BaseMediaElement):
         if self.file and self.file_type == "url":
             return await self._hash_image_from_url()
         if self.file and self.file_type == "path" and os.path.exists(self.file):
-            with open(self.file, "rb") as f:
-                data = f.read()
-            h = hashlib.new("md5")
-            h.update(data)
-            md5 = h.hexdigest()
+            md5 = await asyncio.to_thread(_file_md5, self.file)
             self.md5 = md5
             return md5
         raise ValueError("No image data available to hash")

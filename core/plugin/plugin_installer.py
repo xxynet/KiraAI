@@ -23,9 +23,9 @@ import uuid
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from core.logging_manager import get_logger
+from core.utils.async_utils import run_sync
 from core.utils.github_api import parse_github_url, pick_fastest_source
 from core.utils.network import download_file
 from core.utils.path_utils import get_data_path, is_within_directory
@@ -54,25 +54,6 @@ def _temp_dir() -> Path:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-async def _run_thread_worker(func: Callable, *args) -> Any:
-    """Run blocking work in a thread and settle it before propagating cancellation."""
-    worker = asyncio.create_task(asyncio.to_thread(func, *args))
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError:
-        while not worker.done():
-            try:
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                continue
-            except Exception as exc:
-                logger.warning(
-                    f"Background plugin installer worker failed during cancellation: {exc}"
-                )
-                break
-        raise
-
-
 async def install_from_github(
     repo_url: str,
     plugins_dir: Path,
@@ -180,7 +161,7 @@ async def install_from_zip(
 
     temp_zip = _temp_dir() / f"upload_{uuid.uuid4().hex[:8]}.zip"
     try:
-        await _run_thread_worker(temp_zip.write_bytes, zip_bytes)
+        await run_sync(temp_zip.write_bytes, zip_bytes)
     except asyncio.CancelledError:
         temp_zip.unlink(missing_ok=True)
         raise
@@ -325,7 +306,7 @@ async def _extract_and_install(
     expected_plugin_id: str | None = None,
 ) -> Path:
     """Extract and install a plugin archive without blocking the event loop."""
-    return await _run_thread_worker(
+    return await run_sync(
         _extract_and_install_sync,
         temp_zip,
         plugins_dir,

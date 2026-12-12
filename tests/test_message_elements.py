@@ -1,9 +1,13 @@
+import asyncio
 import base64
+import copy
 import os
 import tempfile
+import threading
 
 import pytest
 
+from core.chat import message_elements as me
 from core.chat.message_elements import (
     At,
     ElementType,
@@ -489,3 +493,237 @@ def test_media_rejects_empty_source(source, media_type):
             Sticker(sticker=source)
         else:
             media_type(source)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_to_path_waits_for_complete_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    payload = b"\x89PNG\r\n\x1a\n" + b"A" * 16
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class FakeResponse:
+        headers = {"Content-Type": "image/png"}
+
+    async def fake_download_file(url, path, *args, **kwargs):
+        started.set()
+        await release.wait()
+        with open(path, "wb") as f:
+            f.write(payload)
+        return FakeResponse()
+
+    monkeypatch.setattr(me, "download_file", fake_download_file)
+    img = Image("https://example.test/a.png")
+    first = asyncio.create_task(img.to_path())
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        second = asyncio.create_task(img.to_path())
+        await asyncio.sleep(0)
+        assert not second.done(), "second caller observed an incomplete file"
+    finally:
+        release.set()
+
+    first_path = await first
+    assert await second == first_path
+    with open(first_path, "rb") as f:
+        assert f.read() == payload
+
+
+@pytest.mark.asyncio
+async def test_cancelled_base64_write_discards_temp_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    original_write = me._write_base64_file
+
+    def delayed_write(path, b64):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(10), "Timed out waiting to release media writer"
+        return original_write(path, b64)
+
+    monkeypatch.setattr(me, "_write_base64_file", delayed_write)
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8).decode()
+    img = Image(f"base64://{png_b64}")
+    task = asyncio.create_task(img.to_path())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Under the old to_thread path the worker could recreate the file after the
+    # task finished; give it a moment before asserting nothing survives.
+    await asyncio.sleep(0.2)
+    assert img._temp_path is None
+    temp_dir = tmp_path / "temp"
+    assert not temp_dir.exists() or list(temp_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_invalid_data_url_discards_placeholder(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    img = Image("data:image/png;base64")
+
+    with pytest.raises(ValueError, match="Invalid data URL"):
+        await img.to_path()
+
+    assert img._temp_path is None
+    temp_dir = tmp_path / "temp"
+    assert not temp_dir.exists() or list(temp_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_reservation_exhaustion_keeps_foreign_placeholder(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    foreign = tmp_path / "temp" / "same.png"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_bytes(b"foreign")
+    monkeypatch.setattr(me, "_build_temp_file_path", lambda name, mime: str(foreign))
+
+    img = Image("https://example.test/a.png")
+    with pytest.raises(OSError, match="Unable to reserve"):
+        await img.to_path()
+
+    assert foreign.read_bytes() == b"foreign"
+    assert img._temp_path is None
+
+
+@pytest.mark.asyncio
+async def test_cancelled_url_download_discards_temp_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocking_download(url, path, *args, **kwargs):
+        started.set()
+        await release.wait()
+        return None
+
+    monkeypatch.setattr(me, "download_file", blocking_download)
+    img = Image("https://example.test/a.png")
+    task = asyncio.create_task(img.to_path())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert img._temp_path is None
+    temp_dir = tmp_path / "temp"
+    assert not temp_dir.exists() or list(temp_dir.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_deepcopy_of_contended_element_drops_loop_bound_lock():
+    img = Image("https://example.test/a.png")
+    holder_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold():
+        async with img._path_lock:
+            holder_started.set()
+            await release.wait()
+
+    holder = asyncio.create_task(hold())
+    waiter = None
+    try:
+        await holder_started.wait()
+        # Contention binds the lock to this loop, which previously made any
+        # deepcopy of the element (message-history snapshots) fail.
+        waiter = asyncio.create_task(img._path_lock.acquire())
+        await asyncio.sleep(0)
+        clone = copy.deepcopy(img)
+    finally:
+        release.set()
+        if waiter is not None:
+            await waiter
+            img._path_lock.release()
+        await holder
+
+    assert clone._path_lock is not img._path_lock
+    assert not clone._path_lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_mid_write_deepcopy_forgets_partial_temp_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def blocking_download(url, path, *args, **kwargs):
+        started.set()
+        await never.wait()
+
+    monkeypatch.setattr(me, "download_file", blocking_download)
+    img = Image("https://example.test/a.png")
+    task = asyncio.create_task(img.to_path())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert img._temp_path, "temp path should be reserved before the download"
+        clone = copy.deepcopy(img)
+        # The clone must not carry the half-written path (and must not be
+        # missing the attribute, which used to crash on later use).
+        assert clone._temp_path is None
+        assert not clone._path_lock.locked()
+    finally:
+        task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_colliding_temp_candidate_is_reallocated(tmp_path, monkeypatch):
+    monkeypatch.setattr(me, "get_data_path", lambda: tmp_path)
+    candidate = tmp_path / "temp" / "same.png"
+    original_build = me._build_temp_file_path
+    calls = {"n": 0}
+
+    def shared_candidate_build(name, mime):
+        # Pretend both elements picked the same name before either reserved it.
+        if calls["n"] < 2:
+            calls["n"] += 1
+            return str(candidate)
+        return original_build(name, mime)
+
+    monkeypatch.setattr(me, "_build_temp_file_path", shared_candidate_build)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class FakeResponse:
+        headers = {"Content-Type": "image/png"}
+
+    async def fake_download(url, path, *args, **kwargs):
+        started.set()
+        await release.wait()
+        with open(path, "wb") as f:
+            f.write(b"A" if url.endswith("a.png") else b"B")
+        return FakeResponse()
+
+    monkeypatch.setattr(me, "download_file", fake_download)
+    first = Image("https://example.test/a.png")
+    second = Image("https://example.test/b.png")
+    first_task = asyncio.create_task(first.to_path())
+    second_task = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        second_task = asyncio.create_task(second.to_path())
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+
+    first_path = await first_task
+    second_path = await second_task
+    assert first_path != second_path
+    with open(first_path, "rb") as f:
+        assert f.read() == b"A"
+    with open(second_path, "rb") as f:
+        assert f.read() == b"B"
