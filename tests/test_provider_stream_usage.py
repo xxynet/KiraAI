@@ -1,4 +1,5 @@
 import json
+from dataclasses import asdict
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -16,17 +17,20 @@ from core.agent.message import OpenAIMessage
 from core.provider import (
     LLMModelClient,
     LLMRequest,
+    LLMResponse,
     LLMStreamChunk,
     ModelInfo,
     ModelType,
 )
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
-    extract_openai_usage,
-    merge_stream_usage,
 )
 from core.provider.src.anthropic.model_clients import AnthropicCompatibleLLMClient
 from core.provider.src.deepseek.model_clients import DeepSeekLLMClient
+from core.provider.token_usage import (
+    TokenUsage,
+    extract_openai_usage,
+)
 
 
 def _make_openai_client() -> OpenAICompatibleLLMClient:
@@ -106,11 +110,7 @@ def test_extract_openai_usage_supports_gateway_variants_and_ignores_mocks():
         prompt_tokens_details=SimpleNamespace(cached_tokens=0),
         prompt_cache_hit_tokens=640,
     )
-    assert extract_openai_usage(hybrid) == {
-        "input_tokens": 1000,
-        "output_tokens": 120,
-        "cached_tokens": 640,
-    }
+    assert extract_openai_usage(hybrid) == TokenUsage(1000, 120, 640)
 
     # Preserve genuine 0 cached tokens rather than turning into None
     zero_cache = {
@@ -118,11 +118,7 @@ def test_extract_openai_usage_supports_gateway_variants_and_ignores_mocks():
         "completion_tokens": 30,
         "prompt_tokens_details": {"cached_tokens": 0},
     }
-    assert extract_openai_usage(zero_cache) == {
-        "input_tokens": 200,
-        "output_tokens": 30,
-        "cached_tokens": 0,
-    }
+    assert extract_openai_usage(zero_cache) == TokenUsage(200, 30, 0)
 
     # Support Responses-style input_tokens / output_tokens and cache_read_input_tokens
     alt_fields = {
@@ -130,31 +126,86 @@ def test_extract_openai_usage_supports_gateway_variants_and_ignores_mocks():
         "output_tokens": 45,
         "cache_read_input_tokens": 300,
     }
-    assert extract_openai_usage(alt_fields) == {
-        "input_tokens": 500,
-        "output_tokens": 45,
-        "cached_tokens": 300,
-    }
+    assert extract_openai_usage(alt_fields) == TokenUsage(500, 45, 300)
 
     # MagicMock attributes must not be coerced to 1
     mock_usage = MagicMock()
     mock_usage.prompt_tokens = 42
     mock_usage.completion_tokens = 7
-    assert extract_openai_usage(mock_usage) == {
-        "input_tokens": 42,
-        "output_tokens": 7,
-        "cached_tokens": None,
-    }
+    assert extract_openai_usage(mock_usage) == TokenUsage(42, 7, None)
 
 
-def test_merge_stream_usage_preserves_nonzero_counts():
-    first = {"input_tokens": 1000, "output_tokens": 0, "cached_tokens": 800}
-    second = {"input_tokens": 0, "output_tokens": 35, "cached_tokens": None}
-    assert merge_stream_usage(first, second) == {
-        "input_tokens": 1000,
-        "output_tokens": 35,
-        "cached_tokens": 800,
-    }
+def test_response_usage_keeps_existing_fields_and_serialization():
+    response = LLMResponse("ok", input_tokens=10, output_tokens=2, cached_tokens=0)
+    assert response.usage == TokenUsage(10, 2, 0)
+    response.input_tokens = 20
+    assert response.usage == TokenUsage(20, 2, 0)
+    response.usage = TokenUsage(30, 4, 12)
+    data = asdict(response)
+    assert "usage" not in data
+    assert (data["input_tokens"], data["output_tokens"], data["cached_tokens"]) == (
+        30,
+        4,
+        12,
+    )
+    response.usage = None
+    assert response.usage is None
+    assert (
+        response.input_tokens
+        is response.output_tokens
+        is response.cached_tokens
+        is None
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "usage", [None, TokenUsage(output_tokens=7), TokenUsage(input_tokens=0)]
+)
+async def test_default_stream_preserves_partial_usage(usage):
+    client = _make_openai_client()
+    response = LLMResponse("ok")
+    response.usage = usage
+    client.chat = AsyncMock(return_value=response)
+    chunks = [chunk async for chunk in LLMModelClient.chat_stream(client, LLMRequest())]
+    assert len(chunks) == 1
+    assert chunks[0].usage == usage
+    assert chunks[0].response is response
+
+
+def test_token_usage_add_sums_independent_calls_without_mutating_operands():
+    first = TokenUsage(100, 5, 80)
+    second = TokenUsage(150, 20, 100)
+    total = first
+    total += second
+    assert total == TokenUsage(250, 25, 180)
+    assert total.total_tokens == 275
+    assert first == TokenUsage(100, 5, 80)
+    assert first.merge(second) == second
+
+
+def test_token_usage_add_preserves_unknown_and_zero():
+    partial = TokenUsage(input_tokens=0, output_tokens=10)
+    assert TokenUsage() + partial == partial
+    assert partial + TokenUsage() == partial
+    assert not TokenUsage().has_counts
+    assert TokenUsage(output_tokens=0).has_counts
+
+
+def test_token_usage_merge_preserves_nonzero_counts():
+    first = TokenUsage(1000, 0, 800)
+    second = TokenUsage(0, 35, None)
+    assert first.merge(second) == TokenUsage(1000, 35, 800)
+    assert first == TokenUsage(1000, 0, 800)
+
+
+def test_token_usage_preserves_unknown_counts_and_includes_cache_only_once():
+    assert TokenUsage(input_tokens=100).total_tokens is None
+    assert TokenUsage(0, 0).total_tokens == 0
+    usage = TokenUsage(100, 20, 80)
+    assert usage.total_tokens == 120
+    assert TokenUsage.from_dict(usage.to_dict()) == usage
+    assert TokenUsage.from_dict({"output_tokens": 0}) == TokenUsage(output_tokens=0)
 
 
 @pytest.mark.asyncio
@@ -209,11 +260,7 @@ async def test_openai_stream_extracts_usage_from_final_choice_chunk(monkeypatch)
     assert chunks[1].delta_text == "world"
     assert chunks[1].is_final is True
     assert chunks[1].finish_reason == "stop"
-    assert chunks[1].usage == {
-        "input_tokens": 1500,
-        "output_tokens": 25,
-        "cached_tokens": 1200,
-    }
+    assert chunks[1].usage == TokenUsage(1500, 25, 1200)
 
 
 @pytest.mark.asyncio
@@ -263,11 +310,7 @@ async def test_openai_stream_merges_usage_across_choice_and_trailing_chunks(
 
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert chunks[-1].is_final is True
-    assert chunks[-1].usage == {
-        "input_tokens": 900,
-        "output_tokens": 18,
-        "cached_tokens": 700,
-    }
+    assert chunks[-1].usage == TokenUsage(900, 18, 700)
 
 
 @pytest.mark.asyncio
@@ -302,11 +345,7 @@ async def test_openai_stream_emits_usage_without_false_final_when_finish_reason_
 
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert all(not chunk.is_final for chunk in chunks)
-    assert chunks[-1].usage == {
-        "input_tokens": 300,
-        "output_tokens": 5,
-        "cached_tokens": None,
-    }
+    assert chunks[-1].usage == TokenUsage(300, 5, None)
 
 
 @pytest.mark.asyncio
@@ -350,11 +389,7 @@ async def test_deepseek_stream_extracts_usage_from_final_choice_chunk(monkeypatc
     assert chunks[0].delta_reasoning == "plan"
     assert chunks[0].delta_text == "answer"
     assert chunks[0].is_final is True
-    assert chunks[0].usage == {
-        "input_tokens": 2000,
-        "output_tokens": 40,
-        "cached_tokens": 1600,
-    }
+    assert chunks[0].usage == TokenUsage(2000, 40, 1600)
 
 
 @pytest.mark.asyncio
@@ -420,11 +455,7 @@ async def test_anthropic_stream_merges_message_delta_input_and_cache_usage(monke
     assert chunks[0].delta_text == "Hello"
     assert chunks[-1].is_final is True
     assert chunks[-1].finish_reason == "stop"
-    assert chunks[-1].usage == {
-        "input_tokens": 46500,
-        "output_tokens": 88,
-        "cached_tokens": 45000,
-    }
+    assert chunks[-1].usage == TokenUsage(46500, 88, 45000)
 
 
 @pytest.mark.asyncio
@@ -486,11 +517,7 @@ async def test_anthropic_stream_preserves_message_start_usage_when_delta_has_zer
     assert chunks[0].delta_text == "Done"
     assert chunks[-1].is_final is True
     assert chunks[-1].finish_reason == "stop"
-    assert chunks[-1].usage == {
-        "input_tokens": 1000,
-        "output_tokens": 12,
-        "cached_tokens": 850,
-    }
+    assert chunks[-1].usage == TokenUsage(1000, 12, 850)
 
 
 @pytest.mark.asyncio
@@ -511,11 +538,9 @@ async def test_base_agent_executor_stream_merges_partial_usage_chunks():
             delta_text="hi",
             is_final=True,
             finish_reason="stop",
-            usage={"input_tokens": 500, "output_tokens": 0, "cached_tokens": 400},
+            usage=TokenUsage(500, 0, 400),
         )
-        yield LLMStreamChunk(
-            usage={"input_tokens": None, "output_tokens": 15, "cached_tokens": 0}
-        )
+        yield LLMStreamChunk(usage=TokenUsage(None, 15, 0))
 
     client.chat_stream = stream
     runner = BaseAgentExecutor(

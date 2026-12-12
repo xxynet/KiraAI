@@ -25,6 +25,7 @@ from .provider import (
     VideoModelClient,
 )
 from .provider_manager import ProviderManager
+from .token_usage import TokenUsage
 
 __all__ = [
     "BaseModelClient",
@@ -50,6 +51,7 @@ __all__ = [
     "STTModelClient",
     "ScoreResponse",
     "TTSModelClient",
+    "TokenUsage",
     "ToolResult",
     "VideoModelClient",
 ]

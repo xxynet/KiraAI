@@ -111,13 +111,6 @@ class LLMModelClient(BaseModelClient):
     ) -> AsyncGenerator[LLMStreamChunk, None]:
         """Default fallback: wraps the non-streaming chat() as a single-chunk stream."""
         resp = await self.chat(request, **kwargs)
-        usage = None
-        if resp.input_tokens is not None:
-            usage = {
-                "input_tokens": resp.input_tokens,
-                "output_tokens": resp.output_tokens,
-                "cached_tokens": resp.cached_tokens,
-            }
         yield LLMStreamChunk(
             response=resp,
             delta_text=resp.text_response,
@@ -125,7 +118,7 @@ class LLMModelClient(BaseModelClient):
             tool_calls_delta=resp.tool_calls,
             is_final=True,
             finish_reason="tool_calls" if resp.tool_calls else "stop",
-            usage=usage,
+            usage=resp.usage,
         )
 
 

@@ -9,6 +9,7 @@ from anthropic import AnthropicError, AsyncAnthropic
 from core.provider import LLMModelClient, ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import build_llm_default_headers
+from core.provider.token_usage import TokenUsage, merge_usage_count
 from core.utils.media_refs import resolve_media_references
 
 DEFAULT_BASE_URL = "https://api.anthropic.com"
@@ -261,8 +262,10 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
             timeout=timeout,
         )
 
-    @staticmethod
-    def _parse_response(data: dict, time_consumed: float | None = None) -> LLMResponse:
+    @classmethod
+    def _parse_response(
+        cls, data: dict, time_consumed: float | None = None
+    ) -> LLMResponse:
         response = LLMResponse("", time_consumed=time_consumed)
         reasoning_parts: list[str] = []
 
@@ -287,19 +290,7 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
                 )
 
         response.reasoning_content = "".join(reasoning_parts)
-        usage = data.get("usage") or {}
-        input_counts = [
-            usage.get("input_tokens"),
-            usage.get("cache_creation_input_tokens"),
-            usage.get("cache_read_input_tokens"),
-        ]
-        response.input_tokens = (
-            sum(value or 0 for value in input_counts)
-            if any(value is not None for value in input_counts)
-            else None
-        )
-        response.output_tokens = usage.get("output_tokens")
-        response.cached_tokens = usage.get("cache_read_input_tokens")
+        response.usage = cls._extract_usage(data.get("usage") or {})
         return response
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
@@ -323,37 +314,20 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
         }.get(stop_reason or "", "stop")
 
     @staticmethod
-    def _merge_usage_count(current: int | None, incoming: object) -> int | None:
-        if isinstance(incoming, bool):
-            return current
-        if isinstance(incoming, int):
-            value = incoming
-        elif isinstance(incoming, float):
-            value = int(incoming)
-        else:
-            return current
-        if current is None or value > 0 or current == 0:
-            return value
-        return current
-
-    @staticmethod
-    def _build_stream_usage(
-        raw_input_tokens: int | None,
-        cache_creation_tokens: int | None,
-        cache_read_tokens: int | None,
-        output_tokens: int | None,
-    ) -> dict[str, int | None]:
-        input_counts = (raw_input_tokens, cache_creation_tokens, cache_read_tokens)
-        total_input_tokens = (
-            sum(value or 0 for value in input_counts)
-            if any(value is not None for value in input_counts)
-            else None
+    def _extract_usage(usage: dict) -> TokenUsage:
+        cached = usage.get("cache_read_input_tokens")
+        inputs = (
+            usage.get("input_tokens"),
+            usage.get("cache_creation_input_tokens"),
+            cached,
         )
-        return {
-            "input_tokens": total_input_tokens,
-            "output_tokens": output_tokens,
-            "cached_tokens": cache_read_tokens,
-        }
+        return TokenUsage(
+            input_tokens=sum(count or 0 for count in inputs)
+            if any(count is not None for count in inputs)
+            else None,
+            output_tokens=usage.get("output_tokens"),
+            cached_tokens=cached,
+        )
 
     async def chat_stream(
         self, request: LLMRequest, **kwargs
@@ -362,10 +336,12 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
         body = self._build_request_body(
             request, resolved_messages=messages, stream=True, **kwargs
         )
-        raw_input_tokens: int | None = None
-        cache_creation_tokens: int | None = None
-        cache_read_tokens: int | None = None
-        output_tokens: int | None = None
+        counts: dict[str, int | None] = {
+            "input_tokens": None,
+            "cache_creation_input_tokens": None,
+            "cache_read_input_tokens": None,
+            "output_tokens": None,
+        }
         stop_reason = None
         stopped = False
         tool_indices: dict[int, int] = {}
@@ -376,21 +352,21 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
                 async for sdk_event in stream:
                     event = sdk_event.to_dict()
                     event_type = event.get("type")
-                    if event_type == "message_start":
-                        usage = (event.get("message") or {}).get("usage") or {}
-                        raw_input_tokens = self._merge_usage_count(
-                            raw_input_tokens, usage.get("input_tokens")
-                        )
-                        cache_creation_tokens = self._merge_usage_count(
-                            cache_creation_tokens,
-                            usage.get("cache_creation_input_tokens"),
-                        )
-                        cache_read_tokens = self._merge_usage_count(
-                            cache_read_tokens, usage.get("cache_read_input_tokens")
-                        )
-                        output_tokens = self._merge_usage_count(
-                            output_tokens, usage.get("output_tokens")
-                        )
+                    if event_type in ("message_start", "message_delta"):
+                        if event_type == "message_start":
+                            source = event.get("message") or {}
+                        else:
+                            source = event
+                            stop_reason = (event.get("delta") or {}).get(
+                                "stop_reason"
+                            ) or stop_reason
+                        usage = source.get("usage") or {}
+                        for key, current in counts.items():
+                            value = usage.get(key)
+                            if isinstance(value, (int, float)) and not isinstance(
+                                value, bool
+                            ):
+                                counts[key] = merge_usage_count(current, int(value))
                         continue
 
                     if event_type == "content_block_start":
@@ -445,53 +421,23 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
                             )
                         continue
 
-                    if event_type == "message_delta":
-                        stop_reason = (event.get("delta") or {}).get(
-                            "stop_reason"
-                        ) or stop_reason
-                        usage = event.get("usage") or {}
-                        raw_input_tokens = self._merge_usage_count(
-                            raw_input_tokens, usage.get("input_tokens")
-                        )
-                        cache_creation_tokens = self._merge_usage_count(
-                            cache_creation_tokens,
-                            usage.get("cache_creation_input_tokens"),
-                        )
-                        cache_read_tokens = self._merge_usage_count(
-                            cache_read_tokens, usage.get("cache_read_input_tokens")
-                        )
-                        output_tokens = self._merge_usage_count(
-                            output_tokens, usage.get("output_tokens")
-                        )
-                        continue
-
                     if event_type == "message_stop":
                         stopped = True
                         yield LLMStreamChunk(
                             is_final=True,
                             finish_reason=self._finish_reason(stop_reason),
-                            usage=self._build_stream_usage(
-                                raw_input_tokens,
-                                cache_creation_tokens,
-                                cache_read_tokens,
-                                output_tokens,
-                            ),
+                            usage=self._extract_usage(counts),
                         )
 
                 if not stopped:
-                    final_usage = self._build_stream_usage(
-                        raw_input_tokens,
-                        cache_creation_tokens,
-                        cache_read_tokens,
-                        output_tokens,
-                    )
+                    final_usage = self._extract_usage(counts)
                     if stop_reason is not None:
                         yield LLMStreamChunk(
                             is_final=True,
                             finish_reason=self._finish_reason(stop_reason),
                             usage=final_usage,
                         )
-                    elif any(value is not None for value in final_usage.values()):
+                    elif final_usage.has_counts:
                         yield LLMStreamChunk(usage=final_usage)
         except AnthropicError as e:
             raise ProviderAPIError(str(e)) from e
