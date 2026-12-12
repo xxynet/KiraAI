@@ -23,7 +23,7 @@
           <button v-for="conversation in store.conversations" :key="conversation.id" type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="store.activeId === conversation.id ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="store.activeId === conversation.id ? 'true' : undefined" @click="select(conversation.id)">
             <ConversationAvatar />
             <span class="min-w-0 flex-1">
-              <span class="flex items-center justify-between gap-2">
+              <span class="relative flex items-center justify-between gap-2">
                 <span class="truncate text-base font-semibold text-theme-strong">{{ conversation.title }}</span>
                 <template v-if="isAgentConversationRunning(conversation.status)">
                   <span class="size-4 shrink-0 rounded-full border-2 border-current border-b-[color:var(--color-border-divider)] text-theme-subtle motion-safe:animate-spin" aria-hidden="true"></span>
