@@ -4,7 +4,7 @@
       <div
         ref="rootRef"
         v-show="modelValue"
-        class="fixed inset-0 z-[100] flex items-center justify-center"
+        class="fixed inset-0 flex items-center justify-center"
         @mousedown="onMouseDown"
         @mouseup="onMouseUp"
       >
