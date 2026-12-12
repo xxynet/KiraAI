@@ -7,22 +7,24 @@
         <button type="button" class="rounded-lg border border-control p-2 text-theme-subtle" :aria-label="t('agent_chat.delete_title')" @click="$emit('delete')"><Delete class="h-4 w-4" aria-hidden="true" /></button>
       </div>
     </header>
+    <div v-if="detailsOpen" class="mx-auto w-full max-w-[1280px] shrink-0 px-4 pt-4 sm:px-6">
+      <section id="agent-details" class="max-h-[40dvh] overflow-y-auto rounded-xl border border-divider p-4">
+        <h3 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.details') }}</h3>
+        <dl class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.model') }}</dt><dd class="mt-1 break-words text-theme-body">{{ presetModelLabel }}</dd></div>
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
+          <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
+        </dl>
+        <p v-if="preset?.description" class="mt-4 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
+        <p class="mt-4 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
+        <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
+        <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
+      </section>
+    </div>
     <div ref="messageList" @scroll="onScroll" class="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
       <div class="mx-auto max-w-[1280px] space-y-6">
         <p v-if="store.storageError" role="alert" class="text-sm text-status-danger">{{ t('agent_chat.storage_error') }}</p>
-        <section v-if="detailsOpen" id="agent-details" class="rounded-xl border border-divider p-4">
-          <h3 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.details') }}</h3>
-          <dl class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.model') }}</dt><dd class="mt-1 break-all text-theme-body">{{ preset?.model || t('agent_chat.default_model') }}</dd></div>
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
-          </dl>
-          <p v-if="preset?.description" class="mt-4 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
-          <p class="mt-4 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
-          <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
-          <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
-        </section>
         <p v-if="conversation.error" role="alert" class="whitespace-pre-wrap text-sm text-status-danger">{{ conversation.error }}</p>
         <div v-if="!conversation.messages.length" class="py-8 sm:py-12">
           <IconRobot class="h-9 w-9 text-theme-faint" />
@@ -35,14 +37,31 @@
         <article v-for="message in conversation.messages" :key="message.id" class="flex" :class="message.role === 'user' ? 'justify-end' : 'justify-start'">
           <div v-if="message.role === 'user'" class="chat-bubble chat-bubble--accent max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-6"><span v-if="message.source === 'agent'" class="mb-1 block text-xs opacity-70">{{ t('agent_chat.from_agent') }}</span><span>{{ message.text }}</span><div v-if="message.attachments?.length" class="mt-2 flex flex-wrap gap-2"><MessageMedia v-for="(attachment, index) in message.attachments" :key="index" :element="attachment" :message-id="message.id" :element-path="String(index)" :media-scope="`webchat/agents/${encodeURIComponent(conversation.id)}`" /></div></div>
           <div v-else class="min-w-0 w-full py-2 text-theme-body" :aria-busy="message.status === 'streaming'">
-            <details v-if="message.reasoning" class="mb-4 text-sm text-theme-subtle">
-              <summary class="cursor-pointer">{{ t('agent_chat.reasoning') }}</summary>
-              <p class="mt-3 whitespace-pre-wrap break-words leading-6">{{ message.reasoning }}</p>
+            <details v-if="message.reasoning?.trim()" :open="isThinkingBeforeOutput(message)" class="group mb-4 text-sm text-theme-subtle">
+              <summary class="agent-details-summary inline-flex cursor-pointer list-none items-center gap-1 leading-7 text-theme-body">
+                <span v-if="isThinkingBeforeOutput(message)" class="agent-thinking-label inline-block">{{ t('agent_chat.thinking') }}</span>
+                <span v-else>{{ t('agent_chat.reasoning') }}</span>
+                <ArrowRight class="h-3.5 w-3.5 shrink-0 text-theme-subtle group-open:rotate-90" aria-hidden="true" />
+              </summary>
+              <div
+                v-follow-reasoning="isThinkingBeforeOutput(message)"
+                class="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words leading-6 [overflow-anchor:none] sm:max-h-64"
+                role="region"
+                :aria-label="t('agent_chat.reasoning')"
+                tabindex="0"
+                @scroll.passive="onReasoningScroll"
+              >{{ message.reasoning }}</div>
             </details>
             <div class="markdown-body break-words text-sm leading-7" v-html="renderMessageMarkdown(message.text)"></div>
             <div v-if="message.tools?.length" class="mt-3 space-y-2">
-              <details v-for="call in message.tools" :key="call.id" class="rounded-xl border border-divider px-4 py-3 text-sm">
-                <summary class="cursor-pointer break-words"><span class="font-medium">{{ call.name }}</span><span class="ml-3 text-xs text-theme-subtle" :role="call.status === 'running' ? 'status' : undefined">{{ t(`agent_chat.tool_${call.status}`) }}</span></summary>
+              <details v-for="call in message.tools" :key="call.id" class="group rounded-xl border border-divider px-4 py-3 text-sm">
+                <summary class="agent-details-summary flex cursor-pointer list-none items-center gap-1">
+                  <span class="min-w-0 break-words">
+                    <span class="font-medium">{{ call.name }}</span>
+                    <span class="ml-3 text-xs text-theme-subtle" :role="call.status === 'running' ? 'status' : undefined">{{ t(`agent_chat.tool_${call.status}`) }}</span>
+                  </span>
+                  <ArrowRight class="h-3.5 w-3.5 shrink-0 text-theme-subtle group-open:rotate-90" aria-hidden="true" />
+                </summary>
                 <p class="mt-3 text-xs font-medium text-theme-subtle">{{ t('agent_chat.tool_arguments') }}</p>
                 <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{{ formatToolValue(call.arguments) }}</pre>
                 <template v-if="call.result !== undefined">
@@ -51,11 +70,14 @@
                 </template>
               </details>
             </div>
-            <span v-if="message.status === 'streaming'" class="mt-2 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-current" role="status" :aria-label="t('agent_chat.responding')"></span>
+            <span v-if="message.status === 'streaming' && !isThinkingBeforeOutput(message)" class="mt-2 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-current" role="status" :aria-label="t('agent_chat.responding')"></span>
             <p v-if="message.status === 'error'" role="alert" class="mt-3 text-sm text-status-danger">{{ t('agent_chat.response_error') }}</p>
             <p v-else-if="message.status === 'stopped'" class="mt-3 text-xs text-theme-subtle">{{ t('agent_chat.stopped') }}</p>
           </div>
         </article>
+        <p v-if="showThinking" class="text-sm font-normal leading-7 text-theme-body" role="status">
+          <span class="agent-thinking-label inline-block">{{ t('agent_chat.thinking') }}</span>
+        </p>
       </div>
     </div>
     <form class="relative mx-auto mt-auto w-full max-w-[1280px] shrink-0 px-7 pb-5 pt-3" @submit.prevent="send">
@@ -72,15 +94,24 @@
       <div class="ui-textarea composer-input rounded-3xl px-3 pb-3 pt-4">
         <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" @paste="pasteAttachments" />
         <div class="mt-3 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-1">
-            <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_image')" :title="t('webchat.add_image')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="imageInput?.click()"><Picture class="h-5 w-5" /></button>
-            <button type="button" :disabled="store.busy" :aria-label="t('webchat.add_file')" :title="t('webchat.add_file')" class="composer-settings rounded-full p-2 text-theme-subtle" @click="fileInput?.click()"><Paperclip class="h-5 w-5" /></button>
+          <div class="flex items-center gap-2">
+            <ComposerAttachmentMenu :disabled="store.busy" @select="chooseAttachment" />
             <button type="button" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" :aria-expanded="detailsOpen" aria-controls="agent-details" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors" @click="detailsOpen = !detailsOpen"><Setting class="h-5 w-5" aria-hidden="true" /></button>
           </div>
-          <div class="flex items-center gap-2">
-            <button v-if="store.isRunning" type="button" :aria-label="t('agent_chat.stop')" :title="t('agent_chat.stop')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full" :disabled="conversation.status === 'stopping'" @click="store.interrupt(conversation.id)"><VideoPause class="h-5 w-5" aria-hidden="true" /></button>
-            <button type="submit" :aria-busy="store.busy" :disabled="store.busy || !store.connected || (!conversation.draft.trim() && !conversation.attachments.length)" :aria-label="t(store.busy ? 'webchat.sending' : 'webchat.send')" :title="t(store.busy ? 'webchat.sending' : 'webchat.send')" class="composer-send flex h-8 w-8 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"><Top class="h-5 w-5" aria-hidden="true" /></button>
-          </div>
+          <button
+            :type="store.isRunning ? 'button' : 'submit'"
+            :aria-busy="store.isRunning ? conversation.status === 'stopping' : store.busy"
+            :disabled="store.isRunning ? conversation.status === 'stopping' : store.busy || !store.connected || (!conversation.draft.trim() && !conversation.attachments.length)"
+            :aria-label="composerActionLabel"
+            :title="composerActionLabel"
+            class="composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            @click="store.isRunning && store.interrupt(conversation.id)"
+          >
+            <svg v-if="store.isRunning" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <rect x="4" y="4" width="12" height="12" rx="2" />
+            </svg>
+            <Top v-else class="h-5 w-5" aria-hidden="true" />
+          </button>
         </div>
       </div>
     </form>
@@ -88,28 +119,66 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, type DirectiveBinding } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Close, Delete, InfoFilled, Paperclip, Picture, Setting, Top, VideoPause } from '@element-plus/icons-vue'
-import type { SubagentPreset } from '@/api/subagents'
-import { useAgentChatStore } from '@/stores/agentChat'
+import { ArrowRight, Close, Delete, InfoFilled, Setting, Top } from '@element-plus/icons-vue'
+import type { AgentChatPreset } from '@/api/agentChat'
+import { useAgentChatStore, type AgentChatMessage } from '@/stores/agentChat'
 import MessageMedia from '@/components/sessions/MessageMedia.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
+import ComposerAttachmentMenu from '@/components/webchat/ComposerAttachmentMenu.vue'
 import { IconRobot } from '@/components/icons'
 import { renderMessageMarkdown } from '@/utils/markdownMath'
 
-const props = defineProps<{ presets: SubagentPreset[]; loadingPresets: boolean; presetError: boolean }>()
+const props = defineProps<{ presets: AgentChatPreset[]; loadingPresets: boolean; presetError: boolean }>()
 defineEmits<{ delete: []; 'retry-presets': [] }>()
 const { t } = useI18n()
 const store = useAgentChatStore()
 const conversation = computed(() => store.active)
+const isWaitingForOutput = computed(() => conversation.value?.status === 'queued' || conversation.value?.status === 'running')
+
+function hasReplyOutput(message: AgentChatMessage) {
+  return Boolean(message.text.trim() || message.tools?.length)
+}
+
+function isThinkingBeforeOutput(message: AgentChatMessage) {
+  return isWaitingForOutput.value && message.status === 'streaming' && !hasReplyOutput(message)
+}
+
+const showThinking = computed(() => {
+  const current = conversation.value
+  if (!current || !isWaitingForOutput.value) return false
+
+  for (let index = current.messages.length - 1; index >= 0; index--) {
+    const message = current.messages[index]!
+    if (message.role === 'user') return true
+    if (hasReplyOutput(message) || message.reasoning?.trim()) return false
+  }
+  return false
+})
+const composerActionLabel = computed(() => {
+  if (store.isRunning) return t('agent_chat.stop')
+  return t(store.busy ? 'webchat.sending' : 'webchat.send')
+})
 const preset = computed(() => props.presets.find(item => item.id === conversation.value?.presetId))
+const presetModelLabel = computed(() => {
+  if (preset.value) {
+    return preset.value.model_name || t(preset.value.model ? 'agent_chat.unavailable_model' : 'agent_chat.default_model')
+  }
+  if (!conversation.value?.presetId) return t('agent_chat.default_model')
+  return t(props.loadingPresets ? 'agent_chat.loading_presets' : 'agent_chat.unavailable_model')
+})
 const detailsOpen = ref(false)
 const messageList = ref<HTMLElement>()
 const composerTextarea = ref<InstanceType<typeof UiTextarea>>()
 const imageInput = ref<HTMLInputElement>()
 const fileInput = ref<HTMLInputElement>()
 const attachmentError = ref('')
+function chooseAttachment(kind: 'image' | 'file') {
+  if (store.busy) return
+  const picker = kind === 'image' ? imageInput.value : fileInput.value
+  picker?.click()
+}
 function appendAttachments(files: File[], kind: 'image' | 'file') {
   const current = conversation.value?.attachments || []
   if (current.length + files.length > 10) { attachmentError.value = t('webchat.error_attachment_count', { count: 10 }); return }
@@ -132,6 +201,17 @@ function formatToolValue(value: unknown): string {
   try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
 }
 const suggestions = ['research', 'plan', 'code'] as const
+const pausedReasoningScroll = new WeakSet<HTMLElement>()
+function onReasoningScroll(event: Event) {
+  const panel = event.currentTarget as HTMLElement
+  if (panel.scrollHeight - panel.scrollTop - panel.clientHeight > 8) pausedReasoningScroll.add(panel)
+  else pausedReasoningScroll.delete(panel)
+}
+function followReasoning(el: HTMLElement, { value: thinking }: DirectiveBinding<boolean>) {
+  if (thinking && !pausedReasoningScroll.has(el)) el.scrollTop = el.scrollHeight
+}
+const vFollowReasoning = { mounted: followReasoning, updated: followReasoning }
+
 let followLatest = true
 function onScroll() {
   const list = messageList.value
@@ -164,6 +244,7 @@ function resizeComposer() {
 }
 watch(() => conversation.value?.draft, resizeComposer, { flush: 'post' })
 watch(() => conversation.value?.messages.map(message => [message.text, message.reasoning, message.status, message.tools, message.attachments]), scrollToLatest, { deep: true, flush: 'post' })
+watch(showThinking, scrollToLatest, { flush: 'post' })
 watch(() => conversation.value?.id, () => { attachmentError.value = ''; followLatest = true; void scrollToLatest(); void nextTick(resizeComposer) })
 onMounted(() => { resizeComposer(); void scrollToLatest() })
 </script>
@@ -175,5 +256,20 @@ onMounted(() => { resizeComposer(); void scrollToLatest() })
 .composer-settings:hover { background-color: var(--color-hover); }
 .composer-settings:focus-visible,
 .composer-send:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.agent-details-summary::-webkit-details-marker { display: none; }
+.markdown-body :deep(.md-code-head) { border-bottom: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-thinking-label {
+    background-image: linear-gradient(90deg, var(--color-text-body) 38%, var(--color-text-strong) 50%, var(--color-text-body) 62%);
+    background-size: 250% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: agent-thinking-sweep 2s linear infinite;
+  }
+}
+@keyframes agent-thinking-sweep {
+  from { background-position: 100% 50%; }
+  to { background-position: 0% 50%; }
+}
 @media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none; } }
 </style>

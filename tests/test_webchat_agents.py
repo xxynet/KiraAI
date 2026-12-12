@@ -36,7 +36,7 @@ async def web_agents(agents, tmp_path):
         tool_manager=SimpleNamespace(build_tool_set=lambda: ToolSet()),
         plugin_context=SimpleNamespace(get_plugin_inst=lambda _: None),
         mcp_manager=None,
-        kira_config=Mock(get_config=Mock(return_value=None)),
+        kira_config=Mock(get=Mock(return_value={}), get_config=Mock(return_value=None)),
     )
     routes = WebChatAgentRoutes(FastAPI(), lifecycle)
     routes.register()
@@ -197,6 +197,37 @@ async def test_partial_output_survives_stop_or_stream_read_error(web_agents, fai
     assert snapshot["messages"][-1]["reasoning_content"] == "Reasoning"
     assert snapshot["messages"][-1]["_extra"]["status"] == ("error" if fail else "stopped")
     manager.event_bus.publish.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_agent_presets_include_configured_model_names(web_agents):
+    routes, manager, _, _, default, _ = web_agents
+    routes.lifecycle.kira_config.get.return_value = {
+        "provider": {
+            "model_config_version": 2,
+            "model_config": {
+                "llm": {
+                    "stable-id": {"model_name": "gpt-test", "legacy_ids": ["legacy-id"]}
+                }
+            },
+        }
+    }
+    routes.app.dependency_overrides[require_auth] = lambda: "admin"
+    references = {
+        "provider:stable-id": "gpt-test",
+        "provider:legacy-id": "gpt-test",
+        "provider:removed-id": None,
+    }
+    for reference in references:
+        await manager.presets.save(SubAgentPreset(name=reference, model=reference))
+
+    async with AsyncClient(
+        transport=ASGITransport(routes.app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api/webchat/agents/presets")
+    assert response.status_code == 200
+    names = {item["model"]: item["model_name"] for item in response.json()["presets"]}
+    assert names == {default["model"]: None, **references}
 
 
 @pytest.mark.anyio
