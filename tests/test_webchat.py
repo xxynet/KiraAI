@@ -879,6 +879,7 @@ async def test_uploaded_file_is_readable_through_normal_pipeline_after_history_d
     assert await attachment.to_path() == str(path)
 
     plugin = AgentPlugin(SimpleNamespace(
+        register_tool=Mock(),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()
@@ -1026,6 +1027,7 @@ async def test_webchat_tool_permissions_use_adapter_config_only_for_builtin(
     lookup = Mock(return_value=adapter)
     cfg = {key: {"permission_mode": mode, "session_list": sessions} for key in ("file_access", "exec_access")}
     plugin = agent_main.AgentPlugin(SimpleNamespace(
+        register_tool=Mock(),
         adapter_mgr=SimpleNamespace(get_adapter=lookup),
     ), cfg)
     await plugin.initialize()
@@ -1053,6 +1055,7 @@ async def test_webchat_default_file_tools_keep_path_restrictions(tmp_path, monke
     monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     adapter = make_adapter(None)
     plugin = agent_main.AgentPlugin(SimpleNamespace(
+        register_tool=Mock(),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()
@@ -1075,6 +1078,7 @@ async def test_webchat_permission_switches_persist_and_take_effect_without_plugi
     service = WebChatService(adapter, Sessions())
     await service.initialize()
     plugin = agent_main.AgentPlugin(SimpleNamespace(
+        register_tool=Mock(),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()
@@ -1457,6 +1461,7 @@ async def test_webchat_disable_blocks_even_full_file_access(tmp_path, monkeypatc
     monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     adapter = make_adapter(None)
     plugin = agent_main.AgentPlugin(SimpleNamespace(
+        register_tool=Mock(),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {"file_access": {"full_access_sessions": [adapter.SID]}})
     await plugin.initialize()

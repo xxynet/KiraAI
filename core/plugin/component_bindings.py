@@ -66,14 +66,16 @@ class PluginComponentBindings:
         name = identity[0]
         if kind == "tool":
             meta = comp.tools[name]
-            func = resolve_component_callback(instance, comp.tool_funcs[name])
             tools = self.manager.ctx.tool_mgr
-            tools.register_tool(
-                name=name,
-                description=meta.get("description", ""),
-                parameters=meta.get("parameters") or {},
-                func=func,
-            )
+            if name in comp.tool_instances:
+                tools.tool_set.add(comp.tool_instances[name])
+            else:
+                tools.register_tool(
+                    name=name,
+                    description=meta.get("description", ""),
+                    parameters=meta.get("parameters") or {},
+                    func=resolve_component_callback(instance, comp.tool_funcs[name]),
+                )
             comp._tool_bindings[name] = tools.tool_set.get(name)
         elif kind == "tag":
             meta = next(tag for tag in comp.tags if tag["name"] == name)
@@ -119,7 +121,12 @@ class PluginComponentBindings:
         if comp is None:
             return
         if kind == "tool":
-            identities = [(name,) for name in comp.tools if comp.tool_funcs.get(name)]
+            identities = [
+                (name,)
+                for name in comp.tools
+                if comp.tool_funcs.get(name)
+                and ("tool", (name,)) not in comp.runtime_registrations
+            ]
         elif kind == "tag":
             identities = [
                 (tag["name"],) for tag in comp.tags if comp.tag_funcs.get(tag["name"])

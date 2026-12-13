@@ -81,9 +81,6 @@ class WebChatAgentRoutes(Routes):
 
     def tools(self, scope):
         pool = self.lifecycle.tool_manager.build_tool_set()
-        plugin = self.lifecycle.plugin_context.get_plugin_inst("agent")
-        if plugin is not None:
-            pool.remove(*plugin.get_disabled_tool_names())
         mcp = self.lifecycle.mcp_manager
         servers = mcp.get_tool_server_map() if mcp is not None else {}
         pool.tools = [

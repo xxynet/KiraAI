@@ -150,7 +150,7 @@ def make_media_ctx(mode="vlm_description", enabled=True, stt_enabled=True, compr
 @pytest.mark.anyio
 async def test_initialize_loads_exec_timeouts():
     plugin = AgentPlugin(
-        None,
+        Mock(),
         {
             "exec_access": {
                 "timeout": 10,
@@ -170,7 +170,7 @@ async def test_initialize_loads_exec_timeouts():
 @pytest.mark.anyio
 async def test_initialize_loads_sectioned_permissions_and_paths():
     plugin = AgentPlugin(
-        None,
+        Mock(),
         {
             "file_access": {
                 "permission_mode": "deny_list",
@@ -201,7 +201,7 @@ async def test_initialize_loads_sectioned_permissions_and_paths():
 
 @pytest.mark.anyio
 async def test_initialize_falls_back_to_allow_list_for_an_unknown_mode():
-    plugin = AgentPlugin(None, {"exec_access": {"permission_mode": "nonsense"}})
+    plugin = AgentPlugin(Mock(), {"exec_access": {"permission_mode": "nonsense"}})
 
     await plugin.initialize()
 
@@ -211,7 +211,7 @@ async def test_initialize_falls_back_to_allow_list_for_an_unknown_mode():
 @pytest.mark.anyio
 async def test_initialize_ignores_malformed_sections_and_session_entries():
     plugin = AgentPlugin(
-        None,
+        Mock(),
         {
             "file_access": ["not", "a", "section"],
             "exec_access": {
@@ -283,28 +283,27 @@ async def test_exec_is_denied_by_deny_list_session_permission(agent_plugin):
 
 
 @pytest.mark.anyio
-async def test_filter_tools_enables_background_manager_with_exec(agent_plugin):
-    agent_plugin.plugin_cfg = {"tools": {"enabled_tools": ["exec"]}}
-    tool_set = SimpleNamespace(remove=Mock())
-    request = SimpleNamespace(tool_set=tool_set, system_prompt=[])
-
-    await agent_plugin.filter_tools(SimpleNamespace(sid="test:dm:1"), request)
-
-    disabled_tools = set(tool_set.remove.call_args.args)
-    assert "exec" not in disabled_tools
-    assert "manage_background_exec" not in disabled_tools
-
-
-@pytest.mark.anyio
-async def test_filter_tools_disables_background_manager_without_exec(agent_plugin):
-    agent_plugin.plugin_cfg = {"tools": {"enabled_tools": ["read_file"]}}
-    tool_set = SimpleNamespace(remove=Mock())
-    request = SimpleNamespace(tool_set=tool_set, system_prompt=[])
-
-    await agent_plugin.filter_tools(SimpleNamespace(sid="test:dm:1"), request)
-
-    disabled_tools = set(tool_set.remove.call_args.args)
-    assert {"exec", "manage_background_exec"} <= disabled_tools
+@pytest.mark.parametrize("enabled, expected", [
+    (["exec"], {"exec", "manage_background_exec"}),
+    (["read_file", "manage_background_exec"], {"read_file"}),
+    ([], set()),
+    (None, {"read_file", "write_file", "edit_file", "list_files", "grep", "search_files", "exec", "manage_background_exec"}),
+])
+async def test_register_enabled_tools(enabled, expected):
+    ctx = Mock()
+    plugin = AgentPlugin(ctx, {} if enabled is None else {"tools": {"enabled_tools": enabled}})
+    await plugin.initialize()
+    tools = [call.args[0] for call in ctx.register_tool.call_args_list]
+    assert {tool.name for tool in tools} == expected
+    assert len(tools) == len(expected)
+    for tool in tools:
+        assert tool.get_schema()["name"] == tool.name
+        assert tool.ctx is ctx
+        event = SimpleNamespace(sid="test:dm:1")
+        handler = AsyncMock(return_value="ok")
+        setattr(plugin, tool.name, handler)
+        assert await tool.execute(event, value=1) == "ok"
+        handler.assert_awaited_once_with(event, value=1)
 
 
 @pytest.mark.anyio
