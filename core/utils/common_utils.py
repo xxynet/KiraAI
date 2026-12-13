@@ -98,7 +98,7 @@ async def desc_img(
         return ""
 
 
-async def text_to_speech(client: TTSModelClient, text: str) -> Record:
+async def text_to_speech(client: TTSModelClient, text: str) -> Record | None:
     tts_client = client
     provider_name = tts_client.model.provider_name
     model_name = tts_client.model.model_name

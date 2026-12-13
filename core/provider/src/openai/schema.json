@@ -123,6 +123,31 @@
       }
     },
     "tts": {
+      "voice_name": {
+        "name": "Voice",
+        "type": "string",
+        "default": "",
+        "hint": "Enter a supported voice, such as alloy or nova. Some providers reject an empty voice. The voice field in Extra Body overrides this value.",
+        "locales": {
+          "zh": {
+            "name": "音色（voice）",
+            "hint": "填写服务商支持的音色名称，例如 alloy 或 nova。留空可能导致合成失败。自定义请求体中的 voice 会覆盖此设置。"
+          }
+        }
+      },
+      "response_format": {
+        "name": "Audio Format",
+        "type": "string",
+        "default": "mp3",
+        "options": ["mp3", "opus", "aac", "flac", "wav"],
+        "hint": "Choose a format supported by your provider (default: mp3). The response_format field in Extra Body overrides this selection.",
+        "locales": {
+          "zh": {
+            "name": "音频格式",
+            "hint": "请选择服务商支持的格式，默认为 mp3。自定义请求体中的 response_format 会覆盖此选择。"
+          }
+        }
+      },
       "section_advanced": {
         "type": "section",
         "name": "Advanced Settings",
@@ -136,11 +161,11 @@
             "name": "Extra Body",
             "type": "json",
             "default": {},
-            "hint": "Additional fields merged into the request body (JSON object)",
+            "hint": "Default speech parameters as a JSON object. Matching fields override the settings above.",
             "locales": {
               "zh": {
                 "name": "自定义请求体",
-                "hint": "合并到请求体中的额外字段（JSON 对象）"
+                "hint": "语音合成的默认附加参数（JSON 对象）。同名字段会覆盖上方设置。"
               }
             }
           }

@@ -1,6 +1,8 @@
 import base64
 import time
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from copy import deepcopy
 from pathlib import Path
 
 from openai import (
@@ -223,26 +225,43 @@ class OpenAICompatibleLLMClient(LLMModelClient):
 
 
 class OpenAICompatibleTTSClient(TTSModelClient):
-    def __init__(self, model: ModelInfo):
-        super().__init__(model)
+    def _build_request_kwargs(
+        self, text: str, streaming: bool = False, /, **overrides
+    ) -> dict:
+        """Replace the common extra body for full clips; shallow-merge for streams.
 
-    def _build_request_kwargs(self, text: str, **overrides) -> dict:
+        Per-call extra_body takes precedence over common config for streams. The SDK
+        applies the resulting extra_body over named body fields.
+        """
+        if "streaming" in overrides:
+            raise TypeError(
+                "Use text_to_speech_stream() for streaming; 'streaming' is not a speech argument"
+            )
         model_config = self.model.model_config or {}
-        section_advanced = model_config.get("section_advanced") or {}
+        section_advanced = model_config.get("section_advanced")
+        if not isinstance(section_advanced, dict):
+            section_advanced = {}
         extra_body = section_advanced.get("extra_body")
+        if streaming:
+            per_call = overrides.pop("extra_body", None)
+            extra_body = extra_body.copy() if isinstance(extra_body, dict) else {}
+            if isinstance(per_call, dict):
+                extra_body.update(per_call)
 
         request_kwargs = {
             "model": self.model.model_name,
             "voice": model_config.get("voice_name", ""),
             "input": text,
-            "response_format": "mp3",
+            "response_format": model_config.get("response_format") or "mp3",
         }
         if isinstance(extra_body, dict) and extra_body:
             request_kwargs["extra_body"] = extra_body
         request_kwargs.update(overrides)
+        if isinstance(request_kwargs.get("extra_body"), dict):
+            request_kwargs["extra_body"] = deepcopy(request_kwargs["extra_body"])
         return request_kwargs
 
-    async def text_to_speech(self, text: str, **kwargs) -> Record:
+    def _build_client(self) -> AsyncOpenAI:
         section_advanced = self.model.provider_config.get("section_advanced")
         default_headers = (
             section_advanced.get("headers", {})
@@ -251,22 +270,61 @@ class OpenAICompatibleTTSClient(TTSModelClient):
         )
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
-        async with (
-            AsyncOpenAI(
-                api_key=self.model.provider_config.get("api_key", ""),
-                base_url=self.model.provider_config.get("base_url", "").strip(),
-                default_headers=default_headers,
-            ) as client,
-            client.audio.speech.with_streaming_response.create(
-                **self._build_request_kwargs(text, **kwargs)
-            ) as response,
-        ):
-            audio_bytes = b""
-            async for chunk in response.iter_bytes():
-                audio_bytes += chunk
+        return AsyncOpenAI(
+            api_key=self.model.provider_config.get("api_key", ""),
+            base_url=self.model.provider_config.get("base_url", "").strip(),
+            default_headers=default_headers,
+        )
 
-        b64_str = base64.b64encode(audio_bytes).decode("utf-8")
-        return Record(record=b64_str)
+    async def _iter_audio_bytes(self, request: dict) -> AsyncGenerator[bytes, None]:
+        """Read raw audio bytes; SSE and JSON-framed responses are not supported."""
+        async with (
+            self._build_client() as client,
+            client.audio.speech.with_streaming_response.create(**request) as response,
+        ):
+            headers = getattr(response, "headers", None) or {}
+            content_type = headers.get("content-type", "")
+            media_type = content_type.partition(";")[0].strip().lower()
+            if media_type in {
+                "text/event-stream",
+                "application/json",
+            } or media_type.endswith("+json"):
+                raise ValueError(
+                    f"Expected raw audio from speech synthesis, got {media_type}"
+                )
+            async for chunk in response.iter_bytes():
+                if chunk:
+                    yield chunk
+
+    async def text_to_speech(self, text: str, **kwargs) -> Record:
+        """Buffer raw audio bytes into a base64 Record; reject an empty response.
+
+        SSE and JSON responses are not supported. Per-call kwargs override configured
+        request fields. A per-call extra_body replaces the configured extra_body,
+        and the SDK applies it over named fields.
+        """
+        request = self._build_request_kwargs(text, **kwargs)
+        audio = bytearray()
+        async with aclosing(self._iter_audio_bytes(request)) as chunks:
+            async for chunk in chunks:
+                audio.extend(chunk)
+        if not audio:
+            raise ValueError("Speech synthesis returned no audio")
+        return Record(record=base64.b64encode(audio).decode("ascii"))
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        """Yield nonempty raw audio byte chunks, or no chunks for an empty response.
+
+        SSE and JSON responses are not supported. Per-call kwargs override configured
+        request fields. A per-call extra_body dict shallow-merges over the configured
+        extra_body; the SDK applies the merged body over named fields.
+        """
+        request = self._build_request_kwargs(text, True, **kwargs)
+        async with aclosing(self._iter_audio_bytes(request)) as chunks:
+            async for chunk in chunks:
+                yield chunk
 
 
 class OpenAICompatibleSTTClient(STTModelClient):
