@@ -2,17 +2,34 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, TypeVar, overload
 
 from core.adapter import BaseAdapter, BaseCapability
+from core.tag import BaseTag
 from core.utils.tool_utils import BaseTool
 
-from ..handlers import EventType, Priority
+from ..handlers import EventHandler, EventType, Priority
 from ..pages import PageMenu, PluginPage
 from ..subagent import SubAgentPreset
 
 if TYPE_CHECKING:
     from ..manager import PluginManager
+
+
+_Component = TypeVar("_Component", BaseTool, BaseTag)
+
+
+def _resolve_component(
+    component: _Component | type[_Component], base: type[_Component]
+) -> _Component:
+    """Construct classes without arguments and preserve supplied instances."""
+    if isinstance(component, type) and issubclass(component, base):
+        component = component()
+    if not isinstance(component, base):
+        raise TypeError(f"Expected a {base.__name__} instance or subclass")
+    if not isinstance(component.name, str) or not component.name.strip():
+        raise ValueError("Component name must be a nonempty string")
+    return component
 
 
 class RegistrationMixin:
@@ -83,37 +100,25 @@ class RegistrationMixin:
         """Register a plugin-owned tool immediately on the plugin event loop.
 
         Pass an instance, a class, or name, description, params and callback.
-        Classes receive ctx when accepted. Instances retain their own context.
+        Classes are called without arguments. Pass an instance for ctx or other dependencies.
         Duplicate identities raise ValueError; unregister before replacing.
         """
         plugin_id = self._component_plugin_id()
         if not isinstance(name, str):
             if any(arg is not None for arg in (description, params, func)):
                 raise TypeError("Pass a BaseTool alone or all four callback arguments")
-            if isinstance(name, type) and issubclass(name, BaseTool):
-                try:
-                    inspect.signature(name).bind(ctx=self)
-                except TypeError:
-                    name = name()
-                else:
-                    name = name(ctx=self)
-            if not isinstance(name, BaseTool):
-                raise TypeError("Expected a BaseTool instance or subclass")
-            schema = name.get_schema()
-            if (
-                not isinstance(name.name, str)
-                or not name.name
-                or schema.get("name") != name.name
-            ):
-                raise ValueError("Tool name must be nonempty and match its schema")
+            tool = _resolve_component(name, BaseTool)
+            schema = tool.get_schema()
+            if schema.get("name") != tool.name:
+                raise ValueError("Tool name must match its schema")
             self.plugin_mgr.component_bindings.register(
                 plugin_id,
                 "tool",
-                name.name,
+                tool.name,
                 schema["description"],
                 schema["parameters"],
-                name.execute,
-                tool_instance=name,
+                tool.execute,
+                tool_instance=tool,
             )
             return
         if func is None or description is None or params is None:
@@ -127,14 +132,46 @@ class RegistrationMixin:
         plugin_id = self._component_plugin_id()
         return self.plugin_mgr.component_bindings.unregister(plugin_id, "tool", name)
 
+    @overload
+    def register_tag(self, name: BaseTag | type[BaseTag]) -> None: ...
+
+    @overload
     def register_tag(
         self, name: str, description: str, func: Callable, parent: str | None = "msg"
+    ) -> None: ...
+
+    def register_tag(
+        self,
+        name: str | BaseTag | type[BaseTag],
+        description: str | None = None,
+        func: Callable | None = None,
+        parent: str | None = "msg",
     ) -> None:
         """Register a plugin-owned tag immediately on the plugin event loop.
 
+        Classes are called without arguments. Pass an instance for ctx or other dependencies.
+        The tag's parent determines whether it is a message or root tag.
         Duplicate identities raise ValueError; unregister before replacing.
         """
         plugin_id = self._component_plugin_id()
+        if not isinstance(name, str):
+            if description is not None or func is not None or parent != "msg":
+                raise TypeError("Pass a BaseTag alone or use the callback form")
+            tag = _resolve_component(name, BaseTag)
+            if not isinstance(tag.description, str):
+                raise TypeError("Tag description must be a string")
+            self.plugin_mgr.component_bindings.register(
+                plugin_id,
+                "tag",
+                tag.name,
+                tag.description,
+                tag.handle,
+                tag.parent,
+                tag_instance=tag,
+            )
+            return
+        if description is None or func is None:
+            raise TypeError("Expected name, description and func")
         self.plugin_mgr.component_bindings.register(
             plugin_id, "tag", name, description, func, parent
         )
@@ -144,21 +181,65 @@ class RegistrationMixin:
         plugin_id = self._component_plugin_id()
         return self.plugin_mgr.component_bindings.unregister(plugin_id, "tag", name)
 
+    @overload
+    def register_hook(self, handler: EventHandler) -> None: ...
+
+    @overload
     def register_hook(
         self, handler: Callable, priority: Priority | int, event_type: EventType
+    ) -> None: ...
+
+    def register_hook(
+        self,
+        handler: Callable | EventHandler,
+        priority: Priority | int | None = None,
+        event_type: EventType | None = None,
     ) -> None:
         """Register a plugin-owned hook immediately on the plugin event loop.
 
+        Pass an EventHandler alone or a callback with priority and event type.
         Duplicate identities raise ValueError; unregister before replacing.
         """
         plugin_id = self._component_plugin_id()
+        if isinstance(handler, EventHandler):
+            if priority is not None or event_type is not None:
+                raise TypeError("Pass an EventHandler alone")
+            if not callable(handler.handler):
+                raise TypeError("EventHandler must contain a callable")
+            self.plugin_mgr.component_bindings.register(
+                plugin_id,
+                "hook",
+                handler.handler,
+                handler.priority,
+                handler.event_type,
+                hook_instance=handler,
+            )
+            return
+        if priority is None or event_type is None:
+            raise TypeError("Expected handler, priority and event_type")
         self.plugin_mgr.component_bindings.register(
             plugin_id, "hook", handler, priority, event_type
         )
 
-    def unregister_hook(self, handler: Callable, event_type: EventType) -> bool:
+    @overload
+    def unregister_hook(self, handler: EventHandler) -> bool: ...
+
+    @overload
+    def unregister_hook(self, handler: Callable, event_type: EventType) -> bool: ...
+
+    def unregister_hook(
+        self, handler: Callable | EventHandler, event_type: EventType | None = None
+    ) -> bool:
         """Remove only this plugin's hook; return False when absent."""
         plugin_id = self._component_plugin_id()
+        if isinstance(handler, EventHandler):
+            if event_type is not None:
+                raise TypeError("Pass an EventHandler alone")
+            return self.plugin_mgr.component_bindings.unregister(
+                plugin_id, "hook", handler
+            )
+        if event_type is None:
+            raise TypeError("Expected handler and event_type")
         return self.plugin_mgr.component_bindings.unregister(
             plugin_id, "hook", handler, event_type
         )

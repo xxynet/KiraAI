@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, Optional, Union
 
 if TYPE_CHECKING:
     from core.agent.subagent_presets import PluginSubAgentRegistration
+    from core.tag import BaseTag
     from core.utils.tool_utils import BaseTool
 
 from .handlers import EventHandler, EventType, Priority
@@ -57,6 +58,7 @@ class PluginComponents:
     )
     tags: list[dict] = field(default_factory=list)
     tag_funcs: dict[str, Callable] = field(default_factory=dict)
+    tag_instances: dict[str, "BaseTag"] = field(default_factory=dict)
     hooks: list[EventHandler] = field(default_factory=list)
     pages: list[dict] = field(default_factory=list)
     page_funcs: dict[str, Callable] = field(default_factory=dict)
@@ -174,14 +176,31 @@ class PluginComponents:
             self.tool_instances[name] = tool_instance
 
     def register_tag(
-        self, name: str, description: str, func: Callable, parent: str | None = "msg"
+        self,
+        name: str,
+        description: str,
+        func: Callable,
+        parent: str | None = "msg",
+        *,
+        tag_instance: Optional["BaseTag"] = None,
     ) -> None:
         self.tags.append({"name": name, "description": description, "parent": parent})
         self.tag_funcs[name] = func
+        if tag_instance is not None:
+            self.tag_instances[name] = tag_instance
 
     def register_hook(
-        self, handler: Callable, priority: Priority | int, event_type: EventType
+        self,
+        handler: Callable,
+        priority: Priority | int,
+        event_type: EventType,
+        *,
+        hook_instance: EventHandler | None = None,
     ) -> None:
+        if hook_instance is not None:
+            hook_instance.handler = handler
+            self.hooks.append(hook_instance)
+            return
         eh = EventHandler(
             event_type=event_type,
             priority=priority,
@@ -293,6 +312,7 @@ class PluginComponents:
         removed = self._remove_entries(self.tags, name=name)
         if removed:
             self.tag_funcs.pop(name, None)
+            self.tag_instances.pop(name, None)
         return removed
 
     def unregister_hook(self, handler: Callable, event_type: EventType) -> bool:
