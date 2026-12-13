@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from core.adapter import BaseAdapter, BaseCapability
+from core.utils.tool_utils import BaseTool
 
 from ..handlers import EventType, Priority
 from ..pages import PageMenu, PluginPage
@@ -64,14 +65,59 @@ class RegistrationMixin:
             raise RuntimeError("Plugin context is not associated with a loaded plugin")
         return plugin_id
 
+    @overload
+    def register_tool(self, name: BaseTool | type[BaseTool]) -> None: ...
+
+    @overload
     def register_tool(
         self, name: str, description: str, params: dict, func: Callable
+    ) -> None: ...
+
+    def register_tool(
+        self,
+        name: str | BaseTool | type[BaseTool],
+        description: str | None = None,
+        params: dict | None = None,
+        func: Callable | None = None,
     ) -> None:
         """Register a plugin-owned tool immediately on the plugin event loop.
 
+        Pass an instance, a class, or name, description, params and callback.
+        Classes receive ctx when accepted. Instances retain their own context.
         Duplicate identities raise ValueError; unregister before replacing.
         """
         plugin_id = self._component_plugin_id()
+        if not isinstance(name, str):
+            if any(arg is not None for arg in (description, params, func)):
+                raise TypeError("Pass a BaseTool alone or all four callback arguments")
+            if isinstance(name, type) and issubclass(name, BaseTool):
+                try:
+                    inspect.signature(name).bind(ctx=self)
+                except TypeError:
+                    name = name()
+                else:
+                    name = name(ctx=self)
+            if not isinstance(name, BaseTool):
+                raise TypeError("Expected a BaseTool instance or subclass")
+            schema = name.get_schema()
+            if (
+                not isinstance(name.name, str)
+                or not name.name
+                or schema.get("name") != name.name
+            ):
+                raise ValueError("Tool name must be nonempty and match its schema")
+            self.plugin_mgr.component_bindings.register(
+                plugin_id,
+                "tool",
+                name.name,
+                schema["description"],
+                schema["parameters"],
+                name.execute,
+                tool_instance=name,
+            )
+            return
+        if func is None or description is None or params is None:
+            raise TypeError("Expected name, description, params and func")
         self.plugin_mgr.component_bindings.register(
             plugin_id, "tool", name, description, params, func
         )

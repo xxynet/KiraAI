@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
+from weakref import WeakValueDictionary
 
 from deprecated import deprecated
 
@@ -48,6 +49,7 @@ class FuncToolManager:
         self.config = config if config is not None else ToolExecutionConfig()
 
         self.tool_set = ToolSet()
+        self._withdrawn: WeakValueDictionary[int, BaseTool] = WeakValueDictionary()
         self.tool_executor = ToolExecutor()
 
     @property
@@ -73,7 +75,17 @@ class FuncToolManager:
         )
 
     def unregister_tool(self, name: str) -> None:
+        tool = self.tool_set.get(name)
+        if tool is not None:
+            self._withdrawn[id(tool)] = tool
         self.tool_set.remove(name)
+
+    def is_withdrawn(self, tool: BaseTool) -> bool:
+        """Detect retired bindings in old requests without retaining their plugins."""
+        return (
+            self._withdrawn.get(id(tool)) is tool
+            and self.tool_set.get(tool.name) is not tool
+        )
 
     def build_tool_set(self) -> ToolSet:
         """Return a request-local copy of the registered tools."""

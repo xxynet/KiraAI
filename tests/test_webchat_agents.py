@@ -238,10 +238,13 @@ async def test_preset_and_tool_permissions_use_webchat_scope(web_agents):
     async with AsyncClient(transport=ASGITransport(routes.app), base_url="http://test") as client:
         assert (await client.get("/api/webchat/agents/presets")).json() == {"presets": []}
         assert (await client.post("/api/webchat/agents", json={"title": "Denied", "preset_id": preset["id"]})).status_code == 403
+    from core.agent.func_tool_manager import FuncToolManager
+
     allowed, blocked, disabled = RecordingTool(), RecordingTool(), RecordingTool()
     allowed.name, blocked.name, disabled.name = "allowed", "blocked", "disabled"
-    routes.lifecycle.tool_manager.build_tool_set = lambda: ToolSet([allowed, blocked, disabled])
-    routes.lifecycle.plugin_context.get_plugin_inst = lambda _: SimpleNamespace(get_disabled_tool_names=lambda: {"disabled"})
+    routes.lifecycle.tool_manager = FuncToolManager()
+    routes.lifecycle.tool_manager.tool_set.add(allowed, blocked, disabled)
+    routes.lifecycle.tool_manager.unregister_tool("disabled")
     routes.lifecycle.mcp_manager = SimpleNamespace(
         get_tool_server_map=lambda: {"blocked": "private"}, is_server_allowed=lambda server, sid: False,
     )

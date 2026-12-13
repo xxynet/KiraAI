@@ -21,7 +21,7 @@ from core.agent.workspace import (
 )
 from core.chat import KiraMessageBatchEvent, MessageChain
 from core.chat.message_elements import Image, Record, Text
-from core.plugin import BasePlugin, Priority, logger, on, register
+from core.plugin import BasePlugin, Priority, logger, on
 from core.prompt_manager import Prompt
 from core.provider import LLMRequest
 from core.utils.common_utils import desc_img, speech_to_text
@@ -30,6 +30,7 @@ from core.utils.media_refs import store_session_media
 from core.utils.path_utils import get_config_path, get_data_path
 
 from .file_access import get_full_access_sessions, is_data_files_session_allowed
+from .tools import AGENT_TOOLS
 from .windows_shell import run_windows_shell_command
 
 PLUGIN_ID = "agent"
@@ -135,16 +136,6 @@ readable_audio_extensions = {
     ".slac",
 }
 
-ALL_TOOL_NAMES = [
-    "read_file",
-    "write_file",
-    "edit_file",
-    "list_files",
-    "grep",
-    "search_files",
-    "exec",
-    "manage_background_exec",
-]
 PROCESS_TERMINATION_GRACE_SECONDS = 5
 
 
@@ -208,6 +199,14 @@ class AgentPlugin(BasePlugin):
         )
         self.allowed_read_paths = ("data/files", "data/temp", "data/skills")
         self.allowed_write_paths = ("data/files", "data/temp")
+
+        enabled = self._config_section("tools").get("enabled_tools")
+        if enabled is not None:
+            enabled = set(enabled)
+        for tool_cls in AGENT_TOOLS:
+            key = "exec" if tool_cls.name == "manage_background_exec" else tool_cls.name
+            if enabled is None or key in enabled:
+                self.ctx.register_tool(tool_cls(self))
 
     def _config_section(self, key: str) -> dict:
         """Return a config section, empty when it is missing or malformed."""
@@ -431,26 +430,10 @@ class AgentPlugin(BasePlugin):
         logger.warning(f"Invalid {key} value; using default of {default} seconds")
         return default
 
-    def get_disabled_tool_names(self) -> set[str]:
-        """Return agent tool names disabled by the plugin's enabled_tools config."""
-        tools_cfg = self.plugin_cfg.get("tools")
-        enabled = (
-            tools_cfg.get("enabled_tools") if isinstance(tools_cfg, dict) else None
-        )
-        if enabled is None:
-            enabled = ALL_TOOL_NAMES
-        enabled = set(enabled)
-        if "exec" in enabled:
-            enabled.add("manage_background_exec")
-        else:
-            enabled.discard("manage_background_exec")
-        return set(ALL_TOOL_NAMES) - enabled
-
     @on.llm_request(priority=Priority.LOW)
-    async def filter_tools(self, event: KiraMessageBatchEvent, req: LLMRequest, *_):
-        disabled = self.get_disabled_tool_names()
-        if disabled:
-            req.tool_set.remove(*disabled)
+    async def inject_workspace_prompt(
+        self, event: KiraMessageBatchEvent, req: LLMRequest, *_
+    ):
         req.system_prompt = [p for p in req.system_prompt if p.name != "workspace"]
         req.system_prompt.append(
             Prompt(
@@ -791,28 +774,6 @@ class AgentPlugin(BasePlugin):
             reverse=True,
         )
 
-    @register.tool(
-        "read_file",
-        "Read a plain text file (txt, html, py, etc..), an image file (jpg, png, gif, etc..) or an audio file (mp3, wav, etc..) in allowed read paths. Images follow the configured image processing mode: returned as raw image data attached to this result in native multimodal mode, or as a text description in VLM description mode. Audio files are transcribed to text via speech recognition.",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "offset": {
-                    "type": "integer",
-                    "description": "Which line to start reading, defaults to 1. Ignored for image and audio files.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum lines to read, defaults to 200. Ignored for image and audio files.",
-                },
-            },
-            "required": ["path"],
-        },
-    )
     async def read_file(
         self, event: KiraMessageBatchEvent, path: str, offset: int = 1, limit: int = 200
     ) -> str | ToolResult:
@@ -1016,24 +977,6 @@ class AgentPlugin(BasePlugin):
             return f"[Record (speech recognition unavailable), file_path: {path}]"
         return f"[Record {transcript}, file_path: {path}]"
 
-    @register.tool(
-        "write_file",
-        "Write content to a plain text file in allowed write paths. Creates the file if it doesn't exist, overwrites if it does.",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "content": {
-                    "type": "string",
-                    "description": "Content to write to the file",
-                },
-            },
-            "required": ["path", "content"],
-        },
-    )
     async def write_file(
         self, event: KiraMessageBatchEvent, path: str, content: str
     ) -> str:
@@ -1074,28 +1017,6 @@ class AgentPlugin(BasePlugin):
         except Exception as e:
             return f"Failed to write file: {e}"
 
-    @register.tool(
-        "edit_file",
-        "Edit a plain text file by replacing exact text. The oldText must match exactly (including whitespace). Better use this tool when you only want to modify or add a part of content to a file instead of using `write_file` to re-write the entire file",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "old_text": {
-                    "type": "string",
-                    "description": "Exact text to find and replace (must match exactly, including whitespace)",
-                },
-                "new_text": {
-                    "type": "string",
-                    "description": "New text to replace the old text with",
-                },
-            },
-            "required": ["path", "old_text", "new_text"],
-        },
-    )
     async def edit_file(
         self, event: KiraMessageBatchEvent, path: str, old_text: str, new_text: str
     ) -> str:
@@ -1150,28 +1071,6 @@ class AgentPlugin(BasePlugin):
         except Exception as e:
             return f"Failed to edit file: {e!s}"
 
-    @register.tool(
-        "list_files",
-        "List files in a specified directory within allowed read paths",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Directory path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "offset": {
-                    "type": "integer",
-                    "description": "Which index to start displaying file or folder name, defaults to 1",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum file count to display, defaults to 20",
-                },
-            },
-            "required": ["path"],
-        },
-    )
     async def list_files(
         self, event: KiraMessageBatchEvent, path: str, offset: int = 1, limit: int = 20
     ) -> str:
@@ -1462,53 +1361,6 @@ class AgentPlugin(BasePlugin):
     # Tools
     # ------------------------------------------------------------------
 
-    @register.tool(
-        "grep",
-        (
-            "Fast content search powered by ripgrep (with pure-Python fallback). "
-            "Prefer this over reading files then searching manually. "
-            "Supports regex patterns, glob filtering, context lines, and multiple output modes."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "The regex pattern to search for in file contents. Uses Python re syntax (ripgrep when available).",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "File or directory to search, relative to the current workspace or within allowed roots.",
-                },
-                "output_mode": {
-                    "type": "string",
-                    "enum": ["files_with_matches", "content", "count"],
-                    "description": "Output format. 'files_with_matches' (default) returns file paths only. 'content' returns matching lines with line numbers. 'count' returns match counts per file.",
-                },
-                "context": {
-                    "type": "integer",
-                    "description": "Number of lines of context before and after each match. Only applies in 'content' mode. Defaults to 0.",
-                },
-                "case_insensitive": {
-                    "type": "boolean",
-                    "description": "If true, perform case-insensitive matching. Defaults to false.",
-                },
-                "glob": {
-                    "type": "string",
-                    "description": "Glob pattern to filter which files to search (e.g. '*.py', '**/*.ts'). Searches all files if omitted.",
-                },
-                "multiline": {
-                    "type": "boolean",
-                    "description": "If true, '.' in the pattern matches newlines and patterns can span multiple lines. Defaults to false.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum number of result lines to return. Defaults to 200. Use 0 for unlimited.",
-                },
-            },
-            "required": ["pattern", "path"],
-        },
-    )
     async def grep(
         self,
         event: KiraMessageBatchEvent,
@@ -1561,32 +1413,6 @@ class AgentPlugin(BasePlugin):
             except asyncio.TimeoutError:
                 return "Search timed out after 30 seconds."
 
-    @register.tool(
-        "search_files",
-        (
-            "Fast file search by glob pattern. Returns matching file paths sorted by modification time (most recent first). "
-            "Use this to find files by name or extension, e.g. '**/*.py' or 'src/**/*.ts'. "
-            "For searching file contents, use the grep tool instead."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Glob pattern to match files. Examples: '**/*.py', 'src/**/*.ts', '*.json'. Use '**' to match any depth.",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Directory to search, relative to the current workspace or within allowed roots. Defaults to the workspace.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum number of file paths to return. Defaults to 100.",
-                },
-            },
-            "required": ["pattern"],
-        },
-    )
     async def search_files(
         self,
         event: KiraMessageBatchEvent,
@@ -1656,25 +1482,6 @@ class AgentPlugin(BasePlugin):
         except Exception as e:
             return f"Failed to search files: {e}"
 
-    @register.tool(
-        "exec",
-        "Execute a shell command. Proactively narrow its output to the current goal and retrieve only enough information to make the needed judgment. Prefer the command's own filtering, quantity, range, or summary capabilities; avoid dumping complete logs, large files, recursive directory listings, or other irrelevant content. Expand the scope gradually only when the available information is insufficient. DO NOT execute any harmful commands.",
-        {
-            "type": "object",
-            "properties": {
-                "cmd": {"type": "string", "description": "Command to execute"},
-                "work_dir": {
-                    "type": "string",
-                    "description": "Optional existing working directory. Relative paths are resolved from the current workspace. Defaults to the workspace.",
-                },
-                "background": {
-                    "type": "boolean",
-                    "description": "Whether to run the command in the background. Waits for the configured background wait time before returning a task ID, then sends the completed result to this session. Defaults to false.",
-                },
-            },
-            "required": ["cmd"],
-        },
-    )
     async def exec(
         self,
         event: KiraMessageBatchEvent,
@@ -1792,25 +1599,6 @@ class AgentPlugin(BasePlugin):
                 self._background_exec_tasks.pop(task_id, None)
             raise
 
-    @register.tool(
-        "manage_background_exec",
-        "List, inspect output from, or stop background shell commands started in the current session.",
-        {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list", "output", "stop"],
-                    "description": "Use 'list' to view running tasks, 'output' to view a task's current output, or 'stop' to stop a task.",
-                },
-                "task_id": {
-                    "type": "string",
-                    "description": "Required for the 'output' and 'stop' actions.",
-                },
-            },
-            "required": ["action"],
-        },
-    )
     async def manage_background_exec(
         self,
         event: KiraMessageBatchEvent,

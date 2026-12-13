@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, Optional, Union
 
 if TYPE_CHECKING:
     from core.agent.subagent_presets import PluginSubAgentRegistration
+    from core.utils.tool_utils import BaseTool
 
 from .handlers import EventHandler, EventType, Priority
 from .pages import PageMenu, PluginPage
@@ -47,6 +48,7 @@ class PluginComponents:
     )
     tools: dict[str, dict] = field(default_factory=dict)
     tool_funcs: dict[str, Callable] = field(default_factory=dict)
+    tool_instances: dict[str, "BaseTool"] = field(default_factory=dict)
     _tool_bindings: dict[str, object] = field(
         default_factory=dict, repr=False, compare=False
     )
@@ -153,7 +155,13 @@ class PluginComponents:
         return self.subagents.pop(identity, None)
 
     def register_tool(
-        self, name: str, description: str, params: dict, func: Callable
+        self,
+        name: str,
+        description: str,
+        params: dict,
+        func: Callable,
+        *,
+        tool_instance: Optional["BaseTool"] = None,
     ) -> None:
         self.tools[name] = {
             "name": name,
@@ -162,6 +170,8 @@ class PluginComponents:
             "func": func,
         }
         self.tool_funcs[name] = func
+        if tool_instance is not None:
+            self.tool_instances[name] = tool_instance
 
     def register_tag(
         self, name: str, description: str, func: Callable, parent: str | None = "msg"
@@ -276,6 +286,7 @@ class PluginComponents:
             return False
         del self.tools[name]
         self.tool_funcs.pop(name, None)
+        self.tool_instances.pop(name, None)
         return True
 
     def unregister_tag(self, name: str) -> bool:

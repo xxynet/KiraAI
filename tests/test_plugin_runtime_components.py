@@ -14,6 +14,7 @@ from core.plugin.handlers import EventType, Priority, event_handler_reg
 from core.plugin.manager import PluginManager
 from core.plugin.plugin_context import PluginContext
 from core.tag import tag_registry
+from core.utils.tool_utils import BaseTool
 
 
 @pytest.fixture
@@ -51,6 +52,91 @@ def test_tools_publish_execute_withdraw_and_preserve_request_snapshot(runtime):
     assert ctx.unregister_tool("runtime_tool") is False
     assert ctx.tool_mgr.tool_set.get("runtime_tool") is None
     assert asyncio.run(snapshot.get("runtime_tool").execute(value=3)) == 4
+
+
+class StatefulTool(BaseTool):
+    name = "stateful"
+    description = "Increment"
+    parameters = {}
+
+    def get_schema(self):
+        return {**super().get_schema(), "description": "Custom schema"}
+
+    async def execute(self):
+        self.count = getattr(self, "count", 0) + 1
+        return self.count
+
+
+def test_register_tool_instance_and_class(runtime):
+    ctx, manager, _, _ = runtime
+    tool = StatefulTool(ctx=ctx)
+    ctx.register_tool(tool)
+    manager._register_plugin_tools_for("runtime")
+    snapshot = ctx.tool_mgr.build_tool_set()
+    assert snapshot.get(tool.name) is tool
+    assert snapshot.to_list()[0]["function"] == tool.get_schema()
+    assert manager.get_plugin_tools("runtime")[tool.name]["description"] == "Custom schema"
+    assert asyncio.run(tool.execute()) == 1
+    assert asyncio.run(ctx.tool_mgr.tool_set.get(tool.name).execute()) == 2
+    with pytest.raises(ValueError, match="already registered"):
+        ctx.register_tool(StatefulTool)
+    assert ctx.unregister_tool(tool.name)
+    assert ctx.tool_mgr.is_withdrawn(tool)
+    ctx.register_tool(StatefulTool)
+    replacement = ctx.tool_mgr.tool_set.get(tool.name)
+    assert replacement is not tool and replacement.ctx is ctx
+    assert asyncio.run(replacement.execute()) == 1
+    manager.component_bindings.cleanup("runtime")
+    assert tool.name not in ctx.tool_mgr.tool_set
+    assert not registry._plugin_components["runtime"].tool_instances
+
+
+def test_agent_reinitialization_replaces_only_enabled_tools(runtime, monkeypatch):
+    from core.plugin.builtin_plugins.agent import main as agent_main
+
+    ctx, manager, _, tmp_path = runtime
+    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path)
+    monkeypatch.setitem(registry._module_to_plugin, agent_main.__name__, "agent")
+    monkeypatch.setitem(registry._plugin_classes, "agent", agent_main.AgentPlugin)
+    monkeypatch.setattr(registry, "_plugin_schemas", {})
+    config = {"tools": {"enabled_tools": ["exec", "read_file"]}}
+    monkeypatch.setattr(manager, "_load_plugin_config_from_file", lambda _: config)
+
+    async def reload_agent():
+        await manager.init_plugin("agent")
+        snapshot = ctx.tool_mgr.build_tool_set()
+        assert {t.name for t in snapshot.tools} == {"exec", "manage_background_exec", "read_file"}
+        config["tools"]["enabled_tools"] = ["read_file"]
+        await manager.init_plugin("agent")
+        assert list(manager.get_plugin_tools("agent")) == ["read_file"]
+        assert ctx.tool_mgr.is_withdrawn(snapshot.get("exec"))
+        assert ctx.tool_mgr.tool_set.get("read_file") is not snapshot.get("read_file")
+        await manager.terminate("agent")
+        assert not ctx.tool_mgr.tool_set.tools
+
+    asyncio.run(reload_agent())
+
+
+def test_register_tool_class_with_no_argument_constructor(runtime):
+    class StandaloneTool(StatefulTool):
+        def __init__(self):
+            super().__init__()
+            self.count = 5
+
+    ctx, _, _, _ = runtime
+    ctx.register_tool(StandaloneTool)
+    assert asyncio.run(ctx.tool_mgr.tool_set.get("stateful").execute()) == 6
+
+
+def test_register_tool_rejects_invalid_forms(runtime):
+    ctx, _, _, _ = runtime
+    with pytest.raises(TypeError):
+        ctx.register_tool(StatefulTool(), "mixed", {}, lambda: None)
+    with pytest.raises(TypeError):
+        ctx.register_tool(object)
+    with pytest.raises(TypeError):
+        ctx.register_tool("incomplete")
+    assert not ctx.tool_mgr.tool_set.tools
 
 
 def test_tags_and_hooks_publish_and_withdraw_without_initialize_duplicates(runtime):

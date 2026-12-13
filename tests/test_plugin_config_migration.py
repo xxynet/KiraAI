@@ -10,6 +10,7 @@ the migration run exactly once.
 
 import copy
 import json
+from unittest.mock import Mock
 
 import pytest
 
@@ -72,7 +73,7 @@ def _read_config(config_dir, plugin_id: str = "agent") -> dict:
 
 
 def _plugin(cfg: dict | None = None) -> AgentPlugin:
-    return AgentPlugin(None, copy.deepcopy(cfg if cfg is not None else SCHEMA_DEFAULTS))
+    return AgentPlugin(Mock(), copy.deepcopy(cfg if cfg is not None else SCHEMA_DEFAULTS))
 
 
 def test_legacy_settings_land_in_their_section(config_dir):

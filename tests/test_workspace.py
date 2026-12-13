@@ -1,7 +1,7 @@
 import importlib
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -24,7 +24,7 @@ async def workspace_plugin(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_config_path", lambda: tmp_path / "config")
-    plugin = agent_main.AgentPlugin(None, {
+    plugin = agent_main.AgentPlugin(Mock(), {
         "file_access": {"session_list": [SID, "test:dm:2"]},
         "exec_access": {"session_list": [SID]},
     })
@@ -132,8 +132,8 @@ async def test_workspace_prompt_is_request_only_and_not_duplicated(workspace_plu
     plugin = workspace_plugin
     request = LLMRequest(tool_set=ToolSet())
     event = SimpleNamespace(sid=SID)
-    await plugin.filter_tools(event, request)
-    await plugin.filter_tools(event, request)
+    await plugin.inject_workspace_prompt(event, request)
+    await plugin.inject_workspace_prompt(event, request)
     assert len(request.system_prompt) == 1
     assert "Current workspace: data/workspaces/test_dm_1\n" in request.system_prompt[0].content
     assert not request.system_prompt[0].persist
