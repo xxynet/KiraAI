@@ -7,7 +7,7 @@ from core.logging_manager import get_logger
 
 from .base import BasePlugin
 from .decorators import on, register, register_tool
-from .handlers import EventType, Priority
+from .handlers import EventHandler, EventType, Priority
 from .manager import PluginManager
 from .metadata import PluginInfo
 from .pages import PageMenu, PluginPage
@@ -46,6 +46,7 @@ def __getattr__(name: str) -> Logger:
 
 __all__ = [
     "BasePlugin",
+    "EventHandler",
     "EventType",
     "PageMenu",
     "PluginAgentExecutor",

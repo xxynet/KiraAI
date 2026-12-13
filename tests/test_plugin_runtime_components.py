@@ -8,12 +8,12 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from core.agent.func_tool_manager import FuncToolManager
-from core.plugin import PageMenu, PluginPage, registry
+from core.plugin import EventHandler, PageMenu, PluginPage, registry
 from core.plugin.components import PluginComponents
 from core.plugin.handlers import EventType, Priority, event_handler_reg
 from core.plugin.manager import PluginManager
 from core.plugin.plugin_context import PluginContext
-from core.tag import tag_registry
+from core.tag import BaseTag, tag_registry
 from core.utils.tool_utils import BaseTool
 
 
@@ -74,6 +74,7 @@ def test_register_tool_instance_and_class(runtime):
     manager._register_plugin_tools_for("runtime")
     snapshot = ctx.tool_mgr.build_tool_set()
     assert snapshot.get(tool.name) is tool
+    assert tool.ctx is ctx
     assert snapshot.to_list()[0]["function"] == tool.get_schema()
     assert manager.get_plugin_tools("runtime")[tool.name]["description"] == "Custom schema"
     assert asyncio.run(tool.execute()) == 1
@@ -84,7 +85,7 @@ def test_register_tool_instance_and_class(runtime):
     assert ctx.tool_mgr.is_withdrawn(tool)
     ctx.register_tool(StatefulTool)
     replacement = ctx.tool_mgr.tool_set.get(tool.name)
-    assert replacement is not tool and replacement.ctx is ctx
+    assert replacement is not tool and replacement.ctx is None
     assert asyncio.run(replacement.execute()) == 1
     manager.component_bindings.cleanup("runtime")
     assert tool.name not in ctx.tool_mgr.tool_set
@@ -137,6 +138,111 @@ def test_register_tool_rejects_invalid_forms(runtime):
     with pytest.raises(TypeError):
         ctx.register_tool("incomplete")
     assert not ctx.tool_mgr.tool_set.tools
+
+
+class StatefulTag(BaseTag):
+    name = "stateful_tag"
+    description = "Stateful tag"
+
+    async def handle(self, value, **kwargs):
+        self.last_call = (value, kwargs)
+        return []
+
+
+@pytest.mark.parametrize("parent", ["msg", None])
+def test_tag_instance_keeps_context_state_and_parent(runtime, parent):
+    ctx, manager, _, _ = runtime
+    custom_ctx = object()
+    tag = StatefulTag(ctx=custom_ctx)
+    tag.parent = parent
+    ctx.register_tag(tag)
+    manager._register_plugin_tags_for("runtime")
+    assert tag_registry.get(tag.name) is tag
+    assert tag_registry.get_root(tag.name) is (tag if parent is None else None)
+    assert tag.ctx is custom_ctx
+    asyncio.run(tag_registry.get(tag.name).handle("value", key="test"))
+    assert tag.last_call == ("value", {"key": "test"})
+    with pytest.raises(ValueError, match="already registered"):
+        ctx.register_tag(StatefulTag)
+    assert ctx.unregister_tag(tag.name)
+    assert tag_registry.get(tag.name) is None
+    assert not registry._plugin_components["runtime"].tag_instances
+    ctx.register_tag(StatefulTag)
+    replacement = tag_registry.get(tag.name)
+    assert isinstance(replacement, StatefulTag) and replacement.ctx is None
+    manager.component_bindings.cleanup("runtime")
+    assert tag_registry.get(tag.name) is None
+    assert not registry._plugin_components["runtime"].tag_instances
+
+
+@pytest.mark.parametrize("base, method", [(StatefulTool, "register_tool"), (StatefulTag, "register_tag")])
+def test_component_construction_is_explicit(runtime, base, method):
+    ctx, _, _, _ = runtime
+    register = getattr(ctx, method)
+
+    class RequiresContext(base):
+        def __init__(self, *, ctx):
+            super().__init__(ctx=ctx)
+
+    with pytest.raises(TypeError, match="ctx"):
+        register(RequiresContext)
+    with pytest.raises(TypeError):
+        register(StatefulTool if base is StatefulTag else StatefulTag)
+    invalid = base()
+    invalid.name = " "
+    with pytest.raises(ValueError, match="nonempty"):
+        register(invalid)
+    register(RequiresContext(ctx=ctx))
+
+
+def test_component_instances_reject_mixed_arguments(runtime):
+    ctx, _, _, _ = runtime
+    with pytest.raises(TypeError):
+        ctx.register_tag(StatefulTag, parent=None)
+    with pytest.raises(TypeError):
+        ctx.register_tag("incomplete")
+    hook = EventHandler(EventType.ON_LOADED, Priority.HIGH, None)
+    with pytest.raises(TypeError):
+        ctx.register_hook(hook)
+    with pytest.raises(TypeError):
+        ctx.register_hook(hook, Priority.LOW)
+    with pytest.raises(TypeError):
+        ctx.unregister_hook(hook, EventType.ON_LOADED)
+    assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
+    assert tag_registry.get(StatefulTag.name) is None
+
+
+def test_event_handler_instance_registration_and_replacement(runtime):
+    ctx, manager, _, _ = runtime
+    calls = []
+    event = EventType.ON_LOADED
+
+    async def callback():
+        calls.append("called")
+
+    hook = EventHandler(event, Priority.HIGH, callback, desc="custom")
+    ctx.register_hook(hook)
+    manager._register_plugin_hooks_for("runtime")
+    manager.plugin_instances["other"] = SimpleNamespace()
+    with pytest.raises(ValueError, match="owned by runtime"):
+        manager.component_bindings.register(
+            "other", "hook", callback, Priority.HIGH, event, hook_instance=hook,
+        )
+    assert not manager.component_bindings.unregister("other", "hook", hook)
+    assert event_handler_reg.get_handlers(event) == [hook]
+    assert hook.desc == "custom"
+    asyncio.run(hook.exec_handler())
+    assert calls == ["called"]
+    with pytest.raises(ValueError, match="already registered"):
+        ctx.register_hook(callback, Priority.LOW, event)
+    assert ctx.unregister_hook(hook)
+    ctx.register_hook(callback, Priority.MEDIUM, event)
+    assert not ctx.unregister_hook(hook)
+    assert ctx.unregister_hook(callback, event)
+    ctx.register_hook(hook)
+    manager.component_bindings.cleanup("runtime")
+    assert not event_handler_reg.get_handlers(event)
+    assert not registry._plugin_components["runtime"].hooks
 
 
 def test_tags_and_hooks_publish_and_withdraw_without_initialize_duplicates(runtime):
@@ -332,6 +438,7 @@ def test_initialize_and_terminate_remove_runtime_bindings(runtime, monkeypatch, 
         async def initialize(self):
             assert self.ctx is ctx
             self.ctx.register_tool("initialized_tool", "Initialized", {}, self.tool)
+            self.ctx.register_tag(StatefulTag)
             self.ctx.register_hook(self.tool, Priority.MEDIUM, EventType.ON_LOADED)
             self.ctx.register_page(
                 "/initialized", PluginPage.from_html("initialized"), auth=False
@@ -351,6 +458,7 @@ def test_initialize_and_terminate_remove_runtime_bindings(runtime, monkeypatch, 
         assert "runtime" not in manager.plugin_instances
         assert not registry._plugin_components["runtime"].runtime_registrations
         assert ctx.tool_mgr.tool_set.get("initialized_tool") is None
+        assert tag_registry.get(StatefulTag.name) is None
         assert not event_handler_reg.get_handlers(EventType.ON_LOADED)
         assert client.get("/page/plugin/runtime/initialized").status_code == 404
     else:

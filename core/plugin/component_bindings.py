@@ -78,11 +78,13 @@ class PluginComponentBindings:
                 )
             comp._tool_bindings[name] = tools.tool_set.get(name)
         elif kind == "tag":
-            meta = next(tag for tag in comp.tags if tag["name"] == name)
-            func = resolve_component_callback(instance, comp.tag_funcs[name])
-            tag = _build_tag_inst(
-                name, meta["description"], func, meta.get("parent", "msg")
-            )
+            tag = comp.tag_instances.get(name)
+            if tag is None:
+                meta = next(item for item in comp.tags if item["name"] == name)
+                func = resolve_component_callback(instance, comp.tag_funcs[name])
+                tag = _build_tag_inst(
+                    name, meta["description"], func, meta.get("parent", "msg")
+                )
             tag_registry.register(tag)
             comp._tag_bindings[name] = tag
         elif kind == "hook":
@@ -129,7 +131,10 @@ class PluginComponentBindings:
             ]
         elif kind == "tag":
             identities = [
-                (tag["name"],) for tag in comp.tags if comp.tag_funcs.get(tag["name"])
+                (tag["name"],)
+                for tag in comp.tags
+                if comp.tag_funcs.get(tag["name"])
+                and ("tag", (tag["name"],)) not in comp.runtime_registrations
             ]
         else:
             identities = [(hook.handler, hook.event_type) for hook in comp.hooks]
@@ -183,6 +188,10 @@ class PluginComponentBindings:
         )
         if exists:
             raise ValueError(f"Component {kind} {identity} is already registered")
+        if kind == "hook" and values["hook_instance"] is not None:
+            for owner, other in registry._plugin_components.items():
+                if values["hook_instance"] in other.hooks:
+                    raise ValueError(f"EventHandler is owned by {owner}")
         if kind in {"tool", "tag"}:
             for owner, other in registry._plugin_components.items():
                 if owner != plugin_id and other.has_component(kind, identity):
@@ -215,6 +224,11 @@ class PluginComponentBindings:
 
     def unregister(self, plugin_id: str, kind: str, *identity) -> bool:
         comp = registry._plugin_components.get(plugin_id)
+        if kind == "hook" and isinstance(identity[0], EventHandler):
+            hook = identity[0]
+            if comp is None or hook not in comp.hooks:
+                return False
+            identity = (hook.handler, hook.event_type)
         if kind == "api":
             identity = (identity[0].upper(), normalize_component_path(identity[1]))
         elif kind in {"page", "ws", "static"}:
