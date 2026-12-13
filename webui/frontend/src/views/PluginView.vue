@@ -733,7 +733,7 @@
         <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
         <template v-else>
           <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall(storeInstallTarget)">{{ $t('pluginStore.install') }}</button>
         </template>
       </template>
     </Modal>
@@ -878,6 +878,17 @@
                 <span v-if="selectedPlugin.author"><span class="sr-only">{{ $t('plugin.author') }}</span>{{ selectedPlugin.author }}</span>
               </div>
             </div>
+            <UiButton
+              v-if="detailsStoreItem && pluginDetailsRepo"
+              class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
+              :variant="detailsStoreItem.installed ? 'secondary' : 'primary'"
+              :disabled="detailsStoreItem.installed || installing || detailsInstalling"
+              @click="startStoreInstall(detailsStoreItem, false)"
+            >
+              <IconSpinner v-if="detailsInstalling" class="h-4 w-4 animate-spin" aria-hidden="true" />
+              <IconDownload v-else-if="!detailsStoreItem.installed" class="h-4 w-4" aria-hidden="true" />
+              {{ detailsInstalling ? $t('pluginStore.installing') : detailsStoreItem.installed ? $t('pluginStore.installed') : $t('pluginStore.install') }}
+            </UiButton>
           </div>
 
           <div v-if="pluginDetailsLinks.length" class="flex flex-wrap gap-2">
@@ -1236,6 +1247,11 @@ const pluginReadme = ref<string | null>(null)
 const pluginReadmeLoading = ref(false)
 const pluginReadmeRef = ref('HEAD')
 let pluginDetailsRequest = 0
+const detailsStoreItem = computed(() => {
+  const plugin = selectedPlugin.value
+  return plugin && 'installed' in plugin ? plugin : null
+})
+const detailsInstalling = computed(() => !!detailsStoreItem.value && pendingStoreInstall(detailsStoreItem.value))
 const pluginIconFailed = ref(false)
 const pluginDetailsIcon = computed(() => {
   const plugin = selectedPlugin.value
@@ -2578,9 +2594,9 @@ function handleStoreInstall(item: PluginStoreItem) {
   storeInstallVisible.value = true
 }
 
-async function startStoreInstall() {
-  const item = storeInstallTarget.value
-  if (!item?.repo || installing.value || storeInstallTaskId.value) return
+async function startStoreInstall(item: PluginStoreItem | null, trackInModal = true) {
+  if (!item?.repo || item.installed || installing.value || pendingStoreInstall(item)) return
+  if (trackInModal && storeInstallTaskId.value) return
   installing.value = true
   try {
     const response = await enqueueGithubInstall({
@@ -2590,7 +2606,9 @@ async function startStoreInstall() {
       commit_sha: item.commit_sha,
     })
     acceptPluginTasks([response.data])
-    storeInstallTaskId.value = response.data.task_id
+    if (trackInModal && storeInstallTarget.value === item && !storeInstallTaskId.value) {
+      storeInstallTaskId.value = response.data.task_id
+    }
     notify(t('plugin.task_queued'), 'success')
   } catch (e: any) {
     notify(e?.response?.data?.detail || t('pluginStore.install_failed'), 'error')
