@@ -733,7 +733,7 @@
         <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
         <template v-else>
           <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall(storeInstallTarget)">{{ $t('pluginStore.install') }}</button>
         </template>
       </template>
     </Modal>
@@ -855,60 +855,85 @@
     <!-- Plugin Details Dialog -->
     <Modal v-model="pluginDetailsVisible" content-class="max-w-4xl">
       <div v-if="selectedPlugin" class="modal-card rounded-lg shadow-xl w-full h-[90dvh] flex flex-col overflow-hidden">
-        <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
-          <div class="min-w-0 pr-4">
-            <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.details_title') }}</h3>
-            <p class="mt-1 text-sm text-theme-subtle break-words">
-              {{ localize(selectedPlugin, 'display_name', selectedPlugin.name || selectedPlugin.id) }}
-            </p>
-          </div>
+        <div class="flex items-center justify-between px-6 py-4 border-b border-divider">
+          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.details_title') }}</h3>
           <button type="button" class="flex-shrink-0 text-theme-faint text-theme-faint-hover" :aria-label="$t('plugin.close')" @click="pluginDetailsVisible = false">
             <IconClose class="w-6 h-6" />
           </button>
         </div>
-        <div class="px-6 py-5 flex-1 min-h-0 overflow-y-auto space-y-5">
+        <div class="px-6 py-5 flex-1 min-h-0 overflow-y-auto space-y-4 [overflow-wrap:anywhere]">
+          <div class="flex items-center gap-3">
+            <div class="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl">
+              <img v-if="pluginDetailsIcon && !pluginIconFailed" :src="pluginDetailsIcon" alt="" class="h-full w-full object-contain" @error="pluginIconFailed = true" />
+              <div v-else class="flex h-full w-full items-center justify-center bg-blue-50 text-status-info dark:bg-blue-900/30">
+                <IconPuzzle class="h-7 w-7" aria-hidden="true" />
+              </div>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h4 class="text-xl font-semibold text-theme-strong">
+                {{ localize(selectedPlugin, 'display_name', selectedPlugin.name || selectedPlugin.id) }}
+              </h4>
+              <div v-if="selectedPlugin.version || selectedPlugin.author" class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-theme-subtle">
+                <span v-if="selectedPlugin.version">v{{ selectedPlugin.version }}</span>
+                <span v-if="selectedPlugin.author"><span class="sr-only">{{ $t('plugin.author') }}</span>{{ selectedPlugin.author }}</span>
+              </div>
+            </div>
+            <UiButton
+              v-if="detailsStoreItem && pluginDetailsRepo"
+              class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
+              :variant="detailsStoreItem.installed ? 'secondary' : 'primary'"
+              :disabled="detailsStoreItem.installed || installing || detailsInstalling"
+              @click="startStoreInstall(detailsStoreItem, false)"
+            >
+              <IconSpinner v-if="detailsInstalling" class="h-4 w-4 animate-spin" aria-hidden="true" />
+              <IconDownload v-else-if="!detailsStoreItem.installed" class="h-4 w-4" aria-hidden="true" />
+              {{ detailsInstalling ? $t('pluginStore.installing') : detailsStoreItem.installed ? $t('pluginStore.installed') : $t('pluginStore.install') }}
+            </UiButton>
+          </div>
+
+          <div v-if="pluginDetailsLinks.length" class="flex flex-wrap gap-2">
+            <a
+              v-for="link in pluginDetailsLinks"
+              :key="link.label"
+              :href="link.href"
+              :title="link.href"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 rounded-lg bg-black/5 px-2.5 py-1 text-xs font-medium text-theme-subtle transition-colors hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+            >
+              {{ link.label }}
+              <IconExternalLink class="h-3 w-3" aria-hidden="true" />
+            </a>
+          </div>
+
           <p v-if="localize(selectedPlugin, 'description', selectedPlugin.description)" class="whitespace-pre-wrap text-sm leading-6 text-theme-supporting">
             {{ localize(selectedPlugin, 'description', selectedPlugin.description) }}
           </p>
           <p v-else class="text-sm text-theme-faint">{{ $t('plugin.no_description') }}</p>
 
-          <dl class="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 text-sm">
-            <div>
-              <dt class="text-theme-subtle">{{ $t('plugin.plugin_id') }}</dt>
-              <dd class="mt-1 font-mono break-all text-theme-high">{{ selectedPlugin.id }}</dd>
-            </div>
-            <div v-if="selectedPlugin.version">
-              <dt class="text-theme-subtle">{{ $t('plugin.version') }}</dt>
-              <dd class="mt-1 text-theme-high">v{{ selectedPlugin.version }}</dd>
-            </div>
-            <div v-if="selectedPlugin.author">
-              <dt class="text-theme-subtle">{{ $t('plugin.author') }}</dt>
-              <dd class="mt-1 text-theme-high">{{ selectedPlugin.author }}</dd>
-            </div>
-            <div v-if="pluginDetailsRepo">
-              <dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt>
-              <dd class="mt-1 break-all">
-                <a :href="pluginDetailsRepo" target="_blank" rel="noopener noreferrer" class="text-status-info hover:text-blue-700 dark:hover:text-status-info hover:underline">
-                  {{ pluginDetailsRepo }}
-                </a>
-              </dd>
-            </div>
-            <div v-if="'category' in selectedPlugin && selectedPlugin.category">
-              <dt class="text-theme-subtle">{{ $t('plugin.category') }}</dt>
-              <dd class="mt-1 text-theme-high">{{ storeCategoryName(selectedPlugin) }}</dd>
-            </div>
-            <div v-if="'core_version' in selectedPlugin && selectedPlugin.core_version">
-              <dt class="text-theme-subtle">{{ $t('plugin.core_version') }}</dt>
-              <dd class="mt-1 text-theme-high">{{ selectedPlugin.core_version }}</dd>
-            </div>
-          </dl>
-
-          <div v-if="selectedPlugin.tags?.length">
-            <p class="text-sm text-theme-subtle">{{ $t('plugin.tags') }}</p>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <span v-for="tag in selectedPlugin.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
-            </div>
-          </div>
+          <details class="text-sm text-theme-subtle">
+            <summary class="w-fit cursor-pointer text-theme-subtle-hover">{{ $t('plugin.more_info') }}</summary>
+            <dl class="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+              <div class="flex flex-wrap gap-x-2">
+                <dt>{{ $t('plugin.plugin_id') }}</dt>
+                <dd class="font-mono text-theme-high">{{ selectedPlugin.id }}</dd>
+              </div>
+              <div v-if="'category' in selectedPlugin && selectedPlugin.category" class="flex flex-wrap gap-x-2">
+                <dt>{{ $t('plugin.category') }}</dt>
+                <dd class="text-theme-high">{{ storeCategoryName(selectedPlugin) }}</dd>
+              </div>
+              <div v-if="'core_version' in selectedPlugin && selectedPlugin.core_version" class="flex flex-wrap gap-x-2">
+                <dt>{{ $t('plugin.core_version') }}</dt>
+                <dd class="text-theme-high">{{ selectedPlugin.core_version }}</dd>
+              </div>
+              <div v-if="selectedPlugin.tags?.length" class="flex w-full gap-2">
+                <dt class="shrink-0">{{ $t('plugin.tags') }}</dt>
+                <dd class="flex flex-wrap gap-1.5">
+                  <span v-for="tag in selectedPlugin.tags" :key="tag" class="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
+                </dd>
+              </div>
+            </dl>
+          </details>
 
           <div>
             <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-4 border-b border-divider" @keydown="onPluginDetailsTabKeydown">
@@ -1108,7 +1133,7 @@ import AlertHint from '@/components/common/AlertHint.vue'
 import PluginComments from '@/components/common/PluginComments.vue'
 import MarkdownPreview from '@/components/common/MarkdownPreview.vue'
 import SkillDetails from '@/components/common/SkillDetails.vue'
-import { fetchStoreReadme, getStoreReadmeRef } from '@/utils/pluginReadme'
+import { fetchStoreReadme, getStoreReadmeRef, parseGitHubRepoUrl } from '@/utils/pluginReadme'
 import PluginComponents from '@/components/common/PluginComponents.vue'
 import GitHubAccountButton from '@/components/common/GitHubAccountButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -1139,7 +1164,7 @@ import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
 import {
-  IconPuzzle, IconInfoCircle, IconServer, IconUpload, IconRefresh,
+  IconPuzzle, IconExternalLink, IconInfoCircle, IconServer, IconUpload, IconRefresh,
   IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash,
 } from '@/components/icons'
 import type { PluginComponent, PluginItem, McpServerItem, McpToolItem, PluginStoreSource, PluginStoreItem, PluginUpdateCheckItem, PluginTask, PluginUpdateQueueItem, ScopeEntry, ScopeResponse } from '@/types'
@@ -1222,6 +1247,17 @@ const pluginReadme = ref<string | null>(null)
 const pluginReadmeLoading = ref(false)
 const pluginReadmeRef = ref('HEAD')
 let pluginDetailsRequest = 0
+const detailsStoreItem = computed(() => {
+  const plugin = selectedPlugin.value
+  return plugin && 'installed' in plugin ? plugin : null
+})
+const detailsInstalling = computed(() => !!detailsStoreItem.value && pendingStoreInstall(detailsStoreItem.value))
+const pluginIconFailed = ref(false)
+const pluginDetailsIcon = computed(() => {
+  const plugin = selectedPlugin.value
+  return isDark.value ? plugin?.icon_dark || plugin?.icon : plugin?.icon
+})
+watch(pluginDetailsIcon, () => { pluginIconFailed.value = false })
 const pluginDetailsRepo = computed(() => {
   const repo = selectedPlugin.value?.repo
   if (!repo) return null
@@ -1231,6 +1267,24 @@ const pluginDetailsRepo = computed(() => {
   } catch {
     return null
   }
+})
+const pluginDetailsLinks = computed(() => {
+  const repo = pluginDetailsRepo.value
+  if (!repo) return []
+  const links = [{ label: t('plugin.source_code'), href: repo }]
+  const github = parseGitHubRepoUrl(repo)
+  const url = new URL(repo)
+  if (github) {
+    url.pathname = `/${github.owner}/${github.name}/issues`
+  } else {
+    const path = url.pathname.replace(/\/+$/, '').replace(/\.git$/, '')
+    if (path.split('/').filter(Boolean).length < 2) return links
+    url.pathname = path + (url.hostname === 'gitlab.com' ? '/-/issues' : '/issues')
+  }
+  url.search = ''
+  url.hash = ''
+  links.push({ label: t('plugin.feedback'), href: url.href })
+  return links
 })
 
 // Proxy strategy
@@ -1351,6 +1405,7 @@ async function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: type
   pluginComponents.value = []
   pluginComponentsError.value = false
   pluginComponentsLoading.value = false
+  pluginIconFailed.value = false
   selectedPlugin.value = plugin
   pluginDetailsVisible.value = true
   pluginReadme.value = null
@@ -2539,9 +2594,9 @@ function handleStoreInstall(item: PluginStoreItem) {
   storeInstallVisible.value = true
 }
 
-async function startStoreInstall() {
-  const item = storeInstallTarget.value
-  if (!item?.repo || installing.value || storeInstallTaskId.value) return
+async function startStoreInstall(item: PluginStoreItem | null, trackInModal = true) {
+  if (!item?.repo || item.installed || installing.value || pendingStoreInstall(item)) return
+  if (trackInModal && storeInstallTaskId.value) return
   installing.value = true
   try {
     const response = await enqueueGithubInstall({
@@ -2551,7 +2606,9 @@ async function startStoreInstall() {
       commit_sha: item.commit_sha,
     })
     acceptPluginTasks([response.data])
-    storeInstallTaskId.value = response.data.task_id
+    if (trackInModal && storeInstallTarget.value === item && !storeInstallTaskId.value) {
+      storeInstallTaskId.value = response.data.task_id
+    }
     notify(t('plugin.task_queued'), 'success')
   } catch (e: any) {
     notify(e?.response?.data?.detail || t('pluginStore.install_failed'), 'error')
