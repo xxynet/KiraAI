@@ -1389,6 +1389,7 @@ async function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: type
   pluginComponents.value = []
   pluginComponentsError.value = false
   pluginComponentsLoading.value = false
+  pluginIconFailed.value = false
   selectedPlugin.value = plugin
   pluginDetailsVisible.value = true
   pluginReadme.value = null
