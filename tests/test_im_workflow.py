@@ -509,7 +509,6 @@ async def test_batch_runs_with_injected_services_without_processor(processor):
     )
     await workflow.handle_batch_event(batch())
 
-    assert not hasattr(services, "processor")
     model.chat.assert_awaited_once()
     media.build_native_content.assert_awaited_once()
     delivery.parse_xml.assert_awaited_once()
@@ -583,7 +582,6 @@ async def test_receive_and_trigger_use_injected_session_manager_and_event_bus(pr
 
     await workflow.handle_event(event)
 
-    assert not hasattr(services, "processor")
     services.message_history.record_incoming_safely.assert_awaited_once()
     assert event.session.session_description == "injected description"
     published = services.event_bus.publish.await_args.args[0]

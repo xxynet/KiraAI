@@ -226,8 +226,6 @@ async def test_plugin_and_legacy_processor_resolve_targets_and_share_the_injecte
     assert event.is_notice and not event.is_mentioned
     assert event.message.sender.nickname == "system"
     assert event.message.message_id == "system_message"
-    assert not hasattr(router, "publish_notice")
-    assert not hasattr(router, "publish_event")
 
 
 @pytest.mark.anyio

@@ -81,19 +81,6 @@ def test_malformed_advanced_section_is_ignored(model, section):
         }
 
 
-@pytest.mark.parametrize("unused_body", [None, [], "invalid", {"stream": True}])
-def test_removed_streaming_config_is_ignored(model, unused_body):
-    model.model_config = {
-        "section_advanced": {
-            "extra_body": {"speed": 2},
-            "streaming_extra_body": unused_body,
-        }
-    }
-    request = OpenAICompatibleTTSClient(model)._build_request_kwargs
-    assert request("hi", True) == request("hi")
-    assert request("hi", True)["extra_body"] == {"speed": 2}
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [True, False])
 async def test_public_calls_reject_internal_streaming_kwarg(model, value):

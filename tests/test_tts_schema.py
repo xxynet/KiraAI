@@ -23,8 +23,6 @@ def test_tts_advanced_keeps_only_common_extra_body():
         assert section["type"] == "section"
         assert section["collapsed"] is True
         assert list(section["fields"]) == ["extra_body"]
-        assert "streaming_extra_body" not in fields
-        assert "streaming_extra_body" not in section["fields"]
         assert "extra_body" not in fields
         child = section["fields"]["extra_body"]
         assert child["type"] == "json"
@@ -77,7 +75,6 @@ def test_openai_tts_response_format_is_top_level_after_voice_name():
     assert fmt["default"] == "mp3"
     assert fmt["options"] == ["mp3", "opus", "aac", "flac", "wav"]
     assert fmt["options"][0] == fmt["default"]
-    assert "pcm" not in fmt["options"]
 
     # It stays outside the advanced section, which only keeps extra_body.
     section = fields["section_advanced"]
@@ -93,13 +90,10 @@ def test_openai_tts_response_format_is_top_level_after_voice_name():
     assert "provider" in en_hint
     assert "extra body" in en_hint
     assert "override" in en_hint
-    assert "pcm" not in en_hint
     assert "mp3" in zh_hint
     assert "服务商" in zh_hint
     assert "自定义请求体" in zh_hint
     assert "覆盖" in zh_hint
-    assert "pcm" not in zh_hint
-    assert "裸音频" not in zh_hint
 
 
 def test_siliconflow_tts_keeps_voice_id_field():

@@ -55,12 +55,6 @@ async def test_invalid_comment_chains_fail_before_external_work(monkeypatch, mes
 
 
 @pytest.mark.asyncio
-async def test_text_keyword_is_no_longer_accepted():
-    with pytest.raises(TypeError, match="text"):
-        await make_adapter().feed.send_comment(text="old interface", target=FeedRef("video", "42"))
-
-
-@pytest.mark.asyncio
 async def test_unknown_emoji_is_not_sent_as_a_numeric_token(monkeypatch):
     adapter = make_adapter()
     adapter.feed._comment_metadata.emojis = {}

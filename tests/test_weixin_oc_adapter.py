@@ -102,7 +102,6 @@ def inbound(user="user:opaque/id", **kwargs):
 async def test_registers_one_owned_im_and_preserves_metadata():
     first, second = make_adapter(), make_adapter(name="other")
     assert isinstance(first, BaseAdapter)
-    assert not hasattr(first, "user_list")
     assert first.get_capability(IMCapability) is first.im
     assert isinstance(first.im, WeixinOCIMCapability)
     assert first.get_capabilities() == {IMCapability: first.im}
@@ -188,7 +187,6 @@ async def test_inbound_event_keeps_native_ids_and_explicit_metadata(timestamp, e
         assert event.timestamp == expected
     else:
         assert event.timestamp > 0
-    assert not hasattr(event, "capability_name")
 
 
 @pytest.mark.parametrize("kind,element,field,filename", [

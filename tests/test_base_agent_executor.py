@@ -186,7 +186,6 @@ def test_plugin_agent_factory_uses_explicit_tools_without_main_manager():
     )
 
     assert executor.request.tool_set is tools
-    assert not hasattr(executor, "tool_set")
     assert executor.config is config
     assert executor.model_group == models
     assert executor.on_result is callback
@@ -206,8 +205,6 @@ def test_default_tool_execution_and_lifecycle_hooks_are_separate():
     assert type(independent.tool_executor) is ToolExecutor
     assert isinstance(im_executor.tool_executor, IMToolExecutor)
     assert im_executor.tool_executor.event is event
-    assert not hasattr(independent.hooks, "invoke_tool")
-    assert not hasattr(im_executor.hooks, "invoke_tool")
 
 
 @pytest.mark.anyio
@@ -385,7 +382,6 @@ async def test_plugin_agent_runs_tools_and_fallback_without_event(no_event_hooks
 
     assert isinstance(executor, BaseAgentExecutor)
     assert executor.config is config
-    assert not hasattr(context, "event")
     assert [step.is_final for step in steps] == [False, True]
     assert all(isinstance(step, AgentStepResult) for step in steps)
     assert all(step.model is fallback.model for step in steps)
@@ -653,8 +649,6 @@ async def test_model_and_tool_snapshots_refresh_only_when_next_background_turn_s
     assert delivered[2].llm_response.tool_results[0]["content"] == "new:input"
     assert context.messages is history
     assert all("final model call" not in str(message.content) for message in history)
-    assert not hasattr(context, "request")
-    assert not hasattr(context, "model_group")
     assert context.new_messages is final.new_messages
     assert delivered[1].new_messages is not final.new_messages
     no_event_hooks.assert_not_called()

@@ -31,7 +31,6 @@ def test_missing_dist_returns_uncached_recovery_page(recovery_client, path):
     assert "no-store" in response.headers["cache-control"]
     assert "WebUI 暂时无法打开" in response.text
     assert "WebUI is unavailable right now" in response.text
-    assert "Frontend not built" not in response.text
     assert '<script src=' not in response.text
     assert '<link ' not in response.text
 

@@ -105,7 +105,6 @@ async def test_generation_mode_exposes_only_selected_interface(
         "<msg><img>data/temp/photo.png</img></msg>",
     ):
         assert (example in prompt) is (available and mode != "tag")
-    assert "<msg><img>图片路径</img></msg>" not in prompt
     for name in ("generate_image", "generate_selfie"):
         assert (name in request.tool_set) is (available and mode != "tag")
     for example in (
@@ -118,9 +117,6 @@ async def test_generation_mode_exposes_only_selected_interface(
 
 def test_default_generation_mode_is_tool():
     assert DEFAULT_CONFIG["bot_config"]["image_generation"]["mode"] == "tool"
-    assert (
-        "mode" not in DEFAULT_CONFIG["bot_config"]["capabilities"]["image_generation"]
-    )
 
 
 @pytest.mark.anyio

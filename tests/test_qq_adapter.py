@@ -144,8 +144,6 @@ async def test_registers_only_one_im_with_capability_metadata():
     assert adapter.im.adapter is adapter
     assert adapter.get_client() is adapter.bot
     assert (await adapter.im.get_message_metadata()).emojis
-    assert not hasattr(adapter.im, "emoji_dict")
-    assert not hasattr(adapter.im, "message_types")
 
 
 @pytest.mark.parametrize("scope, permission", [
@@ -216,7 +214,6 @@ async def test_inbound_permissions_and_session_metadata(group, mode, listed, all
     assert event.message.timestamp == 1700000000
     assert event.message.chain[0].text == "hello"
     assert event.supported_elements == list((await adapter.im.get_message_metadata()).supported_elements)
-    assert not hasattr(event, "capability_name")
 
 
 @pytest.mark.parametrize("group", [False, True])

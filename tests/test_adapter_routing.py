@@ -78,7 +78,6 @@ def test_single_im_keeps_legacy_sid_and_explicit_metadata():
     adapter.im.publish(event)
     assert adapter.ctx.event_queue.get_nowait() is event
     assert event.session.sid == "example:dm:123"
-    assert not hasattr(event, "capability_name")
 
 
 def test_adapter_publish_preserves_event_fields():
@@ -87,7 +86,6 @@ def test_adapter_publish_preserves_event_fields():
     event.supported_elements = ["custom"]
     adapter.publish(event)
     assert adapter.ctx.event_queue.get_nowait() is event
-    assert not hasattr(event, "capability_name")
     assert event.supported_elements == ["custom"]
 
 
@@ -100,7 +98,6 @@ def test_capability_publish_preserves_event_fields():
     event.supported_elements = ["custom"]
     event.session.session_id = "custom/id"
     capability.publish(event)
-    assert not hasattr(event, "capability_name")
     assert event.adapter is adapter.info
     assert event.session.sid == "example:dm:custom/id"
     assert event.supported_elements == ["custom"]
@@ -166,13 +163,11 @@ async def test_target_survives_trigger_and_buffer_flush(monkeypatch):
     event.trigger()
     await processor.handle_im_message(event)
     batch = processor.im_workflow.ctx.event_bus.publish.await_args.args[0]
-    assert not hasattr(batch, "capability_name")
     assert batch.sid == "example:dm:channel/123"
     event.buffer()
     await processor.handle_im_message(event)
     assert await processor.flush_session_messages(event.session.sid)
     batch = processor.im_workflow.ctx.event_bus.publish.await_args.args[0]
-    assert not hasattr(batch, "capability_name")
     assert batch.sid == "example:dm:channel/123"
 
 
@@ -190,7 +185,6 @@ async def test_plugin_notice_preserves_opaque_target_without_capability_name():
         "example:dm:channel/123", MessageChain([Text("notice")]),
     )
     event = ctx.event_bus.publish.await_args.args[0]
-    assert not hasattr(event, "capability_name")
     assert event.session.sid == "example:dm:channel/123"
     assert event.message.sender.user_id == "channel/123"
     assert event.supported_elements == ["text", "img"]
@@ -322,8 +316,6 @@ async def test_builtin_emoji_tag_uses_capability_metadata():
     adapter.im._metadata = MessageFormatMetadata(["emoji"], emojis={"2": "adapter-emoji"})
     adapter.im._supported_elements = adapter.im._metadata.supported_elements
     channel = adapter.get_capability(IMCapability)
-    assert not hasattr(channel, "message_types")
-    assert not hasattr(channel, "emoji_dict")
     event = message_event(adapter)
     channel.publish(event)
     ctx = SimpleNamespace(

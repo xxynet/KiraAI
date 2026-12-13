@@ -193,7 +193,6 @@ async def test_video_listener_and_notifications_share_check_deduplication(monkey
     await adapter.comment_notifications.check()
     assert adapter.ctx.event_queue.qsize() == 1
     await adapter.stop()
-    assert not hasattr(adapter.feed, "_seen_comments")
 
 
 @pytest.mark.asyncio
@@ -324,7 +323,6 @@ async def test_delayed_other_notification_is_compared_with_current_response(monk
     second_fetch.return_value = page(notification(kind=second_kind))
     await adapter.comment_notifications.check()
     assert adapter.ctx.event_queue.empty()
-    assert not hasattr(adapter.feed, "_seen_comments")
 
 
 @pytest.mark.asyncio

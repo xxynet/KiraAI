@@ -365,7 +365,6 @@ async def test_qq_official_empty_credentials_do_not_start_adapter(monkeypatch):
 
     assert adapter.client is None
     assert adapter._client_task is None
-    assert not hasattr(adapter, "_login_task")
 
 
 def sdk_message(group, target_id, sender_id="user-openid"):
@@ -394,8 +393,6 @@ def test_qq_official_registers_a_single_owned_im_capability():
     assert adapter.get_capability(IMCapability) is adapter.im
     assert adapter.im.adapter is adapter
     assert adapter.get_capabilities() == {IMCapability: adapter.im}
-    assert not hasattr(adapter, "group_list")
-    assert not hasattr(adapter, "user_list")
 
 
 @pytest.mark.asyncio

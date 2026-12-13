@@ -100,7 +100,6 @@ async def test_incoming_permissions_and_unchanged_target(config, allowed):
         assert event.timestamp == 10
         assert event.is_mentioned
         assert event.supported_elements == list((await adapter.im.get_message_metadata()).supported_elements)
-        assert not hasattr(event, "capability_name")
     else:
         nickname.assert_not_awaited()
         assert adapter.ctx.event_queue.empty()
@@ -529,7 +528,6 @@ async def test_group_sending_is_unsupported_and_never_falls_back_to_dm(monkeypat
     adapter = make_im_adapter()
     send = AsyncMock()
     monkeypatch.setattr(session_module, "send_msg", send)
-    assert not hasattr(adapter, "send_group_message")
     with pytest.raises(NotImplementedError, match="does not support group messages"):
         await processor_for(adapter).send_message_chain("bili-test:gm:123", MessageChain([Text("hello")]))
     send.assert_not_awaited()

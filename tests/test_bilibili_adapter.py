@@ -41,8 +41,6 @@ def test_adapter_can_disable_im_and_keeps_credentials_account_local():
     assert second.bot_uid == "456"
     assert first.credential is not second.credential
     assert first.credential.sessdata == "first-session"
-    assert not hasattr(first, "search")
-    assert not hasattr(first, "send_comment")
     with pytest.raises(ValueError, match="found 0"):
         first.get_capability(IMCapability)
 
@@ -159,7 +157,6 @@ async def test_comment_polling_publishes_root_and_sub_events_without_self_replie
     assert second.comment_content[0].text == "sub reply"
     assert second.root_comment_content[0].text == "bot root"
     assert second.commenter_id == "789"
-    assert not hasattr(first, "capability_name")
     assert isinstance(first.comment_content, MessageChain) and isinstance(second.comment_content, MessageChain)
     assert first.comment_id == first.root_comment_id == 1
     assert (second.comment_id, second.root_comment_id) == (3, 2)

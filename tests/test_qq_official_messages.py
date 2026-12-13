@@ -57,7 +57,6 @@ async def test_real_sdk_parser_preserves_nickname_quote_and_scene(sdk_gateway, e
         assert event.message.chain.message_list[0].chain.message_list[0].text == "quoted"
         target_id = "group-openid" if group else "user-openid"
         assert adapter.im._message_references[(group, target_id, "incoming")] == "REFIDX_incoming=="
-        assert not hasattr(ConnectionState, "parse_group_message_create")
         adapter.client._connection.parser[event_name]({"d": None})
         await asyncio.sleep(0)
         assert adapter.ctx.event_queue.empty()

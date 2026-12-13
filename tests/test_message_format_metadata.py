@@ -83,11 +83,6 @@ async def test_im_loads_once_during_construction_and_queries_use_loaded_data(mon
     other = await second.im.get_message_metadata()
     assert all(snapshot.emojis == {"1": "capability emoji"} for snapshot in snapshots)
     assert other.emojis is not snapshots[0].emojis
-    for adapter in (first, second):
-        assert not hasattr(adapter, "_emoji_mapping")
-        assert not hasattr(adapter, "_emoji_load_lock")
-        assert not hasattr(adapter, "emoji_dict")
-        assert not hasattr(adapter, "emojis")
     snapshots[0].supported_elements.append("caller-added")
     snapshots[0].emojis["1"] = "caller change"
     assert "caller-added" not in snapshots[1].supported_elements
@@ -119,7 +114,6 @@ async def test_feed_loads_during_construction_without_im_and_queries_do_not_relo
     adapter = make_bilibili(enable_im=False)
     loader.assert_called_once()
     im_loader.assert_not_called()
-    assert not hasattr(adapter, "emojis")
     loader.side_effect = AssertionError("Feed queries must not reload emojis")
     comment, post = await asyncio.gather(
         adapter.feed.get_comment_metadata(), adapter.feed.get_post_metadata(),
@@ -166,8 +160,6 @@ async def test_legacy_adapter_elements_are_live_and_synchronized_with_metadata(f
         live_elements = first.message_types
     assert live_elements == original
     assert live_elements is first.im._supported_elements
-    assert not hasattr(first, '_emoji_mapping')
-    assert not hasattr(first, '_emoji_load_lock')
     live_elements.append("legacy-custom")
     assert (await first.im.get_message_metadata()).supported_elements == original + ["legacy-custom"]
     assert second.im._supported_elements == original

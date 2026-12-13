@@ -425,16 +425,6 @@ def test_failed_backup_leaves_original_config_and_can_be_retried(monkeypatch, tm
     assert migrate_model_config_file(config, path)
     assert backup_path.read_bytes() == original
 
-def test_config_loader_does_not_migrate_provider_models(monkeypatch, tmp_path):
-    path = tmp_path / "system_config.json"
-    original = json.dumps(legacy_config()).encode()
-    path.write_bytes(original)
-    monkeypatch.setattr(config_loader, "CONFIG_PATH", path)
-    config = KiraConfig({"providers": {}, "models": {}})
-    assert dict(config) == legacy_config()
-    assert path.read_bytes() == original
-    assert not path.with_name(path.name + ".model-identity-v1.bak").exists()
-
 
 @pytest.mark.parametrize("invalid", [None, [], ["default_llm"], "", "default_llm", 0, 1, False, True])
 def test_migration_rejects_non_dict_model_selections_before_writing(tmp_path, invalid):

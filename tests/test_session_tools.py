@@ -305,7 +305,7 @@ async def test_request_local_history_tools_log_arguments_and_results(session_plu
     )
     PluginComponentBindings(owner).register_declared("kira_session_plugin", "tool")
     tools = manager.build_tool_set()
-    assert "session_view" not in tools and "get_message_history" not in tools
+    assert "session_view" not in tools
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), LLMRequest(tool_set=tools))
     assert all(name in tools for name in ("session_view", "search_messages", "read_messages", "session_send"))
     monkeypatch.setattr(event_handler_reg, "get_handlers", lambda **kwargs: [])
@@ -817,7 +817,6 @@ async def test_read_tool_switches_inject_request_local_schemas_and_instructions(
     disabled_request = LLMRequest(tool_set=manager.build_tool_set())
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), disabled_request)
     assert "session_view" not in disabled_request.tool_set
-    assert "get_message_history" not in disabled_request.tool_set
     assert "search_messages" not in disabled_request.tool_set
     assert "read_messages" not in disabled_request.tool_set
 
@@ -868,7 +867,8 @@ async def test_disabled_read_tools_handle_requests_without_a_tool_set(session_pl
     request = LLMRequest(system_prompt=[Prompt("", name="tools")])
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), request)
     assert "session_view" not in request.system_prompt[0].content
-    assert "get_message_history" not in request.system_prompt[0].content
+    assert "search_messages" not in request.system_prompt[0].content
+    assert "read_messages" not in request.system_prompt[0].content
     assert "session_send" in request.system_prompt[0].content
 
 

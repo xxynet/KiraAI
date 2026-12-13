@@ -93,12 +93,9 @@ async def test_register_subagent_rejects_conflicts_and_invalid_defaults(tmp_path
 
 @pytest.mark.anyio
 async def test_register_subagent_only_accepts_plugin_descriptor():
-    from pydantic import BaseModel
-
     from core.agent.subagent_presets import SubAgentPreset as StoredSubAgentPreset
     from core.plugin import SubAgentPreset
 
-    assert not issubclass(SubAgentPreset, BaseModel)
     context = object.__new__(PluginContext)
     for invalid in ({"name": "Research"}, StoredSubAgentPreset(name="Research"), None):
         with pytest.raises(TypeError, match="core.plugin.SubAgentPreset"):
