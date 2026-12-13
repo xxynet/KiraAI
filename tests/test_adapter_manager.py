@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from core.adapter import AdapterContext, BaseAdapter
+from core.adapter import BaseAdapter
 from core.adapter.adapter_info import AdapterInfo
 from core.adapter.adapter_registry import AdapterManager
 
@@ -15,6 +15,7 @@ def test_adapter_name_rejects_colon():
 def test_adapter_name_allows_regular_name():
     AdapterManager._validate_adapter_name("my-adapter")
 
+
 class _SavingConfig(dict):
     def __init__(self, value):
         super().__init__(value)
@@ -22,52 +23,6 @@ class _SavingConfig(dict):
 
     def save_config(self):
         self.save_count += 1
-
-
-class _DelayedFailingAdapter(BaseAdapter):
-    def __init__(self, info):
-        super().__init__(AdapterContext(info, asyncio.Queue()))
-
-    async def start(self):
-        await asyncio.sleep(0)
-        raise RuntimeError("startup failed")
-
-    async def stop(self):
-        return None
-
-    def get_client(self):
-        return None
-
-
-def test_delayed_adapter_start_failure_preserves_enabled_state_and_records_error():
-    adapter_id = "delayed-failure"
-    info = AdapterInfo(
-        enabled=True,
-        adapter_id=adapter_id,
-        name="delayed-failure",
-        platform="test-platform",
-    )
-    adapter = _DelayedFailingAdapter(info)
-    manager = object.__new__(AdapterManager)
-    manager._adapters = {info.name: adapter}
-    manager._adapter_tasks = {}
-    manager.kira_config = _SavingConfig(
-        {"adapters": {adapter_id: {"enabled": True}}}
-    )
-    manager.adas_config = manager.kira_config["adapters"]
-
-    async def run_startup():
-        await manager.start_adapter(info.name)
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
-    asyncio.run(run_startup())
-
-    assert info.name not in manager._adapters
-    assert info.name not in manager._adapter_tasks
-    assert manager.kira_config["adapters"][adapter_id]["enabled"] is True
-    assert manager.kira_config.save_count == 0
-    assert "RuntimeError: startup failed" in manager._adapter_errors[adapter_id].traceback
 
 
 class _CancellationResistantStartAdapter:

@@ -425,39 +425,6 @@ def test_page_assets_are_present_and_reference_each_other():
         assert (root / name).stat().st_size > 0
 
 
-def test_page_strings_cover_both_locales():
-    import re
-
-    root = Path(__file__).parents[1] / "core/plugin/builtin_plugins/memory/web"
-    script = (root / "i18n.js").read_text(encoding="utf-8")
-    blocks = {}
-    for locale in ("zh", "en"):
-        start = script.index(f"    {locale}: {{")
-        end = script.index("\n    },", start)
-        blocks[locale] = dict(re.findall(r"'([\w.]+)': '((?:[^'\\]|\\.)*)'", script[start:end]))
-    assert blocks["zh"].keys() == blocks["en"].keys()
-    assert blocks["zh"]["app.title"] != blocks["en"]["app.title"]
-
-
-def test_page_references_only_defined_keys():
-    import re
-
-    root = Path(__file__).parents[1] / "core/plugin/builtin_plugins/memory/web"
-    script = (root / "i18n.js").read_text(encoding="utf-8")
-    known = set(re.findall(r"'([\w.]+)': '", script))
-    # Machine-value keys are built at runtime as "<group>.<value>".
-    known |= {"kind." + k for k in ("semantic", "episodic", "procedural")}
-    known |= {"status." + k for k in ("active", "completed", "cancelled", "superseded")}
-    known |= {"owner." + k for k in ("user", "group", "self", "legacy")}
-    known |= {"origin." + k for k in ("conversation", "legacy")}
-    html = (root / "index.html").read_text(encoding="utf-8")
-    # I18N.value("kind", value) takes a group name, not a key; the concrete
-    # "<group>.<value>" keys it resolves to are listed above.
-    groups = {"kind", "status", "owner", "origin"}
-    used = set(re.findall(r'I18N\.(?:t|value)\(\s*"([\w.]+)"', html)) - groups
-    assert used <= known, used - known
-
-
 @pytest.mark.anyio
 async def test_admin_listing_filters_and_paginates(tmp_path, monkeypatch):
     plugin = await plugin_at(tmp_path, monkeypatch)

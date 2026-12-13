@@ -14,7 +14,6 @@ from core.logging_manager import (
     GetLoggerFilter,
     LogCacheManager,
     LogQueueHandler,
-    _created_by_get_logger,
     _get_shared_file_handler,
     get_logger,
     logger_color_mapping,
@@ -259,13 +258,6 @@ class TestGetLogger:
 
         assert logger_color_mapping["test_c"] == "orange"
 
-    def test_registers_in_created_set(self):
-        with patch("core.logging_manager._get_shared_file_handler") as mock_fh:
-            mock_fh.return_value = MagicMock(spec=RotatingFileHandler)
-            get_logger("test_d", "blue")
-
-        assert "test_d" in _created_by_get_logger
-
     def test_propagate_is_false(self):
         with patch("core.logging_manager._get_shared_file_handler") as mock_fh:
             mock_fh.return_value = MagicMock(spec=RotatingFileHandler)
@@ -285,14 +277,7 @@ class TestGetLogger:
         assert isinstance(handlers[0], logging.StreamHandler)
         assert isinstance(handlers[1], MagicMock)  # shared fh mock
         assert isinstance(handlers[2], LogQueueHandler)
-
-    def test_queue_handler_level_is_debug(self):
-        with patch("core.logging_manager._get_shared_file_handler") as mock_fh:
-            mock_fh.return_value = MagicMock(spec=RotatingFileHandler)
-            logger = get_logger("test_f", "blue")
-
-        qh = logger.handlers[2]
-        assert qh.level == logging.DEBUG
+        assert handlers[2].level == logging.DEBUG
 
 
 # ── setup_logging ────────────────────────────────────────────────

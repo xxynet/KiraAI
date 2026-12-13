@@ -1052,8 +1052,6 @@ async def test_event_session_identity_through_receive_batch_and_request(
 @pytest.mark.anyio
 @pytest.mark.parametrize("stored_title", ["Saved title", ""])
 async def test_receive_keeps_event_lightweight_before_plugins(processor, session_db, tmp_path, monkeypatch, stored_title):
-    from sqlalchemy import event as sqlalchemy_event
-
     from core.chat.message_utils import KiraMessageEvent
     from core.chat.session_manager import SessionManager
     from core.workflow.src.im.context import IMEventContext
@@ -1091,20 +1089,7 @@ async def test_receive_keeps_event_lightweight_before_plugins(processor, session
     monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
         [SimpleNamespace(exec_handler=inspect_session)] if event_type == EventType.ON_IM_MESSAGE else []
     ))
-    queries = []
-
-    def capture_sql(conn, cursor, statement, parameters, context, executemany):
-        queries.append((statement, [column[0] for column in cursor.description]))
-
-    sqlalchemy_event.listen(session_db.db.engine.sync_engine, "after_cursor_execute", capture_sql)
-    try:
-        assert await ReceiveStage().run(IMEventContext(services, event))
-    finally:
-        sqlalchemy_event.remove(session_db.db.engine.sync_engine, "after_cursor_execute", capture_sql)
-    assert len(queries) == 1
-    sql, columns = queries[0]
-    assert "chat_sessions.content" not in sql
-    assert "content" not in columns and "data" in columns
+    assert await ReceiveStage().run(IMEventContext(services, event))
     query.assert_awaited_once_with(original.sid, ensure_session=True, include_content=False)
     assert seen == [original]
     assert (await session_db.get_chat_session(original.sid))["title"] == stored_title

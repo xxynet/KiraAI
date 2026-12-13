@@ -70,8 +70,8 @@ def test_streaming_body_precedence_and_isolation(model):
     assert request("hi", extra_body=None)["extra_body"] is None
 
 
-@pytest.mark.parametrize("section", [None, [], "invalid"])
-def test_malformed_advanced_section_is_ignored(model, section):
+@pytest.mark.parametrize("section", [None, [], "invalid", {"extra_body": {}}])
+def test_malformed_or_empty_advanced_section_is_ignored(model, section):
     model.model_config = {"section_advanced": section}
     request = OpenAICompatibleTTSClient(model)._build_request_kwargs
     for streaming in (False, True):

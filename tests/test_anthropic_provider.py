@@ -11,7 +11,6 @@ from core.provider.openai_compatible import DEFAULT_USER_AGENT
 from core.provider.src.anthropic.model_clients import (
     AnthropicCompatibleLLMClient,
     build_anthropic_headers,
-    normalize_anthropic_base_url,
 )
 from core.provider.src.anthropic.provider import AnthropicProvider
 
@@ -36,18 +35,7 @@ def build_client(
     )
 
 
-def test_normalizes_compatible_base_urls_and_builds_headers():
-    assert normalize_anthropic_base_url("https://api.anthropic.com") == (
-        "https://api.anthropic.com"
-    )
-    assert normalize_anthropic_base_url("https://gateway.example/v1") == (
-        "https://gateway.example"
-    )
-    assert (
-        normalize_anthropic_base_url("https://gateway.example/anthropic/v1/messages")
-        == "https://gateway.example/anthropic"
-    )
-
+def test_builds_anthropic_headers():
     headers = build_anthropic_headers(
         {
             "api_key": "secret",

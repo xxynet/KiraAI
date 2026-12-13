@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import inspect
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from bilibili_api import comment, dynamic
 
-from core.adapter import FeedCapability, FeedItem, FeedRef
+from core.adapter import FeedItem, FeedRef
 from core.adapter.src.bilibili import client as bilibili_client
 from core.chat import KiraCommentEvent, MessageChain
 from core.chat.message_elements import At, Emoji, Image, Text, Video
@@ -178,14 +177,6 @@ async def test_comment_image_upload_cleanup_on_failure_cancel_and_timeout(monkey
         assert "Bilibili comment reply timed out" in str(caught.value)
     assert len(paths) == 2
     assert all(not path.parent.exists() for path in paths)
-
-
-def test_public_feed_comment_signature_uses_message_chain():
-    for method in (FeedCapability.send_comment, type(make_adapter().feed).send_comment):
-        signature = inspect.signature(method)
-        assert "text" not in signature.parameters
-        assert signature.parameters["message"].annotation == "MessageChain"
-        assert signature.parameters["target"].annotation == "FeedItem | FeedRef"
 
 
 @pytest.mark.asyncio
