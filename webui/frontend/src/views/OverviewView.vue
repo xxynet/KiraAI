@@ -72,21 +72,6 @@
       </div>
     </div>
 
-    <!-- Cache Hit Rate Chart -->
-    <div class="glass-card rounded-lg p-6 mb-6">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-semibold text-theme-strong">{{ $t('overview.cache_hit_title') }}</h3>
-        <div class="text-sm text-theme-supporting">
-          {{ $t('overview.cache_hit_avg') }}:
-          <span class="text-theme-high font-semibold">{{ cacheHitAvgLabel }}</span>
-        </div>
-      </div>
-      <div v-if="hasCacheHitData" ref="cacheChartRef" class="w-full" style="height: 300px"></div>
-      <div v-else class="flex items-center justify-center text-theme-supporting text-sm" style="height: 300px">
-        {{ $t('overview.cache_hit_empty') }}
-      </div>
-    </div>
-
     <!-- LLM Stats -->
     <div class="glass-card rounded-lg p-6 mb-6">
       <h3 class="text-lg font-semibold text-theme-strong mb-4">{{ $t('overview.llm_title') }}</h3>
@@ -118,6 +103,21 @@
           <p class="text-xs text-theme-subtle mb-1">{{ $t('overview.llm_tokens') }}</p>
           <div ref="tokenChartRef" class="w-full" style="height: 200px"></div>
         </div>
+      </div>
+    </div>
+
+    <!-- Cache Hit Rate Chart -->
+    <div class="glass-card rounded-lg p-6 mb-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-semibold text-theme-strong">{{ $t('overview.cache_hit_title') }}</h3>
+        <div class="text-sm text-theme-supporting">
+          {{ $t('overview.cache_hit_avg') }}:
+          <span class="text-theme-high font-semibold">{{ cacheHitAvgLabel }}</span>
+        </div>
+      </div>
+      <div v-if="hasCacheHitData" ref="cacheChartRef" class="w-full" style="height: 300px"></div>
+      <div v-else class="flex items-center justify-center text-theme-supporting text-sm" style="height: 300px">
+        {{ $t('overview.cache_hit_empty') }}
       </div>
     </div>
 
