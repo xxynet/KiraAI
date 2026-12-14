@@ -19,7 +19,7 @@ Version is defined in `core/config/default.py`.
 python main.py                    # Run the application
 python main.py --env dev          # Dev mode (enables API docs + access logs)
 python -m pytest tests/ -v        # Run all tests
-python -m pytest tests/test_config_loader.py -v  # Run a single test file
+python -m pytest tests/core/test_config_loader.py -v  # Run a single test file
 ruff format --check .             # Check Python code formatting
 ruff check .                      # Run Ruff linter
 ```
