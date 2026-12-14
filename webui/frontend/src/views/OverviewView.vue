@@ -596,8 +596,13 @@ const cacheSeriesColors = [
 // leaving the 24-hour window must not repaint the remaining series.
 const cacheSeriesColorByModel = new Map<string, string>()
 
-function buildCacheHitOption(dark: boolean) {
+function buildCacheHitOption(dark: boolean, width: number) {
   const tok = themeTokens(dark)
+  const grid = { left: 55, right: 30, top: 40, bottom: 30 }
+  // Category ticks sit at the center of each band. Canvas expands relative
+  // gradients by the stroke bounds, so anchor the mask in chart pixels.
+  const band = (width - grid.left - grid.right) / cacheHours.value.length
+  const sampleX = (index: number) => grid.left + (index + 0.5) * band
   const series = cacheHitSeries.value
   const single = series.length === 1
   for (const model of series.map(s => s.model).sort()) {
@@ -610,6 +615,10 @@ function buildCacheHitOption(dark: boolean) {
 
   const legend = {
     type: 'scroll',
+    data: series.map(s => ({
+      name: s.label,
+      lineStyle: { color: cacheSeriesColorByModel.get(s.model) },
+    })),
     top: 0,
     left: 'center',
     textStyle: { color: tok.legendText, fontSize: 11 },
@@ -631,8 +640,26 @@ function buildCacheHitOption(dark: boolean) {
     return rows.filter(Boolean).join('<br/>') || t('overview.cache_hit_no_data')
   }
 
-  const chartSeries = series.map(s => {
-    const color = cacheSeriesColorByModel.get(s.model)
+  const chartSeries = series.flatMap(s => {
+    const color = cacheSeriesColorByModel.get(s.model)!
+    const data = s.points.map(p => p?.rate?.value ?? null)
+    const indices = data.flatMap((value, i) => value === null ? [] : [i])
+    const first = indices[0] ?? 0
+    const span = (indices[indices.length - 1] ?? first) - first
+    // Both strokes follow the same spline. Hide the solid stroke across gaps
+    // using hard stops relative to the first and last plotted hours.
+    const stops = indices.flatMap((end, i) => {
+      const start = indices[i - 1]
+      if (start === undefined || end === start + 1) return []
+      const from = (start - first) / span
+      const to = (end - first) / span
+      return [
+        { offset: from, color },
+        { offset: from, color: 'transparent' },
+        { offset: to, color: 'transparent' },
+        { offset: to, color },
+      ]
+    })
     const markLine = single && s.avg !== null
       ? {
           silent: true,
@@ -647,31 +674,54 @@ function buildCacheHitOption(dark: boolean) {
           data: [{ yAxis: s.avg.value }],
         }
       : undefined
-    return {
+    const line = {
       name: s.label,
       type: 'line',
-      data: s.points.map(p => p?.rate?.value ?? null),
+      data,
       smooth: true,
-      connectNulls: false,
-      lineStyle: { color, width: 2 },
+      connectNulls: true,
+      triggerEvent: 'line',
       itemStyle: { color },
+    }
+    const measured = {
+      ...line,
+      lineStyle: {
+        color: stops.length
+          ? new echarts.graphic.LinearGradient(sampleX(first), 0, sampleX(first + span), 0, stops, true)
+          : color,
+        width: 2,
+      },
       symbol: 'circle',
       symbolSize: 5,
       emphasis: { focus: 'series' },
-      areaStyle: single ? {
-        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: dark ? 'rgba(16,185,129,0.25)' : 'rgba(16,185,129,0.3)' },
-          { offset: 1, color: 'rgba(16,185,129,0.02)' },
-        ]),
-      } : undefined,
       markLine,
     }
+    const areaStyle = {
+      opacity: single ? (dark ? 0.25 : 0.3) : (dark ? 0.16 : 0.2),
+      color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        { offset: 0, color },
+        { offset: 1, color: echarts.color.modifyAlpha(color, 0.05) },
+      ]),
+    }
+    if (!stops.length) return [{ ...measured, areaStyle }]
+
+    // Share the legend entry, but only expose measured points to the tooltip.
+    return [measured, {
+      ...line,
+      z: 1,
+      lineStyle: { color, type: 'dashed', width: 1.5 },
+      areaStyle,
+      showSymbol: false,
+      silent: true,
+      tooltip: { show: false },
+      emphasis: { lineStyle: { width: 1.5 } },
+    }]
   })
 
   return {
     ...hourlyChartOptions(cacheHours.value, tok, tooltipRows),
     legend,
-    grid: { left: 55, right: 30, top: 40, bottom: 30 },
+    grid,
     yAxis: {
       type: 'value',
       min: 0,
@@ -681,6 +731,18 @@ function buildCacheHitOption(dark: boolean) {
     },
     series: chartSeries,
   }
+}
+
+function initCacheChart(el: HTMLElement) {
+  const chart = echarts.init(el)
+  // ECharts focuses by series index. Highlight both layers by their shared name.
+  chart.on('mouseover', 'series.line', ({ seriesName }) => {
+    chart.dispatchAction({ type: 'highlight', seriesName })
+  })
+  chart.on('mouseout', 'series.line', ({ seriesName }) => {
+    chart.dispatchAction({ type: 'downplay', seriesName })
+  })
+  return chart
 }
 
 function renderCharts() {
@@ -716,8 +778,8 @@ function renderCharts() {
   }
 
   if (hasCacheHitData.value && cacheChartRef.value) {
-    cacheChart ??= echarts.init(cacheChartRef.value)
-    cacheChart.setOption(buildCacheHitOption(isDark.value), true)
+    cacheChart ??= initCacheChart(cacheChartRef.value)
+    cacheChart.setOption(buildCacheHitOption(isDark.value, cacheChart.getWidth()), true)
   }
 
   // Start observing after charts are initialised so resize() fires
@@ -737,7 +799,14 @@ function observeResize() {
     if (pieChart) pieChart.resize()
     if (modelChart) modelChart.resize()
     if (tokenChart) tokenChart.resize()
-    if (cacheChart) cacheChart.resize()
+    if (cacheChart) {
+      const width = cacheChart.getWidth()
+      cacheChart.resize()
+      if (width !== cacheChart.getWidth()) {
+        const { series } = buildCacheHitOption(isDark.value, cacheChart.getWidth())
+        cacheChart.setOption({ series })
+      }
+    }
   })
   if (lineChartRef.value) resizeObserver.observe(lineChartRef.value)
   if (pieChartRef.value) resizeObserver.observe(pieChartRef.value)
