@@ -143,12 +143,14 @@
 
     <!-- Releases Modal -->
     <ReleasesModal
-      v-model="showReleases"
+      :model-value="showReleases"
+      :notice="notice"
+      @update:model-value="closeReleases"
       :current-version="currentVersion"
-      :releases="releases"
+      :releases="notice ? updateReleases : releases"
       :loading="releasesLoading"
       :error="releasesError"
-      @retry="openReleases"
+      @retry="loadReleases"
     />
   </header>
 </template>
@@ -162,9 +164,10 @@ import { useTheme } from '@/composables/useTheme'
 import { useI18n } from 'vue-i18n'
 import { useQuickNav } from '@/composables/useQuickNav'
 import { detectMacPlatform, quickNavShortcutLabel } from '@/utils/quickNavSearch'
-import { getReleases } from '@/api/auth'
+import { notify } from '@/composables/useNotification'
+import { getReleases, getUpdateNotice, markUpdateNoticeSeen } from '@/api/auth'
 import ReleasesModal from './ReleasesModal.vue'
-import type { ReleaseItem } from '@/types'
+import type { ReleaseItem, UpdateNotice } from '@/types'
 import {
   IconHamburger, IconMoreVertical, IconDownload, IconBook, IconGithub, IconMoon, IconSun, IconLogout, IconSearch,
 } from '@/components/icons'
@@ -184,6 +187,9 @@ const mobileMenu = ref<HTMLElement | null>(null)
 const mobileMenuTrigger = ref<HTMLButtonElement | null>(null)
 const mobileMenuOpen = ref(false)
 const showReleases = ref(false)
+const notice = ref<UpdateNotice | null>(null)
+const updateReleases = ref<ReleaseItem[]>([])
+let releaseRequest = 0
 const releases = ref<ReleaseItem[]>([])
 const currentVersion = ref('')
 const releasesLoading = ref(false)
@@ -200,12 +206,16 @@ const hasNewVersion = computed(() => {
 onMounted(async () => {
   document.addEventListener('pointerdown', closeMobileMenuOnOutsideClick)
   try {
-    const { data } = await getReleases()
-    currentVersion.value = data.current_version
-    releases.value = data.releases
-  } catch {
-    // ignore - button stays gray
+    const { data } = await getUpdateNotice()
+    if (releaseRequest) return
+    if (data) {
+      notice.value = data
+      showReleases.value = true
+    }
+  } catch (error) {
+    console.error('Failed to load update notice', error)
   }
+  if (!releaseRequest) await loadReleases()
 })
 
 onBeforeUnmount(() => {
@@ -244,19 +254,41 @@ function handleMobileMenuFocusOut(event: FocusEvent) {
   }
 }
 
-async function openReleases() {
+function openReleases() {
   closeMobileMenu()
+  notice.value = null
   showReleases.value = true
+  void loadReleases()
+}
+
+async function closeReleases() {
+  showReleases.value = false
+  if (!notice.value || releasesError.value || releasesLoading.value) return
+  try {
+    await markUpdateNoticeSeen(notice.value)
+  } catch (error) {
+    console.error('Failed to acknowledge update notice', error)
+    notify(t('header.update_notice_save_failed'), 'warning')
+  }
+}
+
+async function loadReleases() {
+  const request = ++releaseRequest
   releasesLoading.value = true
   releasesError.value = false
   try {
-    const { data } = await getReleases()
+    const { data } = await getReleases(notice.value?.previous_version)
+    if (request !== releaseRequest) return
     currentVersion.value = data.current_version
     releases.value = data.releases
+    if (notice.value) {
+      const byTag = new Map(data.releases.map(item => [item.tag_name, item]))
+      updateReleases.value = data.update_tags.map(tag => byTag.get(tag)!)
+    }
   } catch {
-    releasesError.value = true
+    if (request === releaseRequest) releasesError.value = true
   } finally {
-    releasesLoading.value = false
+    if (request === releaseRequest) releasesLoading.value = false
   }
 }
 

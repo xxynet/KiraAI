@@ -1,9 +1,12 @@
 """Shared GitHub device authorization and user actions for the WebUI."""
 
+from __future__ import annotations
+
 import asyncio
 import secrets
 import time
 from dataclasses import dataclass, field
+from functools import cache
 
 import httpx
 
@@ -32,6 +35,12 @@ class GitHubAuthorization:
     refresh_expires_at: float = 0
     user: dict | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+
+
+@cache
+def get_github_connection() -> GitHubConnection:
+    """Share account state and token rotation between startup and the WebUI."""
+    return GitHubConnection()
 
 
 class GitHubConnection:

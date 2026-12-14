@@ -3,16 +3,20 @@
     <div class="bg-white dark:bg-[#1a1a1e] rounded-xl shadow-xl overflow-hidden">
       <!-- Header -->
       <div class="px-6 py-4 border-b border-divider flex items-center justify-between">
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
           <h3 class="text-lg font-semibold text-theme-strong">
-            {{ t('header.releases_title') }}
+            {{ notice ? t('header.update_completed') : t('header.releases_title') }}
           </h3>
-          <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-status-info-soft text-blue-700 dark:text-blue-300">
+          <span v-if="notice" class="rounded-full bg-status-success-soft px-2 py-0.5 text-sm font-medium text-status-success">
+            {{ notice.previous_version }} → {{ notice.current_version }}
+          </span>
+          <span v-else class="px-2 py-0.5 text-xs font-medium rounded-full bg-status-info-soft text-blue-700 dark:text-blue-300">
             {{ t('header.current_version') }}: {{ currentVersion }}
           </span>
         </div>
         <button
           class="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-theme-faint transition-colors"
+          :aria-label="t('common.close')"
           @click="show = false"
         >
           <IconClose class="w-5 h-5" />
@@ -77,27 +81,27 @@
             class="px-6 py-4 hover:bg-gray-50 dark:hover:bg-[#202024] transition-colors"
           >
             <!-- Release header -->
-            <div class="flex items-start justify-between mb-2">
-              <div>
+            <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
+              <div class="min-w-0 break-words">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="font-semibold text-theme-strong">
                     {{ release.name || release.tag_name }}
                   </span>
                   <span
-                    v-if="index === 0"
+                    v-if="!notice && index === 0"
                     class="px-1.5 py-0.5 text-xs font-medium rounded bg-status-success-soft text-green-700 dark:text-green-300"
                   >
                     {{ t('header.latest') }}
                   </span>
                   <span
-                    v-if="isNewer(release.tag_name)"
+                    v-if="!notice && isNewer(release.tag_name)"
                     class="px-1.5 py-0.5 text-xs font-medium rounded bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
                   >
                     {{ t('header.new_version_available') }}
                   </span>
                   <span
                     v-if="release.prerelease"
-                    class="px-1.5 py-0.5 text-xs font-medium rounded bg-status-violet-soft text-purple-700 dark:text-purple-300"
+                    class="px-1.5 py-0.5 text-xs font-medium rounded bg-status-info-soft text-blue-700 dark:text-blue-300"
                   >
                     {{ t('header.prerelease') }}
                   </span>
@@ -106,21 +110,45 @@
                   {{ formatDate(release.published_at) }}
                 </span>
               </div>
-              <button
-                v-if="release.tag_name !== currentVersion"
-                :class="actionButtonClass(release)"
-                :disabled="isUpdating"
-                class="shrink-0 ml-3 px-3 py-1 text-xs font-medium rounded-lg transition-colors"
-                @click="onActionClick(release)"
-              >
-                {{ actionButtonText(release) }}
-              </button>
+              <div class="ml-auto flex flex-wrap justify-end gap-2">
+                <button
+                  class="inline-flex items-center gap-1 rounded-lg bg-status-info-soft px-3 py-1 text-xs font-medium text-blue-700 dark:text-blue-300 hover:opacity-80 disabled:opacity-50"
+                  :disabled="!release.body?.trim() || pending.has(release)"
+                  :title="!release.body?.trim() ? t('header.no_release_notes') : undefined"
+                  :aria-expanded="expanded.has(release)"
+                  @click="toggleSummary(release)"
+                >
+                  <IconSpinner v-if="pending.has(release)" class="h-3 w-3 animate-spin" />
+                  {{ pending.has(release) ? t('header.summarizing') : t('header.ai_summary') }}
+                </button>
+                <button
+                  v-if="!notice && release.tag_name !== currentVersion"
+                  :class="actionButtonClass(release)"
+                  :disabled="isUpdating"
+                  class="shrink-0 px-3 py-1 text-xs font-medium rounded-lg transition-colors"
+                  @click="onActionClick(release)"
+                >
+                  {{ actionButtonText(release) }}
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="expanded.has(release)"
+              role="status"
+              class="mb-3 rounded-lg bg-status-info-soft px-3 py-2 text-sm text-theme-body"
+            >
+              <p class="mb-1 text-xs font-semibold text-blue-700 dark:text-blue-300">{{ t('header.ai_summary') }}</p>
+              <ul class="list-disc space-y-1.5 pl-5 leading-relaxed marker:text-blue-500 dark:marker:text-blue-400">
+                <li v-for="(point, i) in summaries.get(release)" :key="i" class="break-words">{{ point }}</li>
+              </ul>
             </div>
 
             <!-- Release body -->
             <div
               v-if="release.body"
-              class="release-body text-sm text-theme-supporting line-clamp-4 mb-2"
+              class="release-body text-sm text-theme-supporting mb-2"
+              :class="{ 'line-clamp-4': !notice }"
               v-html="renderMarkdown(release.body)"
             />
 
@@ -154,20 +182,21 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import { notify } from '@/composables/useNotification'
-import { IconClose, IconExternalLink } from '@/components/icons'
-import { downloadRelease, getReleaseUpdateProgress } from '@/api/auth'
+import { IconClose, IconExternalLink, IconSpinner } from '@/components/icons'
+import { downloadRelease, getReleaseUpdateProgress, summarizeRelease } from '@/api/auth'
 import { waitUntilReady } from '@/composables/useRestart'
-import type { ReleaseItem, ReleaseUpdateProgress } from '@/types'
+import type { ReleaseItem, ReleaseUpdateProgress, UpdateNotice } from '@/types'
 
 const props = defineProps<{
   modelValue: boolean
+  notice: UpdateNotice | null
   currentVersion: string
   releases: ReleaseItem[]
   loading: boolean
@@ -180,6 +209,31 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+const summaries = new WeakMap<ReleaseItem, string[]>()
+const pending = reactive(new WeakSet<ReleaseItem>())
+const expanded = reactive(new WeakSet<ReleaseItem>())
+
+async function toggleSummary(release: ReleaseItem) {
+  if (pending.has(release) || !release.body?.trim()) return
+  if (expanded.delete(release)) return
+  if (!summaries.has(release)) {
+    pending.add(release)
+    try {
+      const { data } = await summarizeRelease(release.tag_name)
+      const points = data.summary.split(/\r?\n/)
+        .map(line => line.trim().replace(/^(?:[-*•]|\d+[.)、])\s+/, ''))
+        .filter(Boolean)
+      summaries.set(release, points)
+    } catch {
+      notify(t('header.summary_failed'), 'error')
+      return
+    } finally {
+      pending.delete(release)
+    }
+  }
+  expanded.add(release)
+}
 
 const show = computed({
   get: () => props.modelValue,
