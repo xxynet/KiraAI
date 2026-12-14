@@ -657,23 +657,20 @@ function assignCacheSeriesColors(series: CacheHitSeries[]): Map<string, string> 
 function buildCacheHitOption(series: CacheHitSeries[], dark: boolean) {
   const tok = themeTokens(dark)
   const points = series[0]?.points ?? []
-  const multi = series.length > 1
 
   const colorByModel = assignCacheSeriesColors(series)
   const byLabel = new Map(series.map(s => [s.label, s]))
 
-  const legend = multi
-    ? {
-        type: 'scroll',
-        top: 0,
-        left: 'center',
-        textStyle: { color: tok.legendText, fontSize: 11 },
-        formatter: (name: string) => {
-          const s = byLabel.get(name)
-          return s?.avg !== null && s?.avg !== undefined ? `${name} ${s.avg.toFixed(1)}%` : name
-        },
-      }
-    : undefined
+  const legend = {
+    type: 'scroll',
+    top: 0,
+    left: 'center',
+    textStyle: { color: tok.legendText, fontSize: 11 },
+    formatter: (name: string) => {
+      const s = byLabel.get(name)
+      return s?.avg !== null && s?.avg !== undefined ? `${name} ${s.avg.toFixed(1)}%` : name
+    },
+  }
 
   const tooltipFormatter = (params: any) => {
     const list = Array.isArray(params) ? params : [params]
@@ -687,7 +684,7 @@ function buildCacheHitOption(series: CacheHitSeries[], dark: boolean) {
         const s = byLabel.get(p.seriesName)
         const bucket = s?.points[p.dataIndex]
         if (!bucket || bucket.hit_rate === null) return ''
-        return `${p.marker}${p.seriesName}: ${bucket.hit_rate.toFixed(1)}%<br/>`
+        return `${p.marker}${echarts.format.encodeHTML(p.seriesName)}: ${bucket.hit_rate.toFixed(1)}%<br/>`
           + `&nbsp;&nbsp;${t('overview.cache_hit_tooltip_cached')}: ${bucket.cached_tokens.toLocaleString()}`
           + ` · ${t('overview.cache_hit_tooltip_input')}: ${bucket.input_tokens.toLocaleString()}`
           + ` · ${t('overview.cache_hit_tooltip_calls')}: ${bucket.calls}`
@@ -721,7 +718,7 @@ function buildCacheHitOption(series: CacheHitSeries[], dark: boolean) {
       type: 'line',
       data: s.points.map(p => p.hit_rate),
       smooth: true,
-      connectNulls: true,
+      connectNulls: false,
       lineStyle: { color, width: 2 },
       itemStyle: { color },
       symbol: 'circle',
@@ -752,7 +749,7 @@ function buildCacheHitOption(series: CacheHitSeries[], dark: boolean) {
       textStyle: { color: tok.tooltipText, fontSize: 13 },
       formatter: tooltipFormatter,
     },
-    grid: { left: 55, right: 30, top: multi ? 40 : 20, bottom: 30 },
+    grid: { left: 55, right: 30, top: 40, bottom: 30 },
     xAxis: {
       type: 'category',
       data: points.map(d => formatHourLabel(d.hour_ts)),
