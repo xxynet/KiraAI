@@ -74,6 +74,7 @@ class LLMSummary(BaseModel):
 
 class CacheHitHourlyPoint(BaseModel):
     """One (hour, model) bucket for the main-model cache hit rate line chart."""
+
     hour_ts: int = 0  # Unix timestamp of the hour bucket
     model: str = ""  # Display name of the model that served the calls
     hit_rate: float = 0  # Percentage 0..100, token-weighted
