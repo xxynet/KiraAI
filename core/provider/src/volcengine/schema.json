@@ -86,7 +86,18 @@
         }
       }
     },
-    "video": {},
+    "video": {
+      "timeout": {
+        "name": "超时",
+        "type": "integer",
+        "default": 300,
+        "min": 1,
+        "hint": "视频生成轮询超时时间（秒）",
+        "locales": {
+          "en": { "name": "Timeout", "hint": "Video generation polling timeout in seconds" }
+        }
+      }
+    },
     "embedding": {
       "timeout": {
         "name": "超时",
