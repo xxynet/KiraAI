@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from core.utils import github_api
+from core.utils.github import GitHubConnection
 from core.utils.github_api import parse_github_url, verify_sha256
 
 
@@ -72,7 +73,14 @@ def test_verify_sha256_strips_whitespace():
     assert verify_sha256(data, f"  {digest}  ") is True
 
 
-def test_get_all_releases_follows_repository_transfer_redirect(monkeypatch):
+@pytest.fixture
+def anonymous_github(monkeypatch, tmp_path):
+    connection = GitHubConnection()
+    connection.credentials.directory = tmp_path
+    monkeypatch.setattr(github_api, "get_github_connection", lambda: connection)
+
+
+def test_get_all_releases_follows_repository_transfer_redirect(monkeypatch, anonymous_github):
     old_url = "https://api.github.com/repos/xxynet/KiraAI/releases?per_page=30&page=1"
     new_url = "https://api.github.com/repositories/1087096210/releases?per_page=30&page=1"
     requested_urls: list[str] = []
@@ -103,7 +111,7 @@ def test_get_all_releases_follows_repository_transfer_redirect(monkeypatch):
      ("cancel", asyncio.CancelledError)],
 )
 def test_get_all_releases_propagates_page_failure_and_closes_client(
-    monkeypatch, failure_kind, error_type,
+    monkeypatch, anonymous_github, failure_kind, error_type,
 ):
     pages = []
     clients = []

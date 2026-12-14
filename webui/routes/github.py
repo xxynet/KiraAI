@@ -6,7 +6,7 @@ from fastapi import Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from core.logging_manager import get_logger
-from core.utils.github import GitHubConnection, GitHubError
+from core.utils.github import GitHubError, get_github_connection
 from core.utils.github_discussions import GitHubDiscussions
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
@@ -27,7 +27,7 @@ class PluginCommentRequest(BaseModel):
 class GitHubRoutes(Routes):
     def __init__(self, app, lifecycle=None):
         super().__init__(app, lifecycle)
-        self.connection = GitHubConnection()
+        self.connection = get_github_connection()
         self.discussions = GitHubDiscussions(self.connection)
 
     def get_routes(self):

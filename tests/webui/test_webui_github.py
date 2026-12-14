@@ -644,7 +644,7 @@ def github_logs(caplog):
     ],
 )
 def test_route_failures_log_details_and_exception_chain(
-    github_logs, method, url, payload, operation, context
+    github_logs, method, url, payload, operation, context, monkeypatch
 ):
     app = FastAPI()
     routes = GitHubRoutes(app)
@@ -655,7 +655,7 @@ def test_route_failures_log_details_and_exception_chain(
     except OSError as cause:
         error = GitHubError("storage", "Full storage error", 500)
         error.__cause__ = cause
-    setattr(routes.connection, operation, AsyncMock(side_effect=error))
+    monkeypatch.setattr(routes.connection, operation, AsyncMock(side_effect=error))
     result = TestClient(app).request(method, url, json=payload)
     assert result.status_code == 500
     assert result.json()["detail"] == {
