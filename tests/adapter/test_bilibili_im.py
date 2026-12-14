@@ -314,15 +314,30 @@ async def test_invalid_image_is_rejected_before_upload_or_send(monkeypatch):
 @pytest.mark.parametrize("stage", ["upload image", "send image"])
 async def test_image_timeouts_cancel_requests_and_clean_upload_files(monkeypatch, stage):
     adapter = make_im_adapter()
-    adapter.get_client().timeout = 0.1
     paths = []
+    entered = asyncio.Event()
     cancelled = asyncio.Event()
+    real_wait_for = asyncio.wait_for
 
     async def blocked(*args):
+        entered.set()
         try:
             await asyncio.Event().wait()
         finally:
             cancelled.set()
+
+    async def wait_for_stage(awaitable, timeout):
+        assert timeout == adapter.get_client().timeout
+        task = asyncio.create_task(awaitable)
+        wait_entered = asyncio.create_task(entered.wait())
+        try:
+            await asyncio.wait({task, wait_entered}, return_when=asyncio.FIRST_COMPLETED)
+            if task.done():
+                return await task
+            return await real_wait_for(task, timeout=0)
+        finally:
+            wait_entered.cancel()
+            await asyncio.gather(wait_entered, return_exceptions=True)
 
     async def upload(picture, credential):
         paths.append(Path(picture._to_biliapifile().path))
@@ -333,7 +348,10 @@ async def test_image_timeouts_cancel_requests_and_clean_upload_files(monkeypatch
             "image_url": "https://i0.hdslb.com/bfs/new_dyn/uploaded", "img_size": 1,
         }
 
+    im_asyncio = SimpleNamespace(**vars(asyncio))
+    im_asyncio.wait_for = wait_for_stage
     send = AsyncMock(side_effect=blocked if stage == "send image" else None)
+    monkeypatch.setattr(im_module, "asyncio", im_asyncio)
     monkeypatch.setattr(dynamic, "upload_image", upload)
     monkeypatch.setattr(session_module, "send_msg", send)
     result = await adapter.im.send_direct_message(123, MessageChain([Image(base64.b64encode(image_bytes()).decode())]))
