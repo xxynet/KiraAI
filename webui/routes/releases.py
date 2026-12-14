@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, HTTPException, status
+from packaging.version import InvalidVersion, Version
 
 from core.config.default import VERSION
 from core.logging_manager import get_logger
@@ -18,7 +19,13 @@ from core.utils.dist_checker import apply_dist_archive, download_dist_archive
 from core.utils.github_api import download_asset, get_all_releases, pick_fastest_source
 from core.utils.path_utils import get_configured_data_path, get_data_path, get_root_path
 from core.utils.update_transaction import STAGE_PREFIX, UpdateTransaction
-from webui.models import DownloadReleaseRequest, ReleasesResponse, ReleaseUpdateProgress
+from core.version import VersionStore
+from webui.models import (
+    DownloadReleaseRequest,
+    ReleasesResponse,
+    ReleaseUpdateProgress,
+    UpdateNotice,
+)
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
 
@@ -69,6 +76,21 @@ _releases_cache: list[dict] | None = None
 _releases_cache_time: float = 0
 
 
+def _pending_notice(record: VersionStore | None) -> UpdateNotice | None:
+    if (
+        record is None
+        or record.update_notice_seen
+        or record.previous_version is None
+        or not record.previous_version < record.current_version == Version(VERSION)
+    ):
+        return None
+    return UpdateNotice(
+        previous_version=str(record.previous_version),
+        current_version=str(record.current_version),
+        updated_at=record.updated_at.isoformat(),
+    )
+
+
 class ReleasesRoutes(Routes):
     def __init__(self, app, lifecycle):
         super().__init__(app, lifecycle)
@@ -83,6 +105,21 @@ class ReleasesRoutes(Routes):
                 methods=["GET"],
                 endpoint=self.get_releases,
                 response_model=ReleasesResponse,
+                tags=["system"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/releases/notice",
+                methods=["GET"],
+                endpoint=self.get_notice,
+                response_model=UpdateNotice | None,
+                tags=["system"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/releases/notice/seen",
+                methods=["POST"],
+                endpoint=self.mark_notice_seen,
                 tags=["system"],
                 dependencies=[Depends(require_auth)],
             ),
@@ -103,7 +140,16 @@ class ReleasesRoutes(Routes):
             ),
         ]
 
-    async def get_releases(self):
+    def get_notice(self):
+        return _pending_notice(VersionStore.load())
+
+    def mark_notice_seen(self, payload: UpdateNotice):
+        record = VersionStore.load()
+        if record and _pending_notice(record) == payload:
+            record.update_notice_seen = True
+            record.save()
+
+    async def get_releases(self, since: str | None = None):
         global _releases_cache, _releases_cache_time
         now = time.monotonic()
         if (
@@ -127,10 +173,26 @@ class ReleasesRoutes(Routes):
             else:
                 _releases_cache = releases
                 _releases_cache_time = now
-        return ReleasesResponse(
+        response = ReleasesResponse(
             current_version=VERSION,
             releases=[r for r in releases if not r.get("draft")],
         )
+        if since is not None:
+            try:
+                previous = Version(since)
+            except InvalidVersion as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            current = Version(VERSION)
+            matches = []
+            for release in response.releases:
+                try:
+                    version = Version(release.tag_name)
+                except InvalidVersion:
+                    continue
+                if previous < version <= current:
+                    matches.append((version, release.tag_name))
+            response.update_tags = [tag for _, tag in sorted(matches, reverse=True)]
+        return response
 
     async def download_release(self, payload: DownloadReleaseRequest):
         tag = payload.tag_name

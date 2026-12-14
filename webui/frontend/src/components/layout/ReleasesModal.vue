@@ -3,16 +3,20 @@
     <div class="bg-white dark:bg-[#1a1a1e] rounded-xl shadow-xl overflow-hidden">
       <!-- Header -->
       <div class="px-6 py-4 border-b border-divider flex items-center justify-between">
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
           <h3 class="text-lg font-semibold text-theme-strong">
-            {{ t('header.releases_title') }}
+            {{ notice ? t('header.update_completed') : t('header.releases_title') }}
           </h3>
-          <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-status-info-soft text-blue-700 dark:text-blue-300">
+          <span v-if="notice" class="rounded-full bg-status-success-soft px-2 py-0.5 text-sm font-medium text-status-success">
+            {{ notice.previous_version }} → {{ notice.current_version }}
+          </span>
+          <span v-else class="px-2 py-0.5 text-xs font-medium rounded-full bg-status-info-soft text-blue-700 dark:text-blue-300">
             {{ t('header.current_version') }}: {{ currentVersion }}
           </span>
         </div>
         <button
           class="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-theme-faint transition-colors"
+          :aria-label="t('common.close')"
           @click="show = false"
         >
           <IconClose class="w-5 h-5" />
@@ -84,13 +88,13 @@
                     {{ release.name || release.tag_name }}
                   </span>
                   <span
-                    v-if="index === 0"
+                    v-if="!notice && index === 0"
                     class="px-1.5 py-0.5 text-xs font-medium rounded bg-status-success-soft text-green-700 dark:text-green-300"
                   >
                     {{ t('header.latest') }}
                   </span>
                   <span
-                    v-if="isNewer(release.tag_name)"
+                    v-if="!notice && isNewer(release.tag_name)"
                     class="px-1.5 py-0.5 text-xs font-medium rounded bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
                   >
                     {{ t('header.new_version_available') }}
@@ -107,7 +111,7 @@
                 </span>
               </div>
               <button
-                v-if="release.tag_name !== currentVersion"
+                v-if="!notice && release.tag_name !== currentVersion"
                 :class="actionButtonClass(release)"
                 :disabled="isUpdating"
                 class="shrink-0 ml-3 px-3 py-1 text-xs font-medium rounded-lg transition-colors"
@@ -120,7 +124,8 @@
             <!-- Release body -->
             <div
               v-if="release.body"
-              class="release-body text-sm text-theme-supporting line-clamp-4 mb-2"
+              class="release-body text-sm text-theme-supporting mb-2"
+              :class="{ 'line-clamp-4': !notice }"
               v-html="renderMarkdown(release.body)"
             />
 
@@ -164,10 +169,11 @@ import { notify } from '@/composables/useNotification'
 import { IconClose, IconExternalLink } from '@/components/icons'
 import { downloadRelease, getReleaseUpdateProgress } from '@/api/auth'
 import { waitUntilReady } from '@/composables/useRestart'
-import type { ReleaseItem, ReleaseUpdateProgress } from '@/types'
+import type { ReleaseItem, ReleaseUpdateProgress, UpdateNotice } from '@/types'
 
 const props = defineProps<{
   modelValue: boolean
+  notice: UpdateNotice | null
   currentVersion: string
   releases: ReleaseItem[]
   loading: boolean

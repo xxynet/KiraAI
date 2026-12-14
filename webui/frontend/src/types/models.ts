@@ -473,7 +473,14 @@ export interface ReleaseItem {
   draft: boolean
 }
 
+export interface UpdateNotice {
+  previous_version: string
+  current_version: string
+  updated_at: string
+}
+
 export interface ReleasesResponse {
+  update_tags: string[]
   current_version: string
   releases: ReleaseItem[]
 }

@@ -1,5 +1,5 @@
 import apiClient from './client'
-import type { TokenLoginRequest, LoginResponse, AuthConfigResponse, ReleasesResponse, ReleaseUpdateProgress } from '@/types'
+import type { TokenLoginRequest, LoginResponse, AuthConfigResponse, ReleasesResponse, ReleaseUpdateProgress, UpdateNotice } from '@/types'
 
 export function getAuthConfig() {
   return apiClient.get<AuthConfigResponse>('/auth/config')
@@ -17,8 +17,16 @@ export function healthCheck() {
   return apiClient.get<{ status: string; lifecycle_available: boolean }>('/health')
 }
 
-export function getReleases() {
-  return apiClient.get<ReleasesResponse>('/releases')
+export function getUpdateNotice() {
+  return apiClient.get<UpdateNotice | null>('/releases/notice')
+}
+
+export function markUpdateNoticeSeen(notice: UpdateNotice) {
+  return apiClient.post('/releases/notice/seen', notice)
+}
+
+export function getReleases(since?: string) {
+  return apiClient.get<ReleasesResponse>('/releases', { params: { since } })
 }
 
 export function downloadRelease(tagName: string) {

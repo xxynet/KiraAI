@@ -42,6 +42,14 @@ class VersionStore(BaseModel):
     def serialize_updated_at(self, value: datetime) -> str:
         return value.isoformat(timespec="seconds")
 
+    @classmethod
+    def load(cls) -> "VersionStore | None":
+        try:
+            with (get_data_path() / "version.json").open(encoding="utf-8") as stream:
+                return cls.model_validate(json.load(stream))
+        except FileNotFoundError:
+            return None
+
     def save(self) -> None:
         """Atomically save this record to the configured data directory.
 
@@ -78,18 +86,11 @@ def record_startup_version() -> None:
     not a readiness signal.
     The first recorded version has no known previous version.
     """
-    path = get_data_path() / "version.json"
     current = Version(VERSION)
-    try:
-        with path.open(encoding="utf-8") as stream:
-            previous = json.load(stream)
-    except FileNotFoundError:
-        previous_version = None
-    else:
-        stored = VersionStore.model_validate(previous)
-        if stored.current_version == current:
-            return
-        previous_version = stored.current_version
+    stored = VersionStore.load()
+    if stored and stored.current_version == current:
+        return
+    previous_version = stored.current_version if stored else None
 
     record = VersionStore(
         current_version=current,

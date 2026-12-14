@@ -618,9 +618,16 @@ class ReleaseItem(BaseModel):
     draft: bool = False
 
 
+class UpdateNotice(BaseModel):
+    previous_version: str
+    current_version: str
+    updated_at: str
+
+
 class ReleasesResponse(BaseModel):
     current_version: str
     releases: list[ReleaseItem]
+    update_tags: list[str] = []
 
 
 class BackupCreateResponse(BaseModel):

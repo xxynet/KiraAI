@@ -137,6 +137,8 @@ export default {
     docs: '文档',
     docs_url: 'https://docs.kira-ai.top/zh/',
     releases: '版本发布',
+    update_completed: 'KiraAI 更新成功',
+    update_notice_save_failed: '无法保存已读状态，下次打开时可能会再次显示更新说明。',
     releases_title: '版本发布',
     current_version: '当前版本',
     latest: '最新',

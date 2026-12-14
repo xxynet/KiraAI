@@ -137,6 +137,8 @@ export default {
     docs: 'Documentation',
     docs_url: 'https://docs.kira-ai.top/',
     releases: 'Releases',
+    update_completed: 'KiraAI updated successfully',
+    update_notice_save_failed: 'Could not save the read status. These release notes may appear again.',
     releases_title: 'Releases',
     current_version: 'Current',
     latest: 'Latest',
