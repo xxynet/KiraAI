@@ -22,7 +22,7 @@
       <div class="bg-white/70 backdrop-blur-xl rounded-2xl shadow-xl border border-white/30 p-8 dark:bg-gray-800/70 dark:border-gray-700/30">
         <!-- Logo and Title -->
         <div class="text-center mb-8">
-          <div class="inline-flex items-center justify-center w-16 h-16 bg-transparent border border-gray-300 dark:border-gray-600 rounded-2xl mb-4">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-transparent border border-control rounded-2xl mb-4">
             <IconLightning class="w-8 h-8 text-theme-high" />
           </div>
           <h1 class="text-3xl font-bold text-theme-high mb-2">{{ $t('login.title') }}</h1>
@@ -57,7 +57,7 @@
           <!-- Login Button -->
           <button
             type="submit"
-            class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#2563eb] transition-all duration-200 transform hover:scale-[1.02] active:scale-[0.98] dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-500"
+            class="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-[var(--color-button-primary-text)] bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--color-button-primary-focus-ring)] transition-all duration-200 transform hover:scale-[1.02] active:scale-[0.98] dark:bg-[var(--color-button-primary-bg)] dark:hover:bg-[var(--color-button-primary-hover-bg)] dark:focus:ring-[var(--color-button-primary-focus-ring)]"
             :disabled="loading"
           >
             <span>{{ loading ? '...' : $t('login.submit') }}</span>
@@ -71,7 +71,7 @@
           class="mt-4 p-4 bg-red-50 border border-red-200 rounded-xl dark:bg-red-900/20 dark:border-red-800/30"
         >
           <div class="flex items-center">
-            <IconInfo class="w-5 h-5 text-red-600 mr-2 dark:text-red-400" />
+            <IconInfo class="w-5 h-5 text-status-danger mr-2" />
             <span class="text-sm text-red-700 dark:text-red-300">{{ errorMsg }}</span>
           </div>
         </div>

@@ -102,15 +102,7 @@ format_tmpl = """\
     <poke>3429924750</poke>
 </msg>
 
-生图示例：
-<msg>
-    <img>an island near sea, with seagulls, moon shining over the sea</img>
-</msg>
-
-基于参考图片生图示例（支持多张参考图，逗号分隔）：
-<msg>
-    <img path="data/files/ref.png">make the character wear a red hat</img>
-</msg>
+生图和自拍使用当前提供的工具或标签。仅使用上方明确列出的标签。
 
 错误示例（绝对不要这样写）：
 - 裸文本：你好啊（缺少<msg><text>包裹，消息不会发出）
@@ -167,10 +159,17 @@ time_tmpl = """\
 # The legacy module-level names above are Chinese templates and remain public
 # for compatibility with existing imports.
 zh_templates = {
-    "role": role_tmpl, "persona": persona_tmpl, "attention": attention_tmpl,
-    "output": output_tmpl, "format": format_tmpl, "accounts": accounts_tmpl,
-    "sessions": sessions_tmpl, "chat_env": chat_env_tmpl, "memory": memory_tmpl,
-    "tools": tools_tmpl, "time": time_tmpl,
+    "role": role_tmpl,
+    "persona": persona_tmpl,
+    "attention": attention_tmpl,
+    "output": output_tmpl,
+    "format": format_tmpl,
+    "accounts": accounts_tmpl,
+    "sessions": sessions_tmpl,
+    "chat_env": chat_env_tmpl,
+    "memory": memory_tmpl,
+    "tools": tools_tmpl,
+    "time": time_tmpl,
 }
 
 en_templates = {
@@ -244,13 +243,7 @@ Examples:
     <poke>3429924750</poke>
 </msg>
 
-<msg>
-    <img>an island near sea, with seagulls, moon shining over the sea</img>
-</msg>
-
-<msg>
-    <img path="data/files/ref.png">make the character wear a red hat</img>
-</msg>
+Generate images and selfies using the currently provided tools or tags. Use only tags explicitly listed above.
 
 Never use bare text, nested tags such as `<msg><text>hello<emoji>21</emoji></text></msg>`, or unwrapped text such as `<msg><emoji>21</emoji>hello</msg>`.
 

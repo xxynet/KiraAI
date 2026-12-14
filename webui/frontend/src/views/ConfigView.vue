@@ -1,5 +1,5 @@
 <template>
-  <div class="bg-white dark:bg-gray-900 rounded-lg shadow p-6">
+  <div class="glass-card rounded-lg shadow p-6">
     <!-- Toolbar -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
       <div class="flex items-center space-x-3">
@@ -81,7 +81,7 @@
           <button
             type="button"
             :disabled="modifiedFields.size === 0 || saving"
-            class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+            class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"
             @click="handleSave"
           >
             <IconCheck class="w-4 h-4 mr-1.5" />
@@ -92,7 +92,7 @@
     </div>
 
     <!-- Category Tabs -->
-    <div class="mb-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="mb-4 border-b border-divider">
       <nav class="flex space-x-0 -mb-px" role="tablist" :aria-label="$t('configuration.categories_aria', 'Configuration categories')">
         <button
           v-for="(tab, index) in visibleCategoryTabs"
@@ -102,7 +102,7 @@
           :aria-selected="activeTab === tab.id"
           class="relative flex items-center space-x-2 px-4 py-2.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap border-b-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           :class="activeTab === tab.id
-            ? 'text-blue-600 dark:text-blue-400 border-blue-600 dark:border-blue-400'
+            ? 'text-status-info border-blue-600 dark:border-blue-400'
             : 'text-theme-subtle text-theme-subtle-hover border-transparent hover:border-gray-300 dark:hover:border-gray-600'"
           @click="switchTab(tab.id)"
         >
@@ -125,7 +125,7 @@
     >
       <!-- Group Header -->
       <div
-        class="config-group-header flex items-center justify-between px-4 py-3 cursor-pointer rounded-t-lg select-none transition-colors duration-150 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 active:bg-gray-200 dark:active:bg-gray-600 border border-gray-200 dark:border-gray-700"
+        class="config-group-header flex items-center justify-between px-4 py-3 cursor-pointer rounded-t-lg select-none transition-colors duration-150 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 active:bg-gray-200 dark:active:bg-gray-600 border border-divider"
         :class="{ 'rounded-b-lg': collapsedGroups.has(group.id) }"
         role="button"
         tabindex="0"
@@ -159,14 +159,14 @@
       <!-- Horizontal layout (model selects) -->
       <div
         v-if="group.layout === 'horizontal'"
-        class="config-group-body border border-t-0 border-gray-200 dark:border-gray-700 rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
+        class="config-group-body border border-t-0 border-divider rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
         :class="{ 'max-h-0 opacity-0 py-0 border-0': collapsedGroups.has(group.id), 'max-h-[2000px] opacity-100': !collapsedGroups.has(group.id) }"
       >
         <div class="p-4 space-y-4">
           <div
             v-for="field in getVisibleFields(group)"
             :key="field.key"
-            class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 py-3 border-b border-gray-100 dark:border-gray-800 last:border-0"
+            class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 py-3 border-b border-divider-soft last:border-0"
             :class="{ 'config-field-modified': modifiedFields.has(field.key) }"
           >
             <div class="flex-shrink-0">
@@ -211,7 +211,7 @@
       <!-- Grid layout (regular fields) -->
       <div
         v-else
-        class="config-group-body border border-t-0 border-gray-200 dark:border-gray-700 rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
+        class="config-group-body border border-t-0 border-divider rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
         :class="{ 'max-h-0 opacity-0 py-0 border-0': collapsedGroups.has(group.id), 'max-h-[2000px] opacity-100': !collapsedGroups.has(group.id) }"
       >
         <div class="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -224,7 +224,7 @@
             <label
               v-if="field.type !== 'info'"
               class="block text-sm font-medium mb-1"
-              :class="validationErrors[field.key] ? 'text-red-600 dark:text-red-400' : 'text-theme-body'"
+              :class="validationErrors[field.key] ? 'text-status-danger' : 'text-theme-body'"
               :title="field.key"
             >
               <span v-html="highlightSearch($t(field.labelKey, field.labelFallback))" />
@@ -264,20 +264,13 @@
             />
 
             <!-- Boolean / Switch -->
-            <button
+            <ToggleSwitch
               v-else-if="field.type === 'boolean'"
-              type="button"
-              class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              :class="getFieldValue(field.key) ? 'bg-blue-600 dark:bg-blue-500' : 'bg-gray-300 dark:bg-gray-600'"
-              :aria-checked="getFieldValue(field.key) ? 'true' : 'false'"
-              role="switch"
-              @click="setFieldValue(field.key, !getFieldValue(field.key))"
-            >
-              <span
-                class="inline-block h-4 w-4 bg-white rounded-full shadow transform transition-transform duration-200"
-                :class="getFieldValue(field.key) ? 'translate-x-6' : 'translate-x-1'"
-              />
-            </button>
+              size="md"
+              :model-value="!!getFieldValue(field.key)"
+              :aria-label="$t(field.labelKey, field.labelFallback)"
+              @update:model-value="setFieldValue(field.key, $event)"
+            />
 
             <!-- Select -->
             <CustomSelect
@@ -334,7 +327,7 @@
     </div>
 
     <!-- Bottom keyboard hints -->
-    <div class="mt-4 pt-3 border-t border-gray-100 dark:border-gray-800">
+    <div class="mt-4 pt-3 border-t border-divider-soft">
       <p class="text-xs text-theme-faint text-center">
         <kbd class="kbd-hint">Ctrl+Z</kbd> {{ $t('configuration.shortcut_undo') }}
         <kbd class="kbd-hint">Ctrl+Shift+Z</kbd> {{ $t('configuration.shortcut_redo') }}
@@ -369,6 +362,7 @@ import { getConfiguration, saveConfiguration } from '@/api/config'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import InfoCallout from '@/components/common/InfoCallout.vue'
 import UnsavedChangesModal from '@/components/common/UnsavedChangesModal.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import {
   IconMonitor, IconCog, IconRobot, IconImage, IconDatabase, IconFileText, IconFlask, IconGlobe, IconChat,
@@ -486,6 +480,10 @@ const allGroups: ConfigGroup[] = [
       { key: 'bot_config.capabilities.stt.enabled', labelKey: 'configuration.message.stt_enabled', labelFallback: 'Speech Recognition', hintKey: 'configuration.hints.stt_enabled', hintFallback: 'Transcribe incoming voice messages to text', type: 'boolean', default: true },
       { key: 'bot_config.capabilities.tts.enabled', labelKey: 'configuration.message.tts_enabled', labelFallback: 'Voice Synthesis', hintKey: 'configuration.hints.tts_enabled', hintFallback: 'Allow sending voice messages in reply', type: 'boolean', default: true },
       { key: 'bot_config.capabilities.image_generation.enabled', labelKey: 'configuration.message.image_generation_enabled', labelFallback: 'Image Generation', hintKey: 'configuration.hints.image_generation_enabled', hintFallback: 'Allow generating images via text-to-image and image-to-image', type: 'boolean', default: true },
+      { key: 'bot_config.image_generation.mode', labelKey: 'configuration.message.image_generation_mode', labelFallback: 'Image Generation Method', hintKey: 'configuration.hints.image_generation_mode', hintFallback: 'Choose native tools or XML tags for image and selfie generation. Tools support background generation.', type: 'select', default: 'tool', selectOptions: [
+        { value: 'tool', labelKey: 'configuration.message.image_generation_mode_tool', label: 'Tool' },
+        { value: 'tag', labelKey: 'configuration.message.image_generation_mode_tag', label: 'XML Tag' },
+      ]},
       { key: 'bot_config.capabilities.video_generation.enabled', labelKey: 'configuration.message.video_generation_enabled', labelFallback: 'Video Generation', hintKey: 'configuration.hints.video_generation_enabled', hintFallback: 'Allow generating videos via text-to-video', type: 'boolean', default: false },
       { key: 'bot_config.capabilities.forward_parsing.enabled', labelKey: 'configuration.message.forward_parsing_enabled', labelFallback: 'Forward Message Parsing', hintKey: 'configuration.hints.forward_parsing_enabled', hintFallback: 'Parse the content of forwarded messages. When disabled, only a placeholder is kept', type: 'boolean', default: true },
     ],

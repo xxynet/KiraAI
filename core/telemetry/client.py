@@ -1,10 +1,12 @@
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
 import os
 import platform as sys_platform
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -47,7 +49,9 @@ class TelemetryClient:
     All network errors are caught and logged to avoid blocking the main application.
     """
 
-    def __init__(self, db: DatabaseService, config: KiraConfig, stats: Statistics | None = None):
+    def __init__(
+        self, db: DatabaseService, config: KiraConfig, stats: Statistics | None = None
+    ):
         self.db = db
         self.config = config
         self.stats = stats
@@ -64,9 +68,13 @@ class TelemetryClient:
         self.secret_key: str | None = self.telemetry_config.get("secret_key")
         self.machine_id: str | None = None
         launch_source = os.environ.get("KIRA_LAUNCH_SOURCE")
-        self.launch_source = launch_source if launch_source in ("launcher", "android") else "core"
+        self.launch_source = (
+            launch_source if launch_source in ("launcher", "android") else "core"
+        )
 
-        self.server_url: str = os.environ.get("KIRA_TELEMETRY_SERVER", "https://telemetry.kira-ai.top/api/v1")
+        self.server_url: str = os.environ.get(
+            "KIRA_TELEMETRY_SERVER", "https://telemetry.kira-ai.top/api/v1"
+        )
         self.heartbeat_interval: int = 300  # 5 minutes
         self._http_client: httpx.AsyncClient | None = None
         self.country_code: str | None = None
@@ -77,6 +85,9 @@ class TelemetryClient:
         self._shutdown_event = asyncio.Event()
         self._report_lock = asyncio.Lock()
         self._init_task: asyncio.Task | None = None
+        self._inflight_message_ids: set[str] = set()
+        self._inflight_llm_ids: set[str] = set()
+        self._pending_on_complete: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -93,7 +104,9 @@ class TelemetryClient:
             return
 
         # Use a transport with proxy=None to bypass HTTP_PROXY / HTTPS_PROXY env vars
-        self._http_client = httpx.AsyncClient(timeout=10.0, transport=httpx.AsyncHTTPTransport(proxy=None))
+        self._http_client = httpx.AsyncClient(
+            timeout=10.0, transport=httpx.AsyncHTTPTransport(proxy=None)
+        )
         self._shutdown_event = asyncio.Event()
 
         # Start background workers immediately — they tolerate missing UUID/secret
@@ -116,13 +129,21 @@ class TelemetryClient:
                 self.country_code = await fetch_country_code()
                 self.send_system_startup()
                 if post_event:
-                    self.send_event(post_event, {
-                        "reason": "user_requested",
-                        "client_uuid": self.client_uuid,
-                    }, force=True)
-                logger.debug(f"Telemetry provisioning complete (UUID: {self.client_uuid}).")
+                    self.send_event(
+                        post_event,
+                        {
+                            "reason": "user_requested",
+                            "client_uuid": self.client_uuid,
+                        },
+                        force=True,
+                    )
+                logger.debug(
+                    f"Telemetry provisioning complete (UUID: {self.client_uuid})."
+                )
             else:
-                logger.warning("Telemetry client failed to acquire UUID; events will be dropped.")
+                logger.warning(
+                    "Telemetry client failed to acquire UUID; events will be dropped."
+                )
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -135,13 +156,11 @@ class TelemetryClient:
 
             if self._init_task and not self._init_task.done():
                 self._init_task.cancel()
-                try:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await self._init_task
-                except (asyncio.CancelledError, Exception):
-                    pass
 
-            # Cancel stats/heartbeat first — stats_loop finally block
-            # guarantees _report_lock is released on cancellation.
+            # Cancel stats/heartbeat first — _report_stats uses async with
+            # _report_lock, so cancellation releases the lock if held.
             for task in (self._heartbeat_task, self._stats_task):
                 if task and not task.done():
                     task.cancel()
@@ -150,30 +169,36 @@ class TelemetryClient:
                     except asyncio.CancelledError:
                         pass
                     except Exception as e:
-                        logger.debug(f"Telemetry task {task.get_name()} raised on shutdown: {e}")
+                        logger.debug(
+                            f"Telemetry task {task.get_name()} raised on shutdown: {e}"
+                        )
 
             # Now safe — lock is guaranteed free
             await self._report_stats()
 
             started_ts = self.stats.get_stats("started_ts") if self.stats else None
             if started_ts:
-                uptime_ms = int((datetime.now(timezone.utc).timestamp() - started_ts) * 1000)
+                uptime_ms = int(
+                    (datetime.now(timezone.utc).timestamp() - started_ts) * 1000
+                )
                 self.send_system_shutdown(uptime_ms)
 
             # Restart worker if it already exited but events remain in queue
-            if self._worker_task is None or (self._worker_task.done() and not self._send_queue.empty()):
+            if self._worker_task is None or (
+                self._worker_task.done() and not self._send_queue.empty()
+            ):
                 self._worker_task = asyncio.create_task(self._send_worker())
 
             if self._worker_task and not self._worker_task.done():
                 try:
                     await asyncio.wait_for(self._worker_task, timeout=5.0)
                 except asyncio.TimeoutError:
-                    logger.warning("Telemetry worker did not drain in time; cancelling.")
+                    logger.warning(
+                        "Telemetry worker did not drain in time; cancelling."
+                    )
                     self._worker_task.cancel()
-                    try:
+                    with contextlib.suppress(asyncio.CancelledError):
                         await self._worker_task
-                    except asyncio.CancelledError:
-                        pass
                 except Exception as e:
                     logger.debug(f"Telemetry worker raised on drain: {e}")
 
@@ -189,11 +214,18 @@ class TelemetryClient:
     # Public API
     # ------------------------------------------------------------------
     def is_enabled(self) -> bool:
-        return self.enabled and self.client_uuid is not None and self.secret_key is not None
+        return (
+            self.enabled
+            and self.client_uuid is not None
+            and self.secret_key is not None
+        )
 
     def send_event(
-        self, event_type: str, data: dict[str, Any],
-        force: bool = False, on_success: Any | None = None,
+        self,
+        event_type: str,
+        data: dict[str, Any],
+        force: bool = False,
+        on_success: Any | None = None,
     ) -> None:
         """
         Fire-and-forget event submission.
@@ -211,11 +243,41 @@ class TelemetryClient:
             client_uuid=self.client_uuid,
             timestamp=datetime.now(timezone.utc).isoformat(),
             _on_success=on_success,
+            _on_complete=self._pending_on_complete,
         )
         try:
             self._send_queue.put_nowait(event)
         except asyncio.QueueFull:
             logger.warning("Telemetry send queue is full; dropping event.")
+        else:
+            self._pending_on_complete = None
+
+    def _enqueue_stats_event(
+        self,
+        event_type: str,
+        data: dict[str, Any],
+        ids: list[str],
+        inflight: set[str],
+        mark_reported: Callable[[list[str]], Any],
+    ) -> bool:
+        def _release() -> None:
+            inflight.difference_update(ids)
+
+        self._pending_on_complete = _release
+        try:
+            self.send_event(
+                event_type,
+                data,
+                on_success=lambda ids=ids: mark_reported(ids),
+            )
+        finally:
+            consumed = self._pending_on_complete is None
+            self._pending_on_complete = None
+
+        if consumed:
+            inflight.update(ids)
+            return True
+        return False
 
     async def toggle_telemetry(self, enabled: bool) -> bool:
         """
@@ -228,10 +290,14 @@ class TelemetryClient:
                 logger.error("Cannot toggle telemetry: client not initialized.")
                 return False
 
-            self.send_event(TelemetryEventType.TELEMETRY_DISABLED, {
-                "reason": "user_requested",
-                "client_uuid": self.client_uuid,
-            }, force=True)
+            self.send_event(
+                TelemetryEventType.TELEMETRY_DISABLED,
+                {
+                    "reason": "user_requested",
+                    "client_uuid": self.client_uuid,
+                },
+                force=True,
+            )
 
         self.enabled = enabled
         self._persist_config()
@@ -250,7 +316,9 @@ class TelemetryClient:
             return True
 
         if not self._http_client:
-            self._http_client = httpx.AsyncClient(timeout=10.0, transport=httpx.AsyncHTTPTransport(proxy=None))
+            self._http_client = httpx.AsyncClient(
+                timeout=10.0, transport=httpx.AsyncHTTPTransport(proxy=None)
+            )
 
         self.enabled = True
         self._persist_config()
@@ -260,17 +328,23 @@ class TelemetryClient:
 
         if not self.client_uuid or not self.secret_key:
             # UUID missing — provision in background, start workers now
-            self._init_task = asyncio.create_task(self._initialize_background(TelemetryEventType.TELEMETRY_ENABLED))
+            self._init_task = asyncio.create_task(
+                self._initialize_background(TelemetryEventType.TELEMETRY_ENABLED)
+            )
             self._ensure_workers_running()
             logger.info("Telemetry re-enabled (background provisioning in progress).")
             return True
 
         # UUID already available — fast path
         self._ensure_workers_running()
-        self.send_event(TelemetryEventType.TELEMETRY_ENABLED, {
-            "reason": "user_requested",
-            "client_uuid": self.client_uuid,
-        }, force=True)
+        self.send_event(
+            TelemetryEventType.TELEMETRY_ENABLED,
+            {
+                "reason": "user_requested",
+                "client_uuid": self.client_uuid,
+            },
+            force=True,
+        )
 
         logger.info("Telemetry reopened.")
         return True
@@ -354,7 +428,9 @@ class TelemetryClient:
         """Background loop that sends heartbeat events periodically."""
         while not self._shutdown_event.is_set():
             try:
-                await asyncio.wait_for(self._shutdown_event.wait(), timeout=float(self.heartbeat_interval))
+                await asyncio.wait_for(
+                    self._shutdown_event.wait(), timeout=float(self.heartbeat_interval)
+                )
             except asyncio.TimeoutError:
                 pass
             else:
@@ -362,7 +438,9 @@ class TelemetryClient:
 
             started_ts = self.stats.get_stats("started_ts") if self.stats else None
             if started_ts:
-                uptime_ms = int((datetime.now(timezone.utc).timestamp() - started_ts) * 1000)
+                uptime_ms = int(
+                    (datetime.now(timezone.utc).timestamp() - started_ts) * 1000
+                )
                 self.send_heartbeat(uptime_ms=uptime_ms)
 
     async def _send_worker(self) -> None:
@@ -380,6 +458,8 @@ class TelemetryClient:
                 payload["signature"] = self._sign_payload(payload)
             except Exception as e:
                 logger.error(f"Failed to sign telemetry event: {e}")
+                if event._on_complete:
+                    event._on_complete()
                 continue
 
             try:
@@ -399,11 +479,20 @@ class TelemetryClient:
                         logger.warning(f"Telemetry on_success callback failed: {e}")
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 403:
-                    logger.warning("Telemetry rejected by server (disabled or bad signature).")
+                    logger.warning(
+                        "Telemetry rejected by server (disabled or bad signature)."
+                    )
                 else:
-                    logger.warning(f"Telemetry server returned {e.response.status_code}: {e}")
+                    logger.warning(
+                        f"Telemetry server returned {e.response.status_code}: {e}"
+                    )
             except Exception as e:
-                logger.warning(f"Failed to send telemetry event: {type(e).__name__}: {e}")
+                logger.warning(
+                    f"Failed to send telemetry event: {type(e).__name__}: {e}"
+                )
+            finally:
+                if event._on_complete:
+                    event._on_complete()
 
     # ------------------------------------------------------------------
     # Convenience helpers for common events
@@ -423,40 +512,44 @@ class TelemetryClient:
         self.send_event(TelemetryEventType.SYSTEM_STARTUP, data)
 
     def send_system_shutdown(self, uptime_duration_ms: int) -> None:
-        self.send_event(TelemetryEventType.SYSTEM_SHUTDOWN, {
-            "uptime_duration_ms": uptime_duration_ms,
-            "launch_source": self.launch_source,
-        })
+        self.send_event(
+            TelemetryEventType.SYSTEM_SHUTDOWN,
+            {
+                "uptime_duration_ms": uptime_duration_ms,
+                "launch_source": self.launch_source,
+            },
+        )
 
     def send_heartbeat(self, uptime_ms: int, active_connections: int = 0) -> None:
-        self.send_event(TelemetryEventType.HEARTBEAT, {
-            "uptime_ms": uptime_ms,
-            "active_connections": active_connections,
-        })
+        self.send_event(
+            TelemetryEventType.HEARTBEAT,
+            {
+                "uptime_ms": uptime_ms,
+                "active_connections": active_connections,
+            },
+        )
 
     # ------------------------------------------------------------------
     # Hourly stats aggregation
     # ------------------------------------------------------------------
     async def _stats_loop(self) -> None:
         """Background loop that aggregates and reports telemetry data every 30 minutes."""
-        try:
-            while not self._shutdown_event.is_set():
-                try:
-                    await asyncio.wait_for(self._shutdown_event.wait(), timeout=1800.0)
-                except asyncio.TimeoutError:
-                    pass
-                else:
-                    break
+        while not self._shutdown_event.is_set():
+            try:
+                await asyncio.wait_for(self._shutdown_event.wait(), timeout=1800.0)
+            except asyncio.TimeoutError:
+                pass
+            else:
+                break
 
-                await self._report_stats()
-        finally:
-            # Guarantee the lock is released if this task is cancelled while inside _report_stats
-            if self._report_lock.locked():
-                self._report_lock.release()
+            await self._report_stats()
 
     async def _report_stats(self) -> None:
         """Aggregate unreported records and queue for sending. Marking is done by the worker on success."""
-        await self._report_lock.acquire()
+        async with self._report_lock:
+            await self._report_stats_locked()
+
+    async def _report_stats_locked(self) -> None:
         try:
             since_ts = int(time.time()) - 12 * 3600
             event_count = 0
@@ -470,6 +563,8 @@ class TelemetryClient:
                 by_hour: dict[int, dict[str, int]] = {}
                 msg_ids_by_hour: dict[int, list[str]] = {}
                 for row in msg_rows:
+                    if row["id"] in self._inflight_message_ids:
+                        continue
                     platforms = by_hour.setdefault(row["hour_ts"], {})
                     platforms[row["platform"]] = platforms.get(row["platform"], 0) + 1
                     msg_ids_by_hour.setdefault(row["hour_ts"], []).append(row["id"])
@@ -477,13 +572,21 @@ class TelemetryClient:
                     ids = msg_ids_by_hour.get(hour_ts, [])
                     if not ids:
                         continue
-                    self.send_event(TelemetryEventType.MESSAGE_STATS, {
-                        "hour": datetime.fromtimestamp(hour_ts, tz=timezone.utc).isoformat(),
-                        "total_messages": sum(platforms.values()),
-                        "messages_by_platform": platforms,
-                        "time_window_minutes": 60,
-                    }, on_success=lambda ids=ids: self.db.mark_telemetry_messages_by_ids(ids))
-                    event_count += 1
+                    if self._enqueue_stats_event(
+                        TelemetryEventType.MESSAGE_STATS,
+                        {
+                            "hour": datetime.fromtimestamp(
+                                hour_ts, tz=timezone.utc
+                            ).isoformat(),
+                            "total_messages": sum(platforms.values()),
+                            "messages_by_platform": platforms,
+                            "time_window_minutes": 60,
+                        },
+                        ids,
+                        self._inflight_message_ids,
+                        self.db.mark_telemetry_messages_by_ids,
+                    ):
+                        event_count += 1
 
             # LLM usage stats — one event per hour, models nested. Same single-snapshot
             # approach: aggregate measures and collect ids from the same rows.
@@ -492,6 +595,8 @@ class TelemetryClient:
                 llm_by_hour: dict[int, list[dict]] = {}
                 llm_ids_by_hour: dict[int, list[str]] = {}
                 for row in llm_rows:
+                    if row["id"] in self._inflight_llm_ids:
+                        continue
                     llm_by_hour.setdefault(row["hour_ts"], []).append(row)
                     llm_ids_by_hour.setdefault(row["hour_ts"], []).append(row["id"])
                 for hour_ts, rows in llm_by_hour.items():
@@ -504,9 +609,17 @@ class TelemetryClient:
                     for r in rows:
                         source_models = per_source.setdefault(r["source"], {})
                         for model_totals in (per_model, source_models):
-                            m = model_totals.setdefault(r["model"], {
-                                "calls": 0, "success": 0, "input": 0, "output": 0, "cached": 0, "resp_ms": 0,
-                            })
+                            m = model_totals.setdefault(
+                                r["model"],
+                                {
+                                    "calls": 0,
+                                    "success": 0,
+                                    "input": 0,
+                                    "output": 0,
+                                    "cached": 0,
+                                    "resp_ms": 0,
+                                },
+                            )
                             m["calls"] += 1
                             m["success"] += int(r["success"])
                             m["input"] += r["input_tokens"]
@@ -519,21 +632,32 @@ class TelemetryClient:
                     total_output = sum(m["output"] for m in per_model.values())
                     total_cached = sum(m["cached"] for m in per_model.values())
                     total_resp_ms = sum(m["resp_ms"] for m in per_model.values())
-                    self.send_event(TelemetryEventType.LLM_USAGE, {
-                        "hour": datetime.fromtimestamp(hour_ts, tz=timezone.utc).isoformat(),
-                        "total_calls": total_calls,
-                        "success_calls": total_success,
-                        "failed_calls": total_calls - total_success,
-                        "total_input_tokens": total_input,
-                        "total_output_tokens": total_output,
-                        "total_cached_tokens": total_cached,
-                        "avg_response_time_ms": int(total_resp_ms / total_calls) if total_calls else 0,
-                        "models": _llm_model_stats(per_model),
-                        "models_by_source": {
-                            source: _llm_model_stats(source_models) for source, source_models in per_source.items()
+                    if self._enqueue_stats_event(
+                        TelemetryEventType.LLM_USAGE,
+                        {
+                            "hour": datetime.fromtimestamp(
+                                hour_ts, tz=timezone.utc
+                            ).isoformat(),
+                            "total_calls": total_calls,
+                            "success_calls": total_success,
+                            "failed_calls": total_calls - total_success,
+                            "total_input_tokens": total_input,
+                            "total_output_tokens": total_output,
+                            "total_cached_tokens": total_cached,
+                            "avg_response_time_ms": int(total_resp_ms / total_calls)
+                            if total_calls
+                            else 0,
+                            "models": _llm_model_stats(per_model),
+                            "models_by_source": {
+                                source: _llm_model_stats(source_models)
+                                for source, source_models in per_source.items()
+                            },
                         },
-                    }, on_success=lambda ids=ids: self.db.mark_telemetry_llm_by_ids(ids))
-                    event_count += 1
+                        ids,
+                        self._inflight_llm_ids,
+                        self.db.mark_telemetry_llm_by_ids,
+                    ):
+                        event_count += 1
 
             if event_count:
                 logger.info(f"Queued {event_count} hourly stats events for sending.")
@@ -544,6 +668,3 @@ class TelemetryClient:
 
         except Exception as e:
             logger.warning(f"Failed to report hourly stats: {e}")
-        finally:
-            if self._report_lock.locked():
-                self._report_lock.release()

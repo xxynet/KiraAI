@@ -1,0 +1,14 @@
+/* Semantic border colors preserve the previous palette in both themes. */
+@layer utilities {
+  .border-divider {
+    border-color: var(--color-border-divider);
+  }
+
+  .border-divider-soft {
+    border-color: var(--color-border-divider-soft);
+  }
+
+  .border-control {
+    border-color: var(--color-border-control);
+  }
+}

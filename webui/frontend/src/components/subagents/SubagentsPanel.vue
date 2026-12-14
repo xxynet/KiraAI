@@ -3,7 +3,7 @@
     <div class="flex flex-wrap items-center gap-2 mb-4">
       <button
         type="button"
-        class="inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+        class="inline-flex items-center px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
         :disabled="loading || operationsBusy"
         @click="openEditor()"
       >
@@ -12,7 +12,7 @@
       </button>
       <button
         type="button"
-        class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+        class="inline-flex shrink-0 items-center whitespace-nowrap px-3 py-1.5 border border-control rounded-md text-xs font-medium text-theme-body bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
         :disabled="loading || operationsBusy"
         @click="loadPresets"
       >
@@ -37,7 +37,7 @@
       </div>
     </div>
     <div v-else-if="loading" role="status" class="flex justify-center items-center gap-2 py-12 text-sm text-theme-subtle">
-      <IconSpinner class="animate-spin h-6 w-6 text-blue-600 dark:text-blue-400" />
+      <IconSpinner class="animate-spin h-6 w-6 text-status-info" />
       {{ $t('plugin.status_loading') }}
     </div>
     <div v-else-if="!presets.length" class="flex justify-center items-center py-12">
@@ -56,7 +56,7 @@
       <article
         v-for="preset in filteredPresets"
         :key="preset.id"
-        class="bg-white dark:bg-gray-900 rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+        class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none"
         role="button"
         :tabindex="operationsBusy ? -1 : 0"
         :aria-disabled="operationsBusy"
@@ -70,20 +70,13 @@
             <p class="mt-1 text-xs text-theme-subtle break-all">{{ preset.plugin_id ? $t('plugin.subagents.plugin_source', { plugin: preset.plugin_id }) : $t('plugin.subagents.user_source') }}</p>
             <p class="mt-1 text-xs text-theme-subtle">{{ $t(preset.max_steps === -1 ? 'plugin.subagents.summary_unlimited' : 'plugin.subagents.summary', { steps: preset.max_steps, mode: $t('plugin.subagents.mode_' + preset.tool_mode) }) }}</p>
           </div>
-          <button
-            type="button"
-            class="ml-2 relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50"
-            :class="preset.enabled ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500' : 'bg-gray-200 border-gray-300 dark:bg-gray-700 dark:border-gray-600'"
-            :aria-pressed="preset.enabled"
-            :aria-label="$t('plugin.subagents.toggle_label', { name: preset.name })"
+<ToggleSwitch
+            class="ml-2"
+            :model-value="preset.enabled"
             :disabled="operationsBusy || !!preset.plugin_id"
+            :aria-label="$t('plugin.subagents.toggle_label', { name: preset.name })"
             @click.stop="togglePreset(preset)"
-          >
-            <span
-              class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-              :class="preset.enabled ? 'translate-x-4' : 'translate-x-0'"
-            />
-          </button>
+          />
         </div>
         <p v-if="preset.description" class="text-sm text-theme-supporting line-clamp-3 whitespace-pre-wrap mb-3">{{ preset.description }}</p>
         <div class="mt-auto">
@@ -91,14 +84,14 @@
           <div class="flex items-center justify-end space-x-3">
             <button
               type="button"
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
               :disabled="operationsBusy"
               @click.stop="openEditor(preset)"
             >{{ $t(preset.plugin_id ? 'plugin.subagents.view' : 'plugin.configure') }}</button>
             <button
               v-if="!preset.plugin_id"
               type="button"
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50"
               :disabled="operationsBusy"
               @click.stop="confirmDelete(preset)"
             >{{ $t('common.delete') }}</button>
@@ -115,7 +108,7 @@
     @update:model-value="setEditorVisible"
   >
     <form class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col max-h-[90vh]" @submit.prevent="savePreset">
-      <div class="flex justify-between items-center gap-4 px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <div class="flex justify-between items-center gap-4 px-6 py-4 border-b border-divider">
         <div class="min-w-0">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t(readOnly ? 'plugin.subagents.view' : editingId ? 'plugin.subagents.edit' : 'plugin.subagents.create') }}</h3>
           <p class="mt-1 text-sm text-theme-subtle break-words">{{ editingId ? form.name : $t('plugin.subagents.description') }}</p>
@@ -143,7 +136,7 @@
           </div>
           <div class="flex items-center justify-between gap-4">
             <span class="text-sm text-theme-body">{{ $t('plugin.subagents.enabled') }}</span>
-            <SubagentPresetSwitch
+            <ToggleSwitch
               v-model="form.enabled"
               :aria-label="$t('plugin.subagents.enabled')"
             />
@@ -157,9 +150,9 @@
               :disabled="saving || readOnly || modelsLoading"
               @update:model-value="form.model = $event || null"
             />
-            <div v-if="modelsError" role="alert" class="mt-1 text-xs text-red-600 dark:text-red-400">
+            <div v-if="modelsError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ modelsError }}</p>
-              <button type="button" class="mt-1 text-blue-600 hover:underline dark:text-blue-400" :disabled="saving || modelsLoading" @click="loadModelOptions">{{ $t('common.refresh') }}</button>
+              <button type="button" class="mt-1 text-status-info hover:underline" :disabled="saving || modelsLoading" @click="loadModelOptions">{{ $t('common.refresh') }}</button>
             </div>
           </div>
           <div>
@@ -176,9 +169,9 @@
               @update:model-value="form.persona_id = $event || null"
             />
             <p class="mt-1 text-xs text-theme-subtle">{{ $t('plugin.subagents.persona_hint') }}</p>
-            <div v-if="personasError" role="alert" class="mt-1 text-xs text-red-600 dark:text-red-400">
+            <div v-if="personasError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ personasError }}</p>
-              <button type="button" class="mt-1 text-blue-600 hover:underline dark:text-blue-400" :disabled="saving || personasLoading" @click="loadPersonaOptions">{{ $t('common.refresh') }}</button>
+              <button type="button" class="mt-1 text-status-info hover:underline" :disabled="saving || personasLoading" @click="loadPersonaOptions">{{ $t('common.refresh') }}</button>
             </div>
           </div>
           <div v-if="form.instruction_source !== 'persona'">
@@ -206,7 +199,7 @@
               <p id="subagent-exclude-tools-label" class="text-sm font-medium text-theme-body">{{ $t('plugin.subagents.exclude_tools_from_main') }}</p>
               <p id="subagent-exclude-tools-hint" class="mt-1 text-xs text-theme-subtle">{{ $t('plugin.subagents.exclude_tools_from_main_hint') }}</p>
             </div>
-            <SubagentPresetSwitch
+            <ToggleSwitch
               v-model="form.exclude_tools_from_main"
               aria-labelledby="subagent-exclude-tools-label"
               aria-describedby="subagent-exclude-tools-hint"
@@ -224,16 +217,16 @@
               :placeholder="$t(skillsLoading ? 'plugin.status_loading' : 'plugin.subagents.choose_skills')"
               :disabled="saving || skillsLoading"
             />
-            <p v-if="skillsError" role="alert" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ skillsError }}</p>
+            <p v-if="skillsError" role="alert" class="mt-1 text-xs text-status-danger">{{ skillsError }}</p>
             <p v-else-if="!skillsLoading && !skillOptions.length" class="mt-1 text-xs text-theme-subtle">{{ $t('plugin.no_skills') }}</p>
             <p class="mt-1 text-xs text-theme-subtle">{{ $t('plugin.subagents.skills_hint') }}</p>
           </div>
-          <p v-if="saveError" role="alert" class="whitespace-pre-wrap break-words text-sm text-red-600 dark:text-red-400">{{ saveError }}</p>
+          <p v-if="saveError" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ saveError }}</p>
         </fieldset>
       </div>
-      <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-        <button type="button" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" :disabled="saving" @click="editorVisible = false">{{ $t(readOnly ? 'plugin.close' : 'plugin.config_modal_cancel') }}</button>
-        <button v-if="!readOnly" type="submit" class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="saving">{{ $t(saving ? 'plugin.subagents.saving' : 'plugin.config_modal_save') }}</button>
+      <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
+        <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" :disabled="saving" @click="editorVisible = false">{{ $t(readOnly ? 'plugin.close' : 'plugin.config_modal_cancel') }}</button>
+        <button v-if="!readOnly" type="submit" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="saving">{{ $t(saving ? 'plugin.subagents.saving' : 'plugin.config_modal_save') }}</button>
       </div>
     </form>
   </Modal>
@@ -264,7 +257,7 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
-import SubagentPresetSwitch from './SubagentPresetSwitch.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import SubagentToolPicker from './SubagentToolPicker.vue'
 
 const { t } = useI18n()

@@ -1,8 +1,10 @@
+import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
+from urllib.parse import unquote_to_bytes
 
 from core.chat.message_elements import Image, Record, Video
 
@@ -95,46 +97,72 @@ class LLMModelClient(BaseModelClient):
     async def health_check(self) -> None:
         from core.agent.message import OpenAIMessage
 
-        await self.chat(LLMRequest(
-            messages=[OpenAIMessage(role="user", content="Say 'pong'")],
-            tools=None,
-            tool_choice="none",
-        ))
+        await self.chat(
+            LLMRequest(
+                messages=[OpenAIMessage(role="user", content="Say 'pong'")],
+                tools=None,
+                tool_choice="none",
+            )
+        )
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
         pass
 
-    async def chat_stream(self, request: LLMRequest, **kwargs) -> AsyncGenerator[LLMStreamChunk, None]:
+    async def chat_stream(
+        self, request: LLMRequest, **kwargs
+    ) -> AsyncGenerator[LLMStreamChunk, None]:
         """Default fallback: wraps the non-streaming chat() as a single-chunk stream."""
         resp = await self.chat(request, **kwargs)
-        usage = None
-        if resp.input_tokens is not None:
-            usage = {
-                "input_tokens": resp.input_tokens,
-                "output_tokens": resp.output_tokens,
-                "cached_tokens": resp.cached_tokens,
-            }
         yield LLMStreamChunk(
+            response=resp,
             delta_text=resp.text_response,
             delta_reasoning=resp.reasoning_content,
             tool_calls_delta=resp.tool_calls,
             is_final=True,
             finish_reason="tool_calls" if resp.tool_calls else "stop",
-            usage=usage,
+            usage=resp.usage,
         )
 
 
 class TTSModelClient(BaseModelClient):
     type = ModelType.TTS
 
-    def __init__(self, model: ModelInfo):
-        super().__init__(model)
-
     async def health_check(self) -> None:
-        await self.text_to_speech("ping")
+        """Require a complete clip even when the provider signals failure with None."""
+        if await self.text_to_speech("ping") is None:
+            raise ProviderAPIError("Speech synthesis returned no audio")
 
-    async def text_to_speech(self, text: str, **kwargs) -> Record:
-        pass
+    async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        """Return a complete clip. Providers may raise or return None on failure."""
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        """Yield raw audio bytes in order, with no MIME type attached.
+
+        Chunks need not be independently decodable, and a stream may yield no
+        chunks. Callers that stop consuming early should close the generator to
+        release resources. This method's presence does not imply native streaming:
+        the default implementation waits for a complete clip and yields it once
+        if non-empty.
+        """
+        record = await self.text_to_speech(text, **kwargs)
+        if record is None:
+            return
+        if record.file_type == "data_url":
+            header, separator, payload = record.file.partition(",")
+            if not separator:
+                raise ValueError("Invalid data URL")
+            audio = unquote_to_bytes(payload)
+            if header.lower().endswith(";base64"):
+                audio = base64.b64decode(audio)
+        else:
+            encoded = await record.to_base64()
+            if not encoded:
+                return
+            audio = base64.b64decode(encoded)
+        if audio:
+            yield audio
 
 
 class STTModelClient(BaseModelClient):
@@ -166,7 +194,9 @@ class VideoModelClient(BaseModelClient):
     def __init__(self, model: ModelInfo):
         super().__init__(model)
 
-    async def generate_video(self, prompt: str, ref: list[Image] | None = None, duration: int = 5, **kwargs) -> Video:
+    async def generate_video(
+        self, prompt: str, ref: list[Image] | None = None, duration: int = 5, **kwargs
+    ) -> Video:
         pass
 
 
@@ -210,11 +240,7 @@ class RerankModelClient(BaseModelClient):
 
     @abstractmethod
     async def rerank(
-        self,
-        query: str,
-        documents: list[str],
-        top_n: int | None = None,
-        **kwargs
+        self, query: str, documents: list[str], top_n: int | None = None, **kwargs
     ) -> list[RerankResult]:
         """
         Return the results sorted by relevance (High -> Low)
@@ -233,7 +259,10 @@ class DecisionModelClient(BaseModelClient):
 
     @abstractmethod
     async def noul(
-        self, state: DecisionContent, instructions: DecisionContent | None = None, *,
+        self,
+        state: DecisionContent,
+        instructions: DecisionContent | None = None,
+        *,
         criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
     ) -> NoulResponse:
         """Return the probability that a yes/no question is true."""
@@ -241,7 +270,10 @@ class DecisionModelClient(BaseModelClient):
 
     @abstractmethod
     async def choice(
-        self, state: DecisionContent, instructions: DecisionContent | None = None, *,
+        self,
+        state: DecisionContent,
+        instructions: DecisionContent | None = None,
+        *,
         criteria: dict[str, DecisionContent | None],
     ) -> ChoiceResponse:
         """Select one option from named criteria."""
@@ -249,7 +281,10 @@ class DecisionModelClient(BaseModelClient):
 
     @abstractmethod
     async def score(
-        self, state: DecisionContent, instructions: DecisionContent | None = None, *,
+        self,
+        state: DecisionContent,
+        instructions: DecisionContent | None = None,
+        *,
         criteria: list[DecisionContent],
     ) -> ScoreResponse:
         """Rate the state against ordered descriptive levels."""
@@ -272,7 +307,7 @@ class BaseProvider(ABC):
     async def get_model_list(self, model_type: str) -> list[dict]:
         """List models for a capability, defaulting to the provider's existing catalog."""
         return await self.get_llm_list()
-    
+
     async def get_llm_list(self) -> list[dict]:
         """
         Fetch available models from the provider's remote API.

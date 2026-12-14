@@ -33,7 +33,10 @@
           "default": {},
           "hint": "Custom headers passed to OpenAI Client",
           "locales": {
-            "zh": { "name": "自定义请求头", "hint": "传递给 OpenAI 客户端的自定义请求头" }
+            "zh": {
+              "name": "自定义请求头",
+              "hint": "传递给 OpenAI 客户端的自定义请求头"
+            }
           }
         }
       }
@@ -77,7 +80,10 @@
             "default": {},
             "hint": "Additional fields merged into the request body (JSON object)",
             "locales": {
-              "zh": { "name": "自定义请求体", "hint": "合并到请求体中的额外字段（JSON 对象）" }
+              "zh": {
+                "name": "自定义请求体",
+                "hint": "合并到请求体中的额外字段（JSON 对象）"
+              }
             }
           }
         }
@@ -100,7 +106,10 @@
         "default": null,
         "hint": "Optional ISO-639-1 language code to improve transcription accuracy",
         "locales": {
-          "zh": { "name": "语言", "hint": "可选的 ISO-639-1 语言代码，用于提高转写准确度" }
+          "zh": {
+            "name": "语言",
+            "hint": "可选的 ISO-639-1 语言代码，用于提高转写准确度"
+          }
         }
       },
       "prompt": {
@@ -114,6 +123,31 @@
       }
     },
     "tts": {
+      "voice_name": {
+        "name": "Voice",
+        "type": "string",
+        "default": "",
+        "hint": "Enter a supported voice, such as alloy or nova. Some providers reject an empty voice. The voice field in Extra Body overrides this value.",
+        "locales": {
+          "zh": {
+            "name": "音色（voice）",
+            "hint": "填写服务商支持的音色名称，例如 alloy 或 nova。留空可能导致合成失败。自定义请求体中的 voice 会覆盖此设置。"
+          }
+        }
+      },
+      "response_format": {
+        "name": "Audio Format",
+        "type": "string",
+        "default": "mp3",
+        "options": ["mp3", "opus", "aac", "flac", "wav"],
+        "hint": "Choose a format supported by your provider (default: mp3). The response_format field in Extra Body overrides this selection.",
+        "locales": {
+          "zh": {
+            "name": "音频格式",
+            "hint": "请选择服务商支持的格式，默认为 mp3。自定义请求体中的 response_format 会覆盖此选择。"
+          }
+        }
+      },
       "section_advanced": {
         "type": "section",
         "name": "Advanced Settings",
@@ -127,9 +161,12 @@
             "name": "Extra Body",
             "type": "json",
             "default": {},
-            "hint": "Additional fields merged into the request body (JSON object)",
+            "hint": "Default speech parameters as a JSON object. Matching fields override the settings above.",
             "locales": {
-              "zh": { "name": "自定义请求体", "hint": "合并到请求体中的额外字段（JSON 对象）" }
+              "zh": {
+                "name": "自定义请求体",
+                "hint": "语音合成的默认附加参数（JSON 对象）。同名字段会覆盖上方设置。"
+              }
             }
           }
         }
@@ -153,7 +190,10 @@
         "options": ["v1/image", "v1/chat"],
         "hint": "Endpoint to send image generation requests. Use v1/chat for multimodal chat models that return images via chat completions.",
         "locales": {
-          "zh": { "name": "端点", "hint": "发送图片生成请求的端点。使用 v1/chat 以支持通过聊天补全返回图片的多模态聊天模型。" }
+          "zh": {
+            "name": "端点",
+            "hint": "发送图片生成请求的端点。使用 v1/chat 以支持通过聊天补全返回图片的多模态聊天模型。"
+          }
         }
       },
       "size": {
@@ -163,7 +203,10 @@
         "enum": ["256x256", "512x512", "1024x1024", "1024x1792", "1792x1024"],
         "hint": "Image size (e.g., 1024x1024). Only applies to v1/image endpoint.",
         "locales": {
-          "zh": { "name": "图片尺寸", "hint": "图片尺寸（如 1024x1024），仅适用于 v1/image 端点。" }
+          "zh": {
+            "name": "图片尺寸",
+            "hint": "图片尺寸（如 1024x1024），仅适用于 v1/image 端点。"
+          }
         }
       }
     },
@@ -185,7 +228,10 @@
         "min": 0,
         "hint": "Requests slower than this threshold (seconds) will be logged as slow requests",
         "locales": {
-          "zh": { "name": "慢请求阈值", "hint": "超过此阈值（秒）的请求将被记录为慢请求" }
+          "zh": {
+            "name": "慢请求阈值",
+            "hint": "超过此阈值（秒）的请求将被记录为慢请求"
+          }
         }
       }
     }

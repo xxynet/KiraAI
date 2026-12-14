@@ -23,6 +23,10 @@ from core.provider import (
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import build_llm_default_headers
+from core.provider.token_usage import (
+    TokenUsage,
+    extract_openai_usage,
+)
 from core.utils.media_refs import resolve_media_references
 
 logger = get_logger("provider", "purple")
@@ -48,7 +52,8 @@ class DeepSeekLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=(self.model.provider_config.get("base_url") or "").strip()
+            or "https://api.deepseek.com",
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -60,6 +65,7 @@ class DeepSeekLLMClient(LLMModelClient):
         model_config = self.model.model_config or {}
         thinking_enabled = model_config.get("thinking_enabled", True)
         reasoning_effort = model_config.get("reasoning_effort", "high")
+        timeout = model_config.get("timeout")
         section_advanced = model_config.get("section_advanced") or {}
         user_extra_body = section_advanced.get("extra_body")
 
@@ -77,7 +83,10 @@ class DeepSeekLLMClient(LLMModelClient):
             "model": self.model.model_name,
             "messages": [provider_message_dict(m) for m in request.messages],
             "tools": request.tools if request.tools else NOT_GIVEN,
-            "tool_choice": request.tool_choice if request.tool_choice != "none" else NOT_GIVEN,
+            "tool_choice": request.tool_choice
+            if request.tool_choice != "none"
+            else NOT_GIVEN,
+            "timeout": timeout if timeout is not None else NOT_GIVEN,
         }
 
         if thinking_enabled:
@@ -95,12 +104,16 @@ class DeepSeekLLMClient(LLMModelClient):
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
         async with self._build_client() as client:
             messages = await resolve_media_references(request.messages)
-            request_kwargs = self._build_request_kwargs(request, messages=messages, **kwargs)
+            request_kwargs = self._build_request_kwargs(
+                request, messages=messages, **kwargs
+            )
 
             start_time = time.perf_counter()
             response = await client.chat.completions.create(**request_kwargs)
             if not isinstance(getattr(response, "choices", None), list):
-                raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}")
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+                )
             end_time = time.perf_counter()
 
         llm_resp = LLMResponse("")
@@ -113,14 +126,16 @@ class DeepSeekLLMClient(LLMModelClient):
             if message.tool_calls:
                 for tool_call in message.tool_calls:
                     name = tool_call.function.name
-                    llm_resp.tool_calls.append({
-                        "id": tool_call.id,
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "arguments": tool_call.function.arguments
+                    llm_resp.tool_calls.append(
+                        {
+                            "id": tool_call.id,
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": tool_call.function.arguments,
+                            },
                         }
-                    })
+                    )
 
             content = message.content if message.content else ""
             # DeepSeek returns reasoning_content alongside content
@@ -128,39 +143,43 @@ class DeepSeekLLMClient(LLMModelClient):
             llm_resp.text_response = content
             llm_resp.reasoning_content = reasoning_content
 
-            if response.usage:
-                llm_resp.input_tokens = response.usage.prompt_tokens
-                llm_resp.output_tokens = response.usage.completion_tokens
-                # DeepSeek cache hit tokens
-                llm_resp.cached_tokens = getattr(response.usage, "prompt_cache_hit_tokens", None)
+            llm_resp.usage = extract_openai_usage(getattr(response, "usage", None))
 
         return llm_resp
 
-
-    async def chat_stream(self, request: LLMRequest, **kwargs) -> AsyncGenerator[LLMStreamChunk, None]:
+    async def chat_stream(
+        self, request: LLMRequest, **kwargs
+    ) -> AsyncGenerator[LLMStreamChunk, None]:
         async with self._build_client() as client:
             messages = await resolve_media_references(request.messages)
             request_kwargs = self._build_request_kwargs(
                 request, messages=messages, stream=True, **kwargs
             )
-            request_kwargs["stream_options"] = {"include_usage": True}
+            request_kwargs.setdefault("stream_options", {"include_usage": True})
 
             stream = await client.chat.completions.create(**request_kwargs)
             if not hasattr(stream, "__aiter__"):
-                raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}")
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
+                )
+            usage = TokenUsage()
+            emitted_usage = usage
             async for event in stream:
                 if not isinstance(getattr(event, "choices", None), list):
-                    raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}")
+                    raise ProviderAPIError(
+                        f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}"
+                    )
+                event_usage = extract_openai_usage(getattr(event, "usage", None))
+                if event_usage is not None:
+                    usage = usage.merge(event_usage)
+
                 # Usage-only event (sent by OpenAI API after the final choice chunk)
                 if not event.choices:
-                    if event.usage:
+                    if event_usage is not None:
+                        emitted_usage = usage
                         yield LLMStreamChunk(
                             is_final=True,
-                            usage={
-                                "input_tokens": event.usage.prompt_tokens,
-                                "output_tokens": event.usage.completion_tokens,
-                                "cached_tokens": getattr(event.usage, "prompt_cache_hit_tokens", None),
-                            },
+                            usage=usage,
                         )
                     continue
 
@@ -186,8 +205,12 @@ class DeepSeekLLMClient(LLMModelClient):
                             "id": tc.id or "",
                             "type": "function",
                             "function": {
-                                "name": tc.function.name if tc.function and tc.function.name else "",
-                                "arguments": tc.function.arguments if tc.function and tc.function.arguments else "",
+                                "name": tc.function.name
+                                if tc.function and tc.function.name
+                                else "",
+                                "arguments": tc.function.arguments
+                                if tc.function and tc.function.arguments
+                                else "",
                             },
                         }
                         chunk.tool_calls_delta.append(fragment)
@@ -197,14 +220,22 @@ class DeepSeekLLMClient(LLMModelClient):
                 if finish_reason:
                     chunk.is_final = True
                     chunk.finish_reason = finish_reason
+                    if usage.has_counts:
+                        chunk.usage = usage
+                        emitted_usage = usage
 
                 yield chunk
+
+            if usage != emitted_usage:
+                yield LLMStreamChunk(usage=usage)
 
 
 async def _post_audio_tool(model: ModelInfo, tool: str, **kwargs) -> httpx.Response:
     provider_config = model.provider_config or {}
     model_config = model.model_config or {}
-    base_url = httpx.URL(provider_config.get("base_url") or "https://api.deepseek.com")
+    base_url = httpx.URL(
+        (provider_config.get("base_url") or "").strip() or "https://api.deepseek.com"
+    )
     path = base_url.path.rstrip("/")
     if not path.endswith("/v1"):
         path += "/v1"
@@ -276,7 +307,9 @@ class DeepSeekSTTClient(STTModelClient):
         else:
             raise ValueError("DeepSeek ASR requires 16-bit PCM WAV or Ogg Opus audio")
 
-        response = await _post_audio_tool(self.model, "asr", files={"file": (filename, audio, mime)})
+        response = await _post_audio_tool(
+            self.model, "asr", files={"file": (filename, audio, mime)}
+        )
         result = response.json()
         if not isinstance(result, dict) or not isinstance(result.get("text"), str):
             raise ProviderAPIError("DeepSeek ASR response is missing transcript text")
@@ -292,7 +325,9 @@ class DeepSeekTTSClient(TTSModelClient):
         payload = {
             "text": text,
             "voice_id": kwargs.get("voice_id", config.get("voice_id", "stella")),
-            "filter_markdown": kwargs.get("filter_markdown", config.get("filter_markdown", True)),
+            "filter_markdown": kwargs.get(
+                "filter_markdown", config.get("filter_markdown", True)
+            ),
             "format": "wav",
         }
         response = await _post_audio_tool(self.model, "tts", json=payload)
@@ -300,4 +335,8 @@ class DeepSeekTTSClient(TTSModelClient):
             raise ProviderAPIError("DeepSeek TTS response did not contain WAV audio")
 
         audio = await asyncio.to_thread(base64.b64encode, response.content)
-        return Record(record=f"base64://{audio.decode('ascii')}", name="speech.wav", mime="audio/wav")
+        return Record(
+            record=f"base64://{audio.decode('ascii')}",
+            name="speech.wav",
+            mime="audio/wav",
+        )

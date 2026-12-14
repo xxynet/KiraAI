@@ -12,20 +12,20 @@
         :label="$t('plugin.components_tools_hint')"
         class="mt-2"
       />
-      <ul class="mt-2 divide-y divide-gray-200 rounded-lg border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+      <ul class="mt-2 divide-y divide-gray-200 rounded-lg border border-divider dark:divide-gray-700">
         <li v-for="(component, index) in group.items" :key="index" class="px-4 py-3">
           <div v-if="component.type === 'page'" class="flex flex-wrap items-start justify-between gap-2 text-sm">
             <RouterLink
               :to="pagePath(component.name, true)"
               :title="$t('plugin.page_open_in_webui')"
-              class="break-all font-mono text-blue-600 hover:underline dark:text-blue-400"
+              class="break-all font-mono text-status-info hover:underline"
             >{{ component.name }}</RouterLink>
             <a
               :href="pagePath(component.name)"
               :title="$t('plugin.page_open_new_tab_hint')"
               target="_blank"
               rel="noopener noreferrer"
-              class="inline-flex shrink-0 items-center gap-1 text-blue-600 hover:underline dark:text-blue-400"
+              class="inline-flex shrink-0 items-center gap-1 text-status-info hover:underline"
             >
               {{ $t('plugin.page_open_new_tab') }}
               <IconExternalLink class="h-4 w-4" />

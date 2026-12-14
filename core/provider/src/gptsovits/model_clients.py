@@ -1,47 +1,79 @@
 import asyncio
 import base64
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
 import aiohttp
 
 from core.chat.message_elements import Record
 from core.logging_manager import get_logger
-from core.provider import ModelInfo, TTSModelClient
+from core.provider import TTSModelClient
 
 logger = get_logger("provider", "purple")
 
 
+class _UnexpectedTTSStatus(RuntimeError):
+    pass
+
+
 class GptSovitsTTSClient(TTSModelClient):
-    def __init__(self, model: ModelInfo):
-        super().__init__(model)
+    """Synthesize WAV audio through the GPT-SoVITS API."""
 
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        """Return a complete WAV record, or None on a request failure.
+
+        Raise ValueError if a successful response contains no audio.
+        """
+        audio_bytes = bytearray()
+        try:
+            async with aclosing(self.text_to_speech_stream(text, **kwargs)) as chunks:
+                async for chunk in chunks:
+                    audio_bytes.extend(chunk)
+        except (_UnexpectedTTSStatus, asyncio.TimeoutError, aiohttp.ClientError):
+            return None
+
+        if not audio_bytes:
+            raise ValueError("Speech synthesis returned no audio")
+
+        b64_str = base64.b64encode(audio_bytes).decode("utf-8")
+        return Record(record=b64_str)
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        """Yield raw WAV fragments as they arrive, propagating request failures."""
         mp = self.model.provider_config
 
-        tts_url = mp.get("base_url", "http://127.0.0.1:9880/tts")
+        tts_url = (mp.get("base_url") or "").strip() or "http://127.0.0.1:9880/tts"
 
-        # 从 model_config 读取所有配置参数
         mc = self.model.model_config
 
-        # 可选参数：超时
         section_advanced = mc.get("section_advanced")
         timeout = 60
         if isinstance(section_advanced, dict):
             timeout = section_advanced.get("timeout", 60)
 
-        # 构建请求参数，GPT-SoVITS API 标准字段名
         payload = {
             "text": text,
             "text_lang": mc.get("text_language", "auto"),
             "media_type": "wav",
-            "streaming_mode": True
+            "streaming_mode": True,
         }
 
-        # 参数：参考音频（用于音色克隆）
-        ref_audio = mp.get("ref_audio_path", "") if not mc.get("ref_audio_path", "") else mc.get("ref_audio_path", "")
+        # Model settings take precedence over shared reference audio and text.
+        ref_audio = (
+            mp.get("ref_audio_path", "")
+            if not mc.get("ref_audio_path", "")
+            else mc.get("ref_audio_path", "")
+        )
         if ref_audio:
             payload["ref_audio_path"] = ref_audio
 
-        ref_text = mp.get("ref_text", "") if not mc.get("ref_text", "") else mc.get("ref_text", "")
+        ref_text = (
+            mp.get("ref_text", "")
+            if not mc.get("ref_text", "")
+            else mc.get("ref_text", "")
+        )
         if ref_text:
             payload["prompt_text"] = ref_text
 
@@ -49,7 +81,6 @@ class GptSovitsTTSClient(TTSModelClient):
         if ref_language and ref_language != "auto":
             payload["prompt_lang"] = ref_language
 
-        # 可选参数：合成控制
         speed = mc.get("speed")
         if speed is not None:
             payload["speed_factor"] = float(speed)
@@ -66,36 +97,30 @@ class GptSovitsTTSClient(TTSModelClient):
         if temperature is not None:
             payload["temperature"] = float(temperature)
 
-        # 每次请求创建独立的 session，用完后自动关闭，避免连接泄漏
         async with aiohttp.ClientSession(
             connector=aiohttp.TCPConnector(limit_per_host=4),
-            timeout=aiohttp.ClientTimeout(total=timeout)
+            timeout=aiohttp.ClientTimeout(total=timeout),
         ) as session:
             try:
                 async with session.post(
-                    tts_url,
-                    headers={'Content-Type': 'application/json'},
-                    json=payload
+                    tts_url, headers={"Content-Type": "application/json"}, json=payload
                 ) as response:
-
-                    if response.status == 200:
-                        audio_bytes = b""
-                        async for chunk in response.content.iter_any():
-                            audio_bytes += chunk
-                    else:
-                        logger.error(f"GPT-Sovits TTS Request failed: {response.status}")
+                    if response.status != 200:
+                        message = f"GPT-Sovits TTS Request failed: {response.status}"
+                        logger.error(message)
                         try:
                             error_info = await response.json()
                             logger.error(f"GPT-Sovits Error: {error_info}")
                         except (aiohttp.ContentTypeError, ValueError):
                             logger.error("GPT-Sovits error response was not valid JSON")
-                        return None
+                        raise _UnexpectedTTSStatus(message)
+
+                    async for chunk in response.content.iter_any():
+                        if chunk:
+                            yield chunk
             except asyncio.TimeoutError:
                 logger.error(f"GPT-Sovits TTS request timed out after {timeout}s")
-                return None
+                raise
             except aiohttp.ClientError as e:
                 logger.error(f"GPT-Sovits TTS network error: {e}")
-                return None
-
-        b64_str = base64.b64encode(audio_bytes).decode("utf-8")
-        return Record(record=b64_str)
+                raise

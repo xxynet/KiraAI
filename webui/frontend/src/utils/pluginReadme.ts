@@ -50,7 +50,7 @@ export function resolveReadmeUrl(raw: string, repoUrl: string, isImage: boolean,
   }
 }
 
-function parseGitHubRepoUrl(repoUrl: string): { owner: string; name: string } | null {
+export function parseGitHubRepoUrl(repoUrl: string): { owner: string; name: string } | null {
   try {
     const url = new URL(repoUrl)
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null

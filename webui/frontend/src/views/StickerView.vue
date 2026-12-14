@@ -6,7 +6,7 @@
         {{ $t('pages.sticker.title') }}
       </h3>
       <button
-        class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center"
+        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
         @click="openCreateDialog"
       >
         <IconPlus class="w-5 h-5 mr-2" />
@@ -19,7 +19,7 @@
       <IconWarning class="w-16 h-16 text-theme-faint mx-auto mb-4" />
       <p class="text-theme-subtle">{{ $t('sticker.load_failed') }}</p>
       <button
-        class="mt-3 px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-sm"
+        class="mt-3 px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-sm"
         @click="loadStickers"
       >
         {{ $t('sticker.retry') }}
@@ -39,7 +39,7 @@
       <div
         v-for="sticker in stickers"
         :key="sticker.id"
-        class="bg-white dark:bg-gray-900 rounded-lg shadow overflow-hidden flex flex-col"
+        class="glass-card rounded-lg shadow overflow-hidden flex flex-col"
       >
         <div class="relative bg-gray-100 dark:bg-gray-800 flex items-center justify-center" style="padding-top: 100%;">
           <img
@@ -57,13 +57,13 @@
           <p class="text-sm text-theme-supporting truncate" :title="sticker.desc">{{ sticker.desc }}</p>
           <div class="mt-auto pt-3 flex justify-end space-x-3">
             <button
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
               @click="openEditDialog(sticker)"
             >
               {{ $t('sticker.edit') }}
             </button>
             <button
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
               @click="handleDelete(sticker.id)"
             >
               {{ $t('common.delete') }}
@@ -74,81 +74,68 @@
     </div>
 
     <!-- Create/Edit Modal -->
-    <Modal v-model="dialogVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-lg font-semibold text-theme-strong">
-            {{ editMode ? $t('sticker.modal_title_edit') : $t('sticker.modal_title_add') }}
-          </h3>
-          <button class="text-theme-faint text-theme-faint-hover" @click="dialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal
+      v-model="dialogVisible"
+      content-class="max-w-md"
+      :title="editMode ? $t('sticker.modal_title_edit') : $t('sticker.modal_title_add')"
+    >
+      <div class="px-6 py-4 flex-1 overflow-y-auto">
+        <!-- File (add only) -->
+        <div v-if="!editMode" class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('sticker.file') }}
+          </label>
+          <ImageDropzone
+            v-model="form.file"
+            :title-text="$t('dropzone.title')"
+            :subtitle-text="$t('dropzone.subtitle')"
+            :selected-prefix="$t('dropzone.selected_prefix')"
+            :selected-hint="$t('dropzone.selected_hint')"
+          />
         </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto">
-          <!-- File (add only) -->
-          <div v-if="!editMode" class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              {{ $t('sticker.file') }}
-            </label>
-            <ImageDropzone
-              v-model="form.file"
-              :title-text="$t('dropzone.title')"
-              :subtitle-text="$t('dropzone.subtitle')"
-              :selected-prefix="$t('dropzone.selected_prefix')"
-              :selected-hint="$t('dropzone.selected_hint')"
-            />
-          </div>
-          <!-- ID (add editable / edit read-only) -->
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              ID
-              <span v-if="!editMode" class="text-xs font-normal text-theme-faint ml-1">{{ $t('sticker.optional') }}</span>
-            </label>
-            <UiInput
-              v-if="!editMode"
-              v-model="form.id"
-              type="text"
-              class="w-full rounded-lg px-3 py-2 transition-colors"
-              :placeholder="$t('sticker.id_placeholder')"
-            />
-            <UiInput
-              v-else
-              :model-value="form.id"
-              type="text"
-              disabled
-              class="w-full rounded-lg px-3 py-2"
-            />
-          </div>
-          <!-- Description -->
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              {{ $t('sticker.description') }}
-              <span v-if="!editMode" class="text-xs font-normal text-theme-faint ml-1">{{ $t('sticker.optional') }}</span>
-            </label>
-            <UiTextarea
-              v-model="form.desc"
-              rows="4"
-              class="w-full rounded-lg px-3 py-2 transition-colors"
-              :placeholder="editMode ? $t('sticker.description') : $t('sticker.desc_placeholder')"
-            />
-          </div>
+        <!-- ID (add editable / edit read-only) -->
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            ID
+            <span v-if="!editMode" class="text-xs font-normal text-theme-faint ml-1">{{ $t('sticker.optional') }}</span>
+          </label>
+          <UiInput
+            v-if="!editMode"
+            v-model="form.id"
+            type="text"
+            class="w-full rounded-lg px-3 py-2 transition-colors"
+            :placeholder="$t('sticker.id_placeholder')"
+          />
+          <UiInput
+            v-else
+            :model-value="form.id"
+            type="text"
+            disabled
+            class="w-full rounded-lg px-3 py-2"
+          />
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button
-            class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-            @click="dialogVisible = false"
-          >
-            {{ $t('sticker.modal_cancel') }}
-          </button>
-          <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-            :disabled="saving"
-            @click="handleSave"
-          >
-            {{ $t('sticker.modal_save') }}
-          </button>
+        <!-- Description -->
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('sticker.description') }}
+            <span v-if="!editMode" class="text-xs font-normal text-theme-faint ml-1">{{ $t('sticker.optional') }}</span>
+          </label>
+          <UiTextarea
+            v-model="form.desc"
+            rows="4"
+            class="w-full rounded-lg px-3 py-2 transition-colors"
+            :placeholder="editMode ? $t('sticker.description') : $t('sticker.desc_placeholder')"
+          />
         </div>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="dialogVisible = false">
+          {{ $t('sticker.modal_cancel') }}
+        </UiButton>
+        <UiButton :disabled="saving" @click="handleSave">
+          {{ $t('sticker.modal_save') }}
+        </UiButton>
+      </template>
     </Modal>
 
     <ConfirmModal
@@ -177,7 +164,8 @@ import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import ImageDropzone from '@/components/common/ImageDropzone.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
-import { IconPlus, IconWarning, IconImage, IconClose } from '@/components/icons'
+import UiButton from '@/components/ui/UiButton.vue'
+import { IconPlus, IconWarning, IconImage } from '@/components/icons'
 import type { StickerItem } from '@/types'
 
 const { t } = useI18n()

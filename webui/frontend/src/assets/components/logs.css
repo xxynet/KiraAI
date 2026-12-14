@@ -1,0 +1,54 @@
+/* Log viewer surfaces: structured log entries and the legacy webui container. */
+
+/* ==================== Log Container ==================== */
+.log-container {
+  font-family: 'Courier New', monospace;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.log-entry {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-log-divider);
+  line-height: 1.6;
+}
+
+.log-entry:last-child {
+  border-bottom: none;
+}
+
+.log-entry:hover {
+  background-color: var(--color-log-hover);
+}
+
+/* Old webui log container parity */
+#log-container {
+  font-family: 'Courier New', monospace;
+  font-size: 18px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background-color: var(--color-log-surface);
+  color: var(--color-log-text);
+  border: 1px solid var(--color-log-border);
+}
+
+#log-container p {
+  color: var(--color-log-muted);
+}
+
+.log-search-match {
+  background-color: #fde68a;
+  color: #78350f;
+  border-radius: 2px;
+}
+
+.dark .log-search-match {
+  background-color: #854d0e;
+  color: #fef3c7;
+}
+
+.log-search-input::-webkit-search-cancel-button {
+  appearance: none;
+  -webkit-appearance: none;
+}

@@ -6,7 +6,7 @@
         {{ $t('pages.adapter.title') }}
       </h3>
       <button
-        class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center"
+        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
         @click="openCreateDialog"
       >
         <IconPlus class="w-5 h-5 mr-2" />
@@ -27,7 +27,7 @@
       <div
         v-for="adapter in adapters"
         :key="adapter.id"
-        class="bg-white dark:bg-gray-900 rounded-lg shadow p-5 flex flex-col justify-between"
+        class="glass-card rounded-lg shadow p-5 flex flex-col justify-between"
       >
         <div class="flex items-start justify-between mb-4">
           <div class="min-w-0 flex-1">
@@ -36,7 +36,7 @@
               <span
                 class="px-2 py-0.5 text-xs rounded-full flex-shrink-0"
                 :class="adapter.status === 'active'
-                  ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                  ? 'bg-status-success-soft text-green-800 dark:text-green-200'
                   : 'bg-gray-100 text-theme-strong dark:bg-gray-700'"
               >
                 {{ $t(`adapter.${adapter.status}`) }}
@@ -54,21 +54,32 @@
           </div>
           <ToggleSwitch
             :model-value="adapter.status === 'active'"
+            show-state
+            :aria-label="adapter.name"
             @update:model-value="toggleStatus(adapter)"
           />
         </div>
         <p v-if="adapter.description" class="text-sm text-theme-supporting mb-4 break-words line-clamp-3">
           {{ adapter.description }}
         </p>
-        <div class="flex justify-end space-x-3 mt-4">
+        <div class="flex items-center gap-3 mt-auto pt-4">
           <button
-            class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800 transition-colors"
+            v-if="adapter.error"
+            type="button"
+            class="shrink-0 px-2 py-0.5 text-xs rounded-full border border-red-300 bg-red-50 text-red-800 dark:border-red-400/40 dark:bg-red-500/15 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/25 transition-colors"
+            :aria-label="$t('adapter.error_details')"
+            @click="selectedError = adapter.error; errorDialogVisible = true"
+          >
+            {{ $t('adapter.error_label') }}
+          </button>
+          <button
+            class="ml-auto px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
             @click="openEditDialog(adapter)"
           >
             {{ $t('adapter.edit') }}
           </button>
           <button
-            class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-600 dark:text-red-400 dark:hover:bg-red-900/30 transition-colors"
+            class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
             @click="handleDelete(adapter.id)"
           >
             {{ $t('adapter.delete') }}
@@ -77,124 +88,127 @@
       </div>
     </div>
 
-    <!-- Create/Edit Modal -->
-    <Modal v-model="dialogVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-lg font-semibold text-theme-strong">
-            {{ editMode ? $t('adapter.edit_title') : $t('adapter.add') }}
-          </h3>
-          <button class="text-theme-faint text-theme-faint-hover" @click="dialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
-        </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto">
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              {{ $t('adapter.modal_name_label') }}
-            </label>
-            <UiInput
-              v-model="form.name"
-              type="text"
-              class="w-full rounded-lg px-3 py-2 transition-colors"
-              :placeholder="$t('adapter.name')"
-            />
+    <Modal
+      v-model="errorDialogVisible"
+      content-class="max-w-3xl"
+      :title="$t('adapter.error_details')"
+    >
+      <div class="px-6 py-4 overflow-y-auto">
+        <p class="whitespace-pre-wrap break-words text-sm text-theme-body">{{ selectedError?.message }}</p>
+        <div v-if="selectedError?.traceback" class="markdown-body text-sm">
+          <div class="md-code-block">
+            <div class="md-code-head">{{ $t('adapter.error_traceback') }}</div>
+            <pre class="md-code-body"><code>{{ selectedError.traceback }}</code></pre>
           </div>
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              {{ $t('adapter.modal_platform_label') }}
-            </label>
-            <CustomSelect
-              v-model="form.platform"
-              :options="platformOptions"
-              :placeholder="$t('adapter.platform_placeholder') || 'Select adapter platform...'"
-              :disabled="editMode"
-              @update:model-value="onPlatformChange"
-            />
-          </div>
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              {{ $t('adapter.modal_desc_label') }}
-            </label>
-            <UiTextarea
-              v-model="form.description"
-              rows="2"
-              class="w-full rounded-lg px-3 py-2 transition-colors resize-none"
-              :placeholder="$t('adapter.modal_desc_placeholder')"
-            />
-          </div>
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              {{ $t('adapter.modal_status_label') }}
-            </label>
-            <div class="flex items-center">
-              <ToggleSwitch v-model="formActive" />
-            </div>
-          </div>
-          <div v-if="adapterSchema">
-            <div
-              v-if="supportsQRCodeLogin"
-              class="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-950/30"
-            >
-              <div class="flex items-center justify-between gap-3">
-                <div>
-                  <h4 class="text-sm font-semibold text-theme-strong">{{ $t('adapter.qrcode_login') }}</h4>
-                  <p class="mt-1 text-xs text-theme-subtle">{{ $t('adapter.qrcode_login_hint') }}</p>
-                </div>
-                <button
-                  v-if="['idle', 'expired', 'denied', 'error'].includes(qrLoginStatus)"
-                  type="button"
-                  class="shrink-0 rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
-                  :disabled="qrLoginLoading"
-                  @click="startQRCodeLogin"
-                >
-                  {{ qrLoginStatus === 'idle' ? $t('adapter.qrcode_start') : $t('adapter.qrcode_retry') }}
-                </button>
-              </div>
-
-              <div v-if="qrLoginStatus === 'starting'" class="mt-4 flex items-center justify-center gap-2 py-6 text-sm text-theme-subtle">
-                <span class="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></span>
-                {{ $t('adapter.qrcode_starting') }}
-              </div>
-
-              <div v-else-if="qrLoginImage" class="mt-4 flex flex-col items-center">
-                <img
-                  :src="qrLoginImage"
-                  :alt="$t('adapter.qrcode_login')"
-                  class="h-52 w-52 rounded-lg bg-white p-2"
-                />
-                <p
-                  class="mt-2 text-center text-sm"
-                  :class="qrLoginStatus === 'confirmed' ? 'text-green-600 dark:text-green-400' : 'text-theme-subtle'"
-                >
-                  {{ qrLoginStatusText }}
-                </p>
-              </div>
-
-              <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-red-600 dark:text-red-400">
-                {{ te(qrLoginMessage) ? t(qrLoginMessage) : qrLoginMessage }}
-              </p>
-            </div>
-            <h4 class="text-sm font-semibold text-theme-body mb-2">{{ $t('adapter.config') }}</h4>
-            <ConfigForm ref="configFormRef" v-model="form.config" :schema="adapterSchema" />
-          </div>
-        </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button
-            class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-            @click="dialogVisible = false"
-          >
-            {{ $t('adapter.modal_cancel') }}
-          </button>
-          <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-            :disabled="saving"
-            @click="handleSave"
-          >
-            {{ $t('adapter.modal_save') }}
-          </button>
         </div>
       </div>
+    </Modal>
+
+    <!-- Create/Edit Modal -->
+    <Modal
+      v-model="dialogVisible"
+      content-class="max-w-md"
+      :title="editMode ? $t('adapter.edit_title') : $t('adapter.add')"
+    >
+      <div class="px-6 py-4 flex-1 overflow-y-auto">
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('adapter.modal_name_label') }}
+          </label>
+          <UiInput
+            v-model="form.name"
+            type="text"
+            class="w-full rounded-lg px-3 py-2 transition-colors"
+            :placeholder="$t('adapter.name')"
+          />
+        </div>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('adapter.modal_platform_label') }}
+          </label>
+          <CustomSelect
+            :model-value="form.platform"
+            :options="platformOptions"
+            :placeholder="$t('adapter.platform_placeholder') || 'Select adapter platform...'"
+            :disabled="editMode"
+            @update:model-value="onCreatePlatformChange"
+          />
+        </div>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('adapter.modal_desc_label') }}
+          </label>
+          <UiTextarea
+            v-model="form.description"
+            rows="2"
+            class="w-full rounded-lg px-3 py-2 transition-colors resize-none"
+            :placeholder="$t('adapter.modal_desc_placeholder')"
+          />
+        </div>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('adapter.modal_status_label') }}
+          </label>
+          <div class="flex items-center">
+            <ToggleSwitch v-model="formActive" show-state :aria-label="$t('adapter.modal_status_label')" />
+          </div>
+        </div>
+        <div v-if="adapterSchema">
+          <div
+            v-if="supportsQRCodeLogin"
+            class="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-950/30"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-semibold text-theme-strong">{{ $t('adapter.qrcode_login') }}</h4>
+                <p class="mt-1 text-xs text-theme-subtle">{{ $t('adapter.qrcode_login_hint') }}</p>
+              </div>
+              <button
+                v-if="['idle', 'expired', 'denied', 'error'].includes(qrLoginStatus)"
+                type="button"
+                class="shrink-0 rounded-md bg-[var(--color-button-primary-bg)] px-3 py-1.5 text-sm text-[var(--color-button-primary-text)] transition-colors hover:bg-[var(--color-button-primary-hover-bg)] disabled:opacity-50"
+                :disabled="qrLoginLoading"
+                @click="startQRCodeLogin"
+              >
+                {{ qrLoginStatus === 'idle' ? $t('adapter.qrcode_start') : $t('adapter.qrcode_retry') }}
+              </button>
+            </div>
+
+            <div v-if="qrLoginStatus === 'starting'" class="mt-4 flex items-center justify-center gap-2 py-6 text-sm text-theme-subtle">
+              <span class="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></span>
+              {{ $t('adapter.qrcode_starting') }}
+            </div>
+
+            <div v-else-if="qrLoginImage" class="mt-4 flex flex-col items-center">
+              <img
+                :src="qrLoginImage"
+                :alt="$t('adapter.qrcode_login')"
+                class="h-52 w-52 rounded-lg bg-white p-2"
+              />
+              <p
+                class="mt-2 text-center text-sm"
+                :class="qrLoginStatus === 'confirmed' ? 'text-status-success' : 'text-theme-subtle'"
+              >
+                {{ qrLoginStatusText }}
+              </p>
+            </div>
+
+            <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-status-danger">
+              {{ te(qrLoginMessage) ? t(qrLoginMessage) : qrLoginMessage }}
+            </p>
+          </div>
+          <h4 class="text-sm font-semibold text-theme-body mb-2">{{ $t('adapter.config') }}</h4>
+          <ConfigForm ref="configFormRef" v-model="form.config" :schema="adapterSchema" />
+        </div>
+      </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="dialogVisible = false">
+          {{ $t('adapter.modal_cancel') }}
+        </UiButton>
+        <UiButton :disabled="saving" @click="handleSave">
+          {{ $t('adapter.modal_save') }}
+        </UiButton>
+      </template>
     </Modal>
 
     <ConfirmModal
@@ -214,6 +228,7 @@ import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
 import { useTheme } from '@/composables/useTheme'
 import { notify } from '@/composables/useNotification'
+import { getAvailableName } from '@/utils/availableName'
 import {
   getAdapters, getAdapterPlatforms, getAdapterSchema,
   createAdapter, updateAdapter, deleteAdapter,
@@ -226,8 +241,9 @@ import Modal from '@/components/common/Modal.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
-import { IconPlus, IconTerminal, IconClose } from '@/components/icons'
-import type { AdapterPlatform, AdapterResponse, QRCodeLoginStatus } from '@/types'
+import UiButton from '@/components/ui/UiButton.vue'
+import { IconPlus, IconTerminal } from '@/components/icons'
+import type { AdapterError, AdapterPlatform, AdapterResponse, QRCodeLoginStatus } from '@/types'
 
 const { t, te } = useI18n()
 const { localize } = useLocalized()
@@ -235,6 +251,12 @@ const { isDark } = useTheme()
 
 const configFormRef = ref<InstanceType<typeof ConfigForm>>()
 const confirmModalRef = ref<InstanceType<typeof ConfirmModal>>()
+
+const errorDialogVisible = ref(false)
+const selectedError = ref<AdapterError | null>(null)
+let adapterRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
+let adapterLoadId = 0
 
 const adapters = ref<AdapterResponse[]>([])
 const platforms = ref<string[]>([])
@@ -389,12 +411,15 @@ async function startQRCodeLogin() {
   }
 }
 
-async function loadAdapters() {
+async function loadAdapters(silent = false) {
+  const requestId = ++adapterLoadId
   try {
     const res = await getAdapters()
+    if (disposed || requestId !== adapterLoadId) return
     adapters.value = Array.isArray(res.data) ? res.data : []
   } catch (e) {
-    notify(t('adapter.load_failed'), 'error')
+    if (disposed || requestId !== adapterLoadId) return
+    if (!silent) notify(t('adapter.load_failed'), 'error')
     console.error('Failed to load adapters:', e)
   }
 }
@@ -460,6 +485,15 @@ function deepClone<T>(obj: T): T {
   } catch {
     return JSON.parse(JSON.stringify(obj))
   }
+}
+
+function onCreatePlatformChange(platform: string) {
+  if (platform !== form.value.platform) {
+    const baseName = platform.replace(/:/g, '-')
+    form.value.platform = platform
+    form.value.name = platform ? getAvailableName(baseName, adapters.value.map(adapter => adapter.name)) : ''
+  }
+  void onPlatformChange(platform)
 }
 
 async function onPlatformChange(platform: string, preserveConfig = false) {
@@ -570,10 +604,19 @@ watch(dialogVisible, (visible) => {
   if (!visible) void disposeQRCodeLogin()
 })
 
+async function refreshAdapters() {
+  await loadAdapters(true)
+  if (!disposed) adapterRefreshTimer = setTimeout(refreshAdapters, 5000)
+}
+
 onBeforeUnmount(() => {
+  disposed = true
+  if (adapterRefreshTimer) clearTimeout(adapterRefreshTimer)
   void disposeQRCodeLogin()
 })
 onMounted(() => {
-  loadAdapters()
+  void loadAdapters().then(() => {
+    if (!disposed) adapterRefreshTimer = setTimeout(refreshAdapters, 5000)
+  })
 })
 </script>

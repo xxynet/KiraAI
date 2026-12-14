@@ -1,6 +1,6 @@
 <template>
   <section class="flex min-h-0 flex-1 flex-col overflow-hidden">
-    <div v-if="error" role="alert" class="mx-6 mt-4 shrink-0 rounded-lg bg-red-50 dark:bg-red-950 p-3 text-sm text-red-600 dark:text-red-300">
+    <div v-if="error" role="alert" class="mx-6 mt-4 shrink-0 rounded-lg bg-red-50 dark:bg-red-950 p-3 text-sm text-status-danger">
       {{ error }}
       <button v-if="!loaded" type="button" class="ml-3 underline" @click="refresh">{{ t('webchat.retry') }}</button>
     </div>
@@ -20,30 +20,30 @@
           <UiTextarea v-model="form.description" rows="4" maxlength="4000" class="mt-2 w-full rounded-lg px-3 py-2" :placeholder="t('sessions.description_placeholder')" />
         </label>
         <div class="flex gap-3">
-          <button type="submit" :disabled="saving || deleting || !form.nickname.trim() || !form.peer_nickname.trim()" class="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 transition-colors disabled:opacity-50">{{ t(saving ? 'webchat.saving' : 'webchat.save') }}</button>
-          <button v-if="profile" type="button" class="rounded-lg border border-gray-300 px-4 py-2 text-theme-body hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" :disabled="saving || deleting" @click="closeProfile">{{ t('webchat.cancel') }}</button>
+          <button type="submit" :disabled="saving || deleting || !form.nickname.trim() || !form.peer_nickname.trim()" class="rounded-lg bg-[var(--color-button-primary-bg)] px-4 py-2 text-[var(--color-button-primary-text)] hover:bg-[var(--color-button-primary-hover-bg)] transition-colors disabled:opacity-50">{{ t(saving ? 'webchat.saving' : 'webchat.save') }}</button>
+          <button v-if="profile" type="button" class="rounded-lg border border-control px-4 py-2 text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" :disabled="saving || deleting" @click="closeProfile">{{ t('webchat.cancel') }}</button>
         </div>
-        <div class="space-y-2 border-t border-gray-200 pt-5 dark:border-gray-700">
+        <div class="space-y-2 border-t border-divider pt-5">
           <div class="flex items-center justify-between gap-4">
             <span id="webchat-markdown-label" class="text-sm text-theme-body">{{ t('webchat.markdown_render') }}</span>
-            <ToggleSwitch :model-value="chatMarkdownEnabled" role="switch" :aria-checked="chatMarkdownEnabled" aria-labelledby="webchat-markdown-label" aria-describedby="webchat-markdown-hint" @update:model-value="setChatMarkdownEnabled" />
+            <ToggleSwitch :model-value="chatMarkdownEnabled" show-state aria-labelledby="webchat-markdown-label" aria-describedby="webchat-markdown-hint" @update:model-value="setChatMarkdownEnabled" />
           </div>
           <p id="webchat-markdown-hint" class="text-sm text-theme-subtle">{{ t('webchat.markdown_render_desc') }}</p>
         </div>
-        <div class="space-y-4 border-t border-gray-200 pt-5 dark:border-gray-700">
+        <div class="space-y-4 border-t border-divider pt-5">
           <h5 class="text-sm font-semibold text-theme-strong">{{ t('webchat.tool_permissions') }}</h5>
           <div class="flex items-center justify-between gap-4">
             <span id="webchat-file-tools-label" class="text-sm text-theme-body">{{ t('webchat.allow_file_tools') }}</span>
-            <ToggleSwitch :model-value="adapterConfig.allow_file_tools" :disabled="savingConfig" role="switch" :aria-checked="adapterConfig.allow_file_tools" aria-labelledby="webchat-file-tools-label" @update:model-value="saveConfig('allow_file_tools', $event)" />
+            <ToggleSwitch :model-value="adapterConfig.allow_file_tools" :disabled="savingConfig" show-state aria-labelledby="webchat-file-tools-label" @update:model-value="saveConfig('allow_file_tools', $event)" />
           </div>
           <div class="flex items-center justify-between gap-4">
             <span id="webchat-exec-label" class="text-sm text-theme-body">{{ t('webchat.allow_exec') }}</span>
-            <ToggleSwitch :model-value="adapterConfig.allow_exec" :disabled="savingConfig" role="switch" :aria-checked="adapterConfig.allow_exec" aria-labelledby="webchat-exec-label" @update:model-value="saveConfig('allow_exec', $event)" />
+            <ToggleSwitch :model-value="adapterConfig.allow_exec" :disabled="savingConfig" show-state aria-labelledby="webchat-exec-label" @update:model-value="saveConfig('allow_exec', $event)" />
           </div>
           <p class="text-sm text-theme-subtle" role="status">{{ t(savingConfig ? 'webchat.saving' : 'webchat.tool_permissions_hint') }}</p>
-          <p v-if="configError" role="alert" class="text-sm text-red-600 dark:text-red-300">{{ configError }}</p>
+          <p v-if="configError" role="alert" class="text-sm text-status-danger">{{ configError }}</p>
         </div>
-        <div v-if="profile" class="border-t border-gray-200 pt-5 dark:border-gray-700">
+        <div v-if="profile" class="border-t border-divider pt-5">
           <button type="button" :disabled="deleting || saving || sending" class="rounded-lg bg-red-600 px-4 py-2 text-white hover:bg-red-700 transition-colors disabled:opacity-50" @click="deleteConfirmModalRef?.open()">{{ t(deleting ? 'webchat.deleting' : 'webchat.delete_history') }}</button>
           <p class="mt-2 text-sm text-theme-subtle">{{ t('webchat.delete_history_hint') }}</p>
           <p v-if="historyDeleted" role="status" class="mt-2 text-sm text-theme-subtle">{{ t('webchat.history_deleted') }}</p>
@@ -53,17 +53,19 @@
     <template v-else>
       <div ref="messageList" @scroll="onMessageScroll" role="log" :aria-label="t('webchat.messages')" dir="ltr" class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div ref="messageContent" dir="ltr" class="mx-auto w-full max-w-[1280px] space-y-4 px-6 py-5">
-          <button v-if="hasOlder" type="button" :disabled="loadingOlder" class="w-full rounded-lg border border-gray-200 dark:border-gray-700 py-2 text-sm text-blue-600 dark:text-blue-300 disabled:opacity-50" @click="loadOlder">{{ t(loadingOlder ? 'webchat.loading' : 'sessions.history.load_more') }}</button>
+          <button v-if="hasOlder" type="button" :disabled="loadingOlder" class="w-full rounded-lg border border-divider py-2 text-sm text-status-info disabled:opacity-50" @click="loadOlder">{{ t(loadingOlder ? 'webchat.loading' : 'sessions.history.load_more') }}</button>
           <p v-if="historyLoaded && !messages.length" class="py-10 text-center text-theme-subtle">{{ t('webchat.empty') }}</p>
           <article v-for="message in messages" :key="message.id" class="flex" :class="message.direction === 'incoming' ? 'justify-end' : 'justify-start'">
             <div class="min-w-0 max-w-[85%] flex flex-col gap-2" :class="message.direction === 'incoming' ? 'items-end' : 'items-start'">
               <p class="max-w-full break-words text-xs font-medium text-theme-body">{{ message.sender_name }}</p>
               <div class="min-w-0 max-w-full flex flex-col" :class="message.direction === 'incoming' ? 'items-end' : 'items-start'">
-                <div class="message-bubble min-w-0 max-w-full rounded-lg break-words" :class="message.chain.length === 1 && ['image', 'sticker', 'record', 'video', 'file'].includes(message.chain[0]?.type || '')
-                ? null
-                : ['chat-bubble px-4 py-3', { 'chat-bubble--accent': message.direction === 'incoming' }]" tabindex="0" :aria-describedby="`webchat-time-${message.id}`">
-                  <MessageChain :chain="message.chain" :message-id="message.id" media-scope="webchat" :markdown-enabled="chatMarkdownEnabled" />
-                </div>
+                <MessageActions :message="message" :disabled="sending || deleting" class="min-w-0 max-w-full" @reply="selectReply" @delete="requestDeleteMessage">
+                  <div class="message-bubble min-w-0 max-w-full rounded-lg break-words" :class="message.chain.length === 1 && ['image', 'sticker', 'record', 'video', 'file'].includes(message.chain[0]?.type || '')
+                  ? null
+                  : ['chat-bubble px-4 py-3', { 'chat-bubble--accent': message.direction === 'incoming' }]" tabindex="0" :aria-describedby="`webchat-time-${message.id}`">
+                    <MessageChain :chain="message.chain" :message-id="message.id" media-scope="webchat" :markdown-enabled="chatMarkdownEnabled" />
+                  </div>
+                </MessageActions>
                 <time :id="`webchat-time-${message.id}`" class="message-time mt-1 text-xs text-theme-subtle">{{ formatTime(message.timestamp) }}</time>
               </div>
             </div>
@@ -71,6 +73,13 @@
         </div>
       </div>
       <form class="relative mx-auto mt-auto w-full max-w-[1280px] shrink-0 px-7 pb-5 pt-3" @submit.prevent="send">
+        <div v-if="replyTarget" class="mb-3 flex items-center gap-3 rounded-lg border-l-2 border-blue-500 bg-gray-50 px-3 py-2 dark:bg-gray-800" role="status">
+          <div class="min-w-0 flex-1 text-sm text-theme-body">
+            <p class="font-medium">{{ t('webchat.replying_to', { name: replyTarget.sender_name }) }}</p>
+            <p class="truncate text-theme-subtle">{{ messageText(replyTarget.chain, t) }}</p>
+          </div>
+          <button type="button" :disabled="sending" :aria-label="t('webchat.cancel_reply')" class="composer-settings shrink-0 rounded-full p-1 text-theme-subtle disabled:opacity-40" @click="replyTarget = null"><CloseBold aria-hidden="true" class="h-4 w-4" /></button>
+        </div>
         <div v-if="attachments.length" :aria-label="t('webchat.attachments')" class="mb-3 flex max-h-28 flex-wrap gap-2 overflow-y-auto">
           <div v-for="attachment in attachments" :key="attachment.id" class="chat-media flex max-w-full items-center gap-2 rounded-xl border p-2">
             <img v-if="attachment.preview" :src="attachment.preview" :alt="attachment.file.name" class="h-12 w-12 rounded-lg object-cover" />
@@ -87,23 +96,7 @@
           <input ref="filePicker" type="file" multiple class="hidden" @change="addAttachments($event, 'file')" />
           <div class="mt-3 flex items-center justify-between gap-3">
             <div class="flex items-center gap-2">
-              <div ref="attachmentMenu" class="relative" @focusout="onAttachmentMenuFocusOut" @keydown.esc.prevent.stop="closeAttachmentMenu(true)">
-                <button ref="attachmentTrigger" type="button" :disabled="!profile || sending" :aria-label="t('webchat.add_attachment')" :title="t('webchat.add_attachment')" aria-haspopup="menu" :aria-expanded="attachmentMenuOpen" aria-controls="webchat-attachment-menu" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors disabled:cursor-not-allowed disabled:opacity-40" @click="toggleAttachmentMenu">
-                  <Plus aria-hidden="true" class="h-5 w-5" />
-                </button>
-                <Transition name="attachment-menu">
-                  <div v-if="attachmentMenuOpen" id="webchat-attachment-menu" role="menu" :aria-label="t('webchat.add_attachment')" class="absolute bottom-full left-0 z-40 mb-2 min-w-48 rounded-xl border border-gray-200 bg-white/95 p-1.5 text-theme-supporting shadow-lg dark:border-gray-700 dark:bg-[#1b1b1f]/95" @keydown="onAttachmentMenuKey">
-                    <button type="button" role="menuitem" class="attachment-menu-item hover:bg-gray-100 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:focus-visible:bg-[#2b2b2e]" @click="chooseAttachment('image')">
-                      <Picture aria-hidden="true" class="h-5 w-5" />
-                      <span>{{ t('webchat.add_image') }}</span>
-                    </button>
-                    <button type="button" role="menuitem" class="attachment-menu-item hover:bg-gray-100 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:focus-visible:bg-[#2b2b2e]" @click="chooseAttachment('file')">
-                      <Document aria-hidden="true" class="h-5 w-5" />
-                      <span>{{ t('webchat.add_file') }}</span>
-                    </button>
-                  </div>
-                </Transition>
-              </div>
+              <ComposerAttachmentMenu :disabled="!profile || sending" @select="chooseAttachment" />
               <button type="button" :disabled="!profile" :aria-label="t('webchat.settings')" :title="t('webchat.settings')" class="composer-settings flex h-8 w-8 items-center justify-center rounded-full text-theme-subtle transition-colors disabled:cursor-not-allowed disabled:opacity-40" @click="editProfile">
                 <Setting aria-hidden="true" focusable="false" class="h-5 w-5" />
               </button>
@@ -118,6 +111,16 @@
       </form>
     </template>
     <ConfirmModal
+      ref="deleteMessageModalRef"
+      :title="t('webchat.delete_message')"
+      :message="t('webchat.delete_message_confirm')"
+      :confirm-text="t('common.delete')"
+      :cancel-text="t('webchat.cancel')"
+      :confirm-disabled="sending || deleting || saving"
+      @confirm="deleteMessage"
+      @cancel="cancelDeleteMessage"
+    />
+    <ConfirmModal
       ref="deleteConfirmModalRef"
       :title="t('webchat.delete_history')"
       :message="t('webchat.delete_history_confirm')"
@@ -131,14 +134,17 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Setting, Plus, Picture, Document, Close } from '@element-plus/icons-vue'
+import { Setting, Document, Close, CloseBold } from '@element-plus/icons-vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import { notify } from '@/composables/useNotification'
+import ComposerAttachmentMenu from '@/components/webchat/ComposerAttachmentMenu.vue'
+import MessageActions from '@/components/webchat/MessageActions.vue'
+import { messageText } from '@/components/webchat/messageText'
 import MessageChain from '@/components/sessions/MessageChain.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
-import { deleteWebChatMessages, getWebChat, getWebChatMessages, saveWebChatProfile, saveWebChatConfig, sendWebChatMessage } from '@/api/webchat'
+import { deleteWebChatMessage, deleteWebChatMessages, getWebChat, getWebChatMessages, saveWebChatProfile, saveWebChatConfig, sendWebChatMessage } from '@/api/webchat'
 import type { WebChatMessage, WebChatProfile, WebChatAttachment, WebChatConfig } from '@/api/webchat'
 
 const { t, locale } = useI18n()
@@ -147,7 +153,7 @@ const form = reactive<WebChatProfile>({ nickname: '', peer_nickname: '', descrip
 const messages = ref<WebChatMessage[]>([])
 const loaded = ref(false)
 const editing = ref(false)
-const chatMarkdownEnabled = ref(localStorage.getItem('chat_markdown_render') === '1')
+const chatMarkdownEnabled = ref(readLocalStorage('chat_markdown_render') === '1')
 const saving = ref(false)
 const adapterConfig = ref<WebChatConfig>({ allow_file_tools: true, allow_exec: false })
 const savingConfig = ref(false)
@@ -155,6 +161,8 @@ const configError = ref('')
 let configVersion = 0
 const deleting = ref(false)
 const deleteConfirmModalRef = ref<InstanceType<typeof ConfirmModal>>()
+const deleteMessageModalRef = ref<InstanceType<typeof ConfirmModal>>()
+const messageToDelete = ref<WebChatMessage | null>(null)
 const historyDeleted = ref(false)
 let historyVersion = 0
 const sending = ref(false)
@@ -162,6 +170,42 @@ const loadingOlder = ref(false)
 const hasOlder = ref(false)
 const error = ref('')
 const draft = ref('')
+// WebChatAdapter.SID is fixed; the WebChat API has no conversation/persona selector.
+const draftStorageKey = 'kira.webchat.draft.webchat:dm:admin'
+const maxDraftLength = 16000
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+function readLocalStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function persistDraft() {
+  if (draftTimer !== undefined) clearTimeout(draftTimer)
+  draftTimer = undefined
+  try {
+    if (draft.value.trim()) localStorage.setItem(draftStorageKey, draft.value.slice(0, maxDraftLength))
+    else localStorage.removeItem(draftStorageKey)
+  } catch {
+    // Storage may be blocked or full; keep the current draft in memory.
+  }
+}
+function restoreDraft() {
+  draft.value = (readLocalStorage(draftStorageKey) || '').slice(0, maxDraftLength)
+}
+function onDraftVisibilityChange() {
+  if (document.visibilityState === 'hidden') persistDraft()
+}
+watch(draft, () => {
+  if (draftTimer !== undefined) clearTimeout(draftTimer)
+  draftTimer = setTimeout(persistDraft, 300)
+}, { flush: 'sync' })
+const replyTarget = ref<WebChatMessage | null>(null)
+function selectReply(message: WebChatMessage) {
+  replyTarget.value = message
+  nextTick(() => (composerTextarea.value?.$el as HTMLTextAreaElement | undefined)?.focus())
+}
 const composerTextarea = ref<InstanceType<typeof UiTextarea> | null>(null)
 let composerObserver: ResizeObserver | undefined
 const messageList = ref<HTMLElement | null>(null)
@@ -178,14 +222,11 @@ interface DraftAttachment extends WebChatAttachment {
   preview: string
 }
 const attachments = ref<DraftAttachment[]>([])
-const attachmentMenuOpen = ref(false)
-const attachmentMenu = ref<HTMLElement | null>(null)
-const attachmentTrigger = ref<HTMLButtonElement | null>(null)
 const imagePicker = ref<HTMLInputElement | null>(null)
 const filePicker = ref<HTMLInputElement | null>(null)
 const maxAttachments = 10
 const maxAttachmentBytes = 20 * 1024 * 1024
-let pending: { id: string; text: string; attachments: DraftAttachment[] } | null = null
+let pending: { id: string; text: string; attachments: DraftAttachment[]; replyTo?: string } | null = null
 let chatScroll: { top: number; follow: boolean } | null = null
 
 function formatTime(timestamp: number) {
@@ -193,35 +234,9 @@ function formatTime(timestamp: number) {
 }
 function showError(cause: any) {
   const code = cause?.response?.data?.detail
-  error.value = t(['setup_required', 'request_conflict', 'unavailable', 'attachment_count', 'attachments_too_large', 'invalid_attachment', 'invalid_image', 'attachment_failed', 'empty_message'].includes(code) ? `webchat.error_${code}` : 'webchat.error', { count: maxAttachments, size: maxAttachmentBytes / 1024 / 1024 })
-}
-function closeAttachmentMenu(restoreFocus = false) {
-  attachmentMenuOpen.value = false
-  if (restoreFocus) nextTick(() => attachmentTrigger.value?.focus())
-}
-async function toggleAttachmentMenu() {
-  if (attachmentMenuOpen.value) return closeAttachmentMenu()
-  attachmentMenuOpen.value = true
-  await nextTick()
-  attachmentMenu.value?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
-}
-function onAttachmentMenuOutsideClick(event: PointerEvent) {
-  if (!attachmentMenu.value?.contains(event.target as Node)) closeAttachmentMenu()
-}
-function onAttachmentMenuFocusOut(event: FocusEvent) {
-  if (!attachmentMenu.value?.contains(event.relatedTarget as Node | null)) closeAttachmentMenu()
-}
-function onAttachmentMenuKey(event: KeyboardEvent) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  const items = Array.from(attachmentMenu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') || [])
-  if (!items.length) return
-  event.preventDefault()
-  const current = items.indexOf(document.activeElement as HTMLButtonElement)
-  const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
-  items[index]?.focus()
+  error.value = t(['setup_required', 'request_conflict', 'unavailable', 'attachment_count', 'attachments_too_large', 'invalid_attachment', 'invalid_image', 'attachment_failed', 'empty_message', 'reply_not_found'].includes(code) ? `webchat.error_${code}` : 'webchat.error', { count: maxAttachments, size: maxAttachmentBytes / 1024 / 1024 })
 }
 function chooseAttachment(kind: WebChatAttachment['kind']) {
-  closeAttachmentMenu()
   if (!profile.value || sending.value) return
   const picker = kind === 'image' ? imagePicker.value : filePicker.value
   picker?.click()
@@ -270,7 +285,11 @@ function removeAttachment(id: string) {
   attachments.value = attachments.value.filter(item => item.id !== id)
 }
 function clearSubmission(submission: NonNullable<typeof pending>) {
-  if (draft.value.trim() === submission.text) draft.value = ''
+  if (replyTarget.value?.id === submission.replyTo) replyTarget.value = null
+  if (draft.value.trim() === submission.text) {
+    draft.value = ''
+    persistDraft()
+  }
   submission.attachments.forEach(item => removeAttachment(item.id))
   if (pending?.id === submission.id) pending = null
 }
@@ -307,7 +326,6 @@ function setChatMarkdownEnabled(enabled: boolean) {
 }
 function editProfile() {
   historyDeleted.value = false
-  closeAttachmentMenu()
   const container = messageList.value
   chatScroll = container ? {
     top: container.scrollTop,
@@ -356,6 +374,35 @@ async function saveProfile() {
   } catch (cause) { showError(cause) }
   finally { saving.value = false }
 }
+function requestDeleteMessage(message: WebChatMessage) {
+  if (deleting.value || sending.value || saving.value) return
+  messageToDelete.value = message
+  deleteMessageModalRef.value?.open()
+}
+function cancelDeleteMessage() {
+  messageToDelete.value = null
+}
+async function deleteMessage() {
+  const message = messageToDelete.value
+  if (!message || deleting.value || sending.value || saving.value) return
+  messageToDelete.value = null
+  deleting.value = true
+  historyVersion++
+  try {
+    await deleteWebChatMessage(message.id)
+    if (controller.signal.aborted) return
+    messages.value = messages.value.filter(item => item.id !== message.id)
+    if (replyTarget.value?.id === message.id) replyTarget.value = null
+    if (pending?.id === message.id || pending?.replyTo === message.id) pending = null
+    notify(t('webchat.message_deleted'), 'success')
+  } catch (cause) {
+    console.error('Failed to delete WebChat message:', cause)
+    if (!controller.signal.aborted) notify(t('webchat.error_delete_message'), 'error')
+  } finally {
+    deleting.value = false
+    if (!controller.signal.aborted) await refresh()
+  }
+}
 async function deleteHistory() {
   if (!profile.value || deleting.value || saving.value || sending.value) return
   deleting.value = true
@@ -366,6 +413,7 @@ async function deleteHistory() {
     await deleteWebChatMessages()
     if (controller.signal.aborted) return
     messages.value = []
+    replyTarget.value = null
     hasOlder.value = false
     historyLoaded.value = false
     pending = null
@@ -448,16 +496,15 @@ function requestId() {
 }
 async function send() {
   const text = draft.value.trim()
-  if (!profile.value || (!text && !attachments.value.length) || sending.value) return
+  if (!profile.value || (!text && !attachments.value.length) || sending.value || deleting.value) return
   sending.value = true
   error.value = ''
-  closeAttachmentMenu()
-  if (!pending || pending.text !== text || pending.attachments.length !== attachments.value.length || pending.attachments.some((item, index) => item.id !== attachments.value[index]?.id)) {
-    pending = { id: requestId(), text, attachments: [...attachments.value] }
+  if (!pending || pending.replyTo !== replyTarget.value?.id || pending.text !== text || pending.attachments.length !== attachments.value.length || pending.attachments.some((item, index) => item.id !== attachments.value[index]?.id)) {
+    pending = { id: requestId(), text, attachments: [...attachments.value], replyTo: replyTarget.value?.id }
   }
   const submission = pending
   try {
-    await sendWebChatMessage(submission.id, text, submission.attachments)
+    await sendWebChatMessage(submission.id, text, submission.attachments, submission.replyTo)
     if (controller.signal.aborted) return
     clearSubmission(submission)
     await refresh()
@@ -516,15 +563,19 @@ function onComposerKey(event: KeyboardEvent) {
   }
 }
 onMounted(() => {
-  document.addEventListener('pointerdown', onAttachmentMenuOutsideClick)
+  restoreDraft()
+  window.addEventListener('pagehide', persistDraft)
+  document.addEventListener('visibilitychange', onDraftVisibilityChange)
   void refresh()
 })
 onBeforeUnmount(() => {
+  persistDraft()
+  window.removeEventListener('pagehide', persistDraft)
+  document.removeEventListener('visibilitychange', onDraftVisibilityChange)
   messageObserver?.disconnect()
   composerObserver?.disconnect()
   controller.abort()
   if (timer) clearTimeout(timer)
-  document.removeEventListener('pointerdown', onAttachmentMenuOutsideClick)
   attachments.value.forEach(item => { if (item.preview) URL.revokeObjectURL(item.preview) })
 })
 </script>
@@ -532,19 +583,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .composer-input:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 2px var(--color-focus-ring); }
 .composer-textarea.ui-textarea { border: 0; border-radius: 0; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; outline: none; }
-.attachment-menu-item { display: flex; align-items: center; gap: 0.75rem; width: 100%; padding: 0.625rem 0.75rem; border-radius: 0.625rem; color: inherit; text-align: left; transition: background-color 0.15s ease; }
-.attachment-menu-enter-active,
-.attachment-menu-leave-active { transform-origin: bottom left; transition: opacity 0.16s ease, transform 0.16s ease; }
-.attachment-menu-enter-from,
-.attachment-menu-leave-to { opacity: 0; transform: translateY(0.5rem) scale(0.96); }
 .composer-send { background-color: var(--color-accent); color: var(--color-text-on-accent); }
 .composer-settings:hover:not(:disabled) { background-color: var(--color-hover); }
 .composer-settings:focus-visible,
 .composer-send:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 .message-time { visibility: hidden; opacity: 0; transition: opacity 150ms ease, visibility 150ms ease; }
-.message-bubble:hover + .message-time,
-.message-bubble:focus-visible + .message-time,
-.message-bubble:has(:focus-visible) + .message-time { visibility: visible; opacity: 1; }
+div:has(> .message-bubble:hover) + .message-time,
+div:has(> .message-bubble:focus-visible) + .message-time,
+div:has(> .message-bubble :focus-visible) + .message-time { visibility: visible; opacity: 1; }
 .message-bubble:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .message-time { transition: none; } }
 </style>

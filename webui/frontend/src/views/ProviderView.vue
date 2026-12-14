@@ -1,12 +1,12 @@
 <template>
   <div class="flex flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
     <!-- Left: Provider List -->
-    <div class="w-full md:w-1/3 max-h-64 md:max-h-none bg-white rounded-lg shadow p-6 flex flex-col overflow-hidden">
+    <div class="w-full md:w-1/3 max-h-64 md:max-h-none glass-card rounded-lg shadow p-6 flex flex-col overflow-hidden">
       <div class="flex justify-between items-center mb-6 flex-shrink-0">
         <h3 class="text-lg font-semibold text-theme-strong">
           {{ $t('pages.provider.title') }}
         </h3>
-        <button class="bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center" @click="openCreateDialog">
+        <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center" @click="openCreateDialog">
           <IconPlus class="w-5 h-5" />
           <span class="ml-1">{{ $t('provider.add_short') }}</span>
         </button>
@@ -24,7 +24,7 @@
             v-for="provider in providers"
             :key="provider.id"
             class="provider-item flex items-center p-3 rounded-lg cursor-pointer transition-colors hover:bg-gray-100"
-            :class="{ 'bg-blue-50 border border-blue-200': selectedId === provider.id, 'border border-transparent': selectedId !== provider.id }"
+            :class="{ 'provider-item-selected border': selectedId === provider.id, 'border border-transparent': selectedId !== provider.id }"
             @click="selectProvider(provider.id)"
           >
             <div class="mr-3">
@@ -40,7 +40,7 @@
               <div class="text-sm font-medium text-theme-high truncate">{{ provider.name }}</div>
               <div class="text-xs text-theme-subtle">{{ localizeProviderType(provider) }}</div>
             </div>
-            <span class="px-2 py-1 text-xs rounded-full" :class="provider.status === 'active' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' : 'bg-gray-100 text-theme-strong dark:bg-gray-700'">
+            <span class="px-2 py-1 text-xs rounded-full" :class="provider.status === 'active' ? 'bg-status-success-soft text-green-800 dark:text-green-200' : 'bg-gray-100 text-theme-strong dark:bg-gray-700'">
               {{ $t(`provider.${provider.status}`) }}
             </span>
           </div>
@@ -48,13 +48,13 @@
     </div>
 
     <!-- Right: Provider Config Panel -->
-    <div class="w-full md:w-2/3 bg-white rounded-lg shadow p-6 flex flex-col">
+    <div class="w-full md:w-2/3 glass-card rounded-lg shadow p-6 flex flex-col">
       <div v-if="!selectedId" class="flex justify-center items-center flex-1">
         <div class="text-center">
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
           <p class="text-theme-subtle">{{ $t('provider.select_provider') }}</p>
           <button
-            class="mt-4 text-sm text-blue-600 dark:text-blue-400 hover:underline"
+            class="mt-4 text-sm text-status-info hover:underline"
             @click="goToModelConfig"
           >
             {{ $t('provider.go_to_model_config') }}
@@ -63,7 +63,7 @@
       </div>
 
       <div v-else class="flex flex-col flex-1 overflow-y-auto pr-2">
-        <div class="border-b border-gray-200 dark:border-gray-700 pb-4 mb-6">
+        <div class="border-b border-divider pb-4 mb-6">
           <h3 class="text-xl font-semibold text-theme-strong truncate">{{ selectedProvider?.name }}</h3>
           <p class="text-sm text-theme-subtle mt-1 truncate">{{ selectedProvider && localizeProviderType(selectedProvider) }}</p>
         </div>
@@ -85,7 +85,7 @@
           <div v-else-if="schemaLoading" class="text-center text-theme-subtle py-4">{{ $t('provider.schema_loading') }}</div>
           <div v-else class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
           <div class="flex justify-end space-x-3 pt-2">
-            <button class="bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center disabled:opacity-50" :disabled="saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
+            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
               {{ $t('provider.save') }}
             </button>
             <button
@@ -110,7 +110,7 @@
           <div
             v-for="modelType in selectedProvider.supported_model_types"
             :key="modelType"
-            class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
+            class="border border-divider rounded-lg overflow-hidden"
           >
             <div
               class="flex items-center justify-between px-4 py-3 bg-gray-50 dark:bg-gray-800 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
@@ -121,10 +121,10 @@
                 <span class="font-medium text-theme-body">{{ $t(`provider.model_group_${modelType}`) }}</span>
               </div>
               <div class="flex items-center gap-1">
-                <button class="p-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors" @click.stop="openAddModelDialog(modelType)">
+                <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors" @click.stop="openAddModelDialog(modelType)">
                   <IconPlus class="w-5 h-5" />
                 </button>
-                <button class="p-1 text-green-600 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 transition-colors disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" :title="$t('provider.fetch_remote_models')" @click.stop="openFetchRemoteModels(modelType)">
+                <button class="p-1 text-status-success hover:text-green-800 dark:hover:text-status-success transition-colors disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" :title="$t('provider.fetch_remote_models')" @click.stop="openFetchRemoteModels(modelType)">
                   <IconRefresh class="w-5 h-5" />
                 </button>
               </div>
@@ -134,7 +134,7 @@
                 <div
                   v-for="(modelConfig, modelId) in providerModels[modelType]"
                   :key="modelId"
-                  class="flex items-center justify-between py-1 border-b border-gray-100 dark:border-gray-800 last:border-b-0"
+                  class="flex items-center justify-between py-1 border-b border-divider-soft last:border-b-0"
                 >
                   <span class="flex-1 text-sm text-theme-strong">{{ modelConfig.model_name }}</span>
                   <div class="flex items-center space-x-2">
@@ -147,10 +147,10 @@
                       <IconSpinner v-if="healthCheckingKey === `${modelType}:${String(modelId)}`" class="w-5 h-5 animate-spin" />
                       <IconPulse v-else class="w-5 h-5" />
                     </button>
-                    <button class="p-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
+                    <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
                       <IconSliders class="w-5 h-5" />
                     </button>
-                    <button class="p-1 text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="removeModel(modelType, String(modelId))">
+                    <button class="p-1 text-status-danger hover:text-red-800 dark:hover:text-status-danger transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="removeModel(modelType, String(modelId))">
                       <IconClose class="w-5 h-5" />
                     </button>
                   </div>
@@ -160,7 +160,7 @@
                 {{ $t('provider.no_models') }}
               </div>
               <div class="mt-2 flex items-center gap-2">
-                <button class="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="openAddModelDialog(modelType)">
+                <button class="px-3 py-1.5 text-sm border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="openAddModelDialog(modelType)">
                   + {{ $t('provider.add_model') }}
                 </button>
                 <button class="px-3 py-1.5 text-sm border border-green-300 dark:border-green-600 rounded-lg text-green-700 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/30 transition-colors flex items-center disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" @click="openFetchRemoteModels(modelType)">
@@ -175,82 +175,70 @@
     </div>
 
     <!-- Create Provider Dialog -->
-    <Modal v-model="createDialogVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('provider.add') }}</h3>
-          <button class="text-theme-faint text-theme-faint-hover" @click="createDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal v-model="createDialogVisible" content-class="max-w-md" :title="$t('provider.add')">
+      <div class="px-6 py-4 flex-1 overflow-y-auto">
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.name') }}</label>
+          <UiInput v-model="createForm.name" type="text" class="w-full rounded-lg px-3 py-2" :placeholder="$t('provider.name_placeholder') || 'Enter provider name...'" />
         </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto">
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.name') }}</label>
-            <UiInput v-model="createForm.name" type="text" class="w-full rounded-lg px-3 py-2" :placeholder="$t('provider.name_placeholder') || 'Enter provider name...'" />
-          </div>
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.type') }}</label>
-            <CustomSelect
-              v-model="createForm.type"
-              :options="providerTypes.map(type => ({
-                value: type.id,
-                label: localize(type, 'display_name', type.id),
-                icon: type.icon || null,
-                iconDark: type.icon_dark || null,
-              }))"
-              :placeholder="$t('provider.select_type') || 'Select provider type...'"
-              @update:modelValue="onCreateTypeChange"
-            />
-          </div>
-          <div v-if="createSchema">
-            <ConfigForm ref="createConfigFormRef" v-model="createForm.config" :schema="createSchema" />
-          </div>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.type') }}</label>
+          <CustomSelect
+            :model-value="createForm.type"
+            :options="providerTypes.map(type => ({
+              value: type.id,
+              label: localize(type, 'display_name', type.id),
+              icon: type.icon || null,
+              iconDark: type.icon_dark || null,
+            }))"
+            :placeholder="$t('provider.select_type') || 'Select provider type...'"
+            @update:modelValue="onCreateTypeChange"
+          />
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</button>
-          <button class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="creating" @click="handleCreate">{{ $t('provider.save') }}</button>
+        <div v-if="createSchema">
+          <ConfigForm ref="createConfigFormRef" v-model="createForm.config" :schema="createSchema" />
         </div>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
+        <UiButton :disabled="creating" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
+      </template>
     </Modal>
 
     <!-- Add/Edit Model Dialog -->
-    <Modal v-model="modelDialogVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full modal-card flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ modelEditMode ? $t('provider.edit_model') : $t('provider.add_model') }}</h3>
-          <button class="text-theme-faint text-theme-faint-hover" @click="modelDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal
+      v-model="modelDialogVisible"
+      content-class="max-w-md"
+      :title="modelEditMode ? $t('provider.edit_model') : $t('provider.add_model')"
+    >
+      <div class="px-6 py-4 flex-1 overflow-y-auto">
+        <!-- Model type label -->
+        <div class="mb-2">
+          <p class="text-sm text-theme-subtle">{{ $t(`provider.model_group_${modelForm.model_type}`) }}</p>
         </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto">
-          <!-- Model type label -->
-          <div class="mb-2">
-            <p class="text-sm text-theme-subtle">{{ $t(`provider.model_group_${modelForm.model_type}`) }}</p>
-          </div>
-          <div class="mb-4">
-            <div class="flex items-center mb-2">
-              <label class="block text-sm font-medium text-theme-body">{{ $t('provider.model_name') }}</label>
-              <div class="relative ml-1 group">
-                <button type="button" class="p-0.5" :aria-label="$t('provider.model_name_tooltip')">
-                  <IconInfo class="w-4 h-4 text-theme-faint cursor-help" />
-                </button>
-                <div role="tooltip" class="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 px-3 py-2 bg-gray-800 dark:bg-gray-700 text-white text-xs rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 whitespace-nowrap z-50">
-                  {{ $t('provider.model_name_tooltip') }}
-                </div>
+        <div class="mb-4">
+          <div class="flex items-center mb-2">
+            <label class="block text-sm font-medium text-theme-body">{{ $t('provider.model_name') }}</label>
+            <div class="relative ml-1 group">
+              <button type="button" class="p-0.5" :aria-label="$t('provider.model_name_tooltip')">
+                <IconInfo class="w-4 h-4 text-theme-faint cursor-help" />
+              </button>
+              <div role="tooltip" class="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 px-3 py-2 bg-gray-800 dark:bg-gray-700 text-white text-xs rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 whitespace-nowrap z-50">
+                {{ $t('provider.model_name_tooltip') }}
               </div>
             </div>
-            <UiInput v-model="modelForm.model_name" type="text" class="w-full rounded-lg px-3 py-2 transition-colors" :placeholder="$t('provider.model_name_placeholder')" />
-            <p class="text-xs text-theme-subtle mt-1">{{ $t('provider.model_name_hint') }}</p>
           </div>
-          <div v-if="modelSchema">
-            <ConfigForm ref="modelConfigFormRef" v-model="modelForm.config" :schema="modelSchema" />
-          </div>
+          <UiInput v-model="modelForm.model_name" type="text" class="w-full rounded-lg px-3 py-2 transition-colors" :placeholder="$t('provider.model_name_placeholder')" />
+          <p class="text-xs text-theme-subtle mt-1">{{ $t('provider.model_name_hint') }}</p>
         </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3">
-          <button class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="modelDialogVisible = false">{{ $t('provider.cancel') }}</button>
-          <button class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors" :disabled="addingModel" @click="handleAddModel">{{ $t('provider.save') }}</button>
+        <div v-if="modelSchema">
+          <ConfigForm ref="modelConfigFormRef" v-model="modelForm.config" :schema="modelSchema" />
         </div>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="modelDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
+        <UiButton :disabled="addingModel" :dim-when-disabled="false" @click="handleAddModel">{{ $t('provider.save') }}</UiButton>
+      </template>
     </Modal>
 
     <ConfirmModal
@@ -273,88 +261,78 @@
     />
 
     <!-- Remote Model Selection Modal -->
-    <Modal v-model="remoteModelDialogVisible" content-class="max-w-2xl">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 80vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('provider.fetch_remote_models') }}</h3>
-          <button class="text-theme-faint text-theme-faint-hover" @click="remoteModelDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal
+      v-model="remoteModelDialogVisible"
+      content-class="max-w-2xl"
+      max-height="80vh"
+      :title="$t('provider.fetch_remote_models')"
+    >
+      <div class="px-6 py-4 flex-1 overflow-hidden flex flex-col">
+        <!-- Loading -->
+        <div v-if="remoteModelsLoading" class="flex justify-center items-center py-12">
+          <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
+          <span class="ml-3 text-theme-supporting">{{ $t('provider.fetch_remote_loading') }}</span>
         </div>
-        <div class="px-6 py-4 flex-1 overflow-hidden flex flex-col">
-          <!-- Loading -->
-          <div v-if="remoteModelsLoading" class="flex justify-center items-center py-12">
-            <IconSpinner class="animate-spin h-8 w-8 text-blue-600" />
-            <span class="ml-3 text-theme-supporting">{{ $t('provider.fetch_remote_loading') }}</span>
+        <!-- Empty -->
+        <div v-else-if="remoteModels.length === 0" class="flex justify-center items-center py-12">
+          <p class="text-theme-subtle">{{ $t('provider.fetch_remote_empty') }}</p>
+        </div>
+        <!-- Model list -->
+        <template v-else>
+          <!-- Search + Select all -->
+          <div class="flex items-center gap-3 mb-3 flex-shrink-0">
+            <UiInput
+              v-model="remoteModelSearch"
+              type="text"
+              :placeholder="$t('provider.search_model')"
+              class="flex-1 rounded-lg px-3 py-2 text-sm transition-colors"
+            />
+            <button
+              class="px-3 py-2 text-sm border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors whitespace-nowrap"
+              @click="toggleAllRemoteModels"
+            >
+              {{ filteredRemoteModels.every(m => m.selected) ? $t('provider.deselect_all') : $t('provider.select_all') }}
+            </button>
           </div>
-          <!-- Empty -->
-          <div v-else-if="remoteModels.length === 0" class="flex justify-center items-center py-12">
-            <p class="text-theme-subtle">{{ $t('provider.fetch_remote_empty') }}</p>
-          </div>
-          <!-- Model list -->
-          <template v-else>
-            <!-- Search + Select all -->
-            <div class="flex items-center gap-3 mb-3 flex-shrink-0">
-              <UiInput
-                v-model="remoteModelSearch"
-                type="text"
-                :placeholder="$t('provider.search_model')"
-                class="flex-1 rounded-lg px-3 py-2 text-sm transition-colors"
+          <!-- Model list (scrollable) -->
+          <div class="flex-1 overflow-y-auto border border-divider rounded-lg divide-y divide-gray-100 dark:divide-gray-800">
+            <div
+              v-for="model in filteredRemoteModels"
+              :key="model.id"
+              class="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer transition-colors"
+              @click="model.selected = !model.selected"
+            >
+              <input
+                type="checkbox"
+                :checked="model.selected"
+                :aria-label="$t('provider.select_remote_model', { name: model.name || model.id })"
+                class="ui-checkbox mt-0.5"
+                @click.stop
+                @change="model.selected = !model.selected"
               />
-              <button
-                class="px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors whitespace-nowrap"
-                @click="toggleAllRemoteModels"
-              >
-                {{ filteredRemoteModels.every(m => m.selected) ? $t('provider.deselect_all') : $t('provider.select_all') }}
-              </button>
-            </div>
-            <!-- Model list (scrollable) -->
-            <div class="flex-1 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-100 dark:divide-gray-800">
-              <div
-                v-for="model in filteredRemoteModels"
-                :key="model.id"
-                class="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer transition-colors"
-                @click="model.selected = !model.selected"
-              >
-                <input
-                  type="checkbox"
-                  :checked="model.selected"
-                  :aria-label="$t('provider.select_remote_model', { name: model.name || model.id })"
-                  class="ui-checkbox mt-0.5"
-                  @click.stop
-                  @change="model.selected = !model.selected"
-                />
-                <div class="flex-1 min-w-0">
-                  <div class="text-sm font-medium text-theme-high truncate">{{ model.name || model.id }}</div>
-                  <div v-if="model.name && model.name !== model.id" class="text-xs text-theme-subtle mt-0.5 truncate">{{ model.id }}</div>
-                  <div v-if="model.description" class="text-xs text-theme-subtle mt-1 line-clamp-2">{{ model.description }}</div>
-                </div>
-              </div>
-              <div v-if="filteredRemoteModels.length === 0" class="px-4 py-6 text-center text-sm text-theme-subtle">
-                {{ $t('provider.fetch_remote_no_match') }}
+              <div class="flex-1 min-w-0">
+                <div class="text-sm font-medium text-theme-high truncate">{{ model.name || model.id }}</div>
+                <div v-if="model.name && model.name !== model.id" class="text-xs text-theme-subtle mt-0.5 truncate">{{ model.id }}</div>
+                <div v-if="model.description" class="text-xs text-theme-subtle mt-1 line-clamp-2">{{ model.description }}</div>
               </div>
             </div>
-            <!-- Selected count -->
-            <div class="mt-3 text-sm text-theme-supporting flex-shrink-0">
-              {{ $t('provider.selected_count', { count: selectedRemoteModelCount }) }}
-              <span v-if="remoteModelExistingIds.size > 0" class="ml-2">
-                · {{ $t('provider.existing_count', { count: remoteModelExistingIds.size }) }}
-              </span>
+            <div v-if="filteredRemoteModels.length === 0" class="px-4 py-6 text-center text-sm text-theme-subtle">
+              {{ $t('provider.fetch_remote_no_match') }}
             </div>
-          </template>
-        </div>
-        <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end space-x-3 flex-shrink-0">
-          <button
-            class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-            @click="remoteModelDialogVisible = false"
-          >{{ $t('provider.cancel') }}</button>
-          <button
-            class="px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50"
-            :disabled="remoteModelsLoading || !hasRemoteModelChanges"
-            @click="handleSyncRemoteModels"
-          >{{ $t('provider.sync_models') }}</button>
-        </div>
+          </div>
+          <!-- Selected count -->
+          <div class="mt-3 text-sm text-theme-supporting flex-shrink-0">
+            {{ $t('provider.selected_count', { count: selectedRemoteModelCount }) }}
+            <span v-if="remoteModelExistingIds.size > 0" class="ml-2">
+              · {{ $t('provider.existing_count', { count: remoteModelExistingIds.size }) }}
+            </span>
+          </div>
+        </template>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="remoteModelDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
+        <UiButton :disabled="remoteModelsLoading || !hasRemoteModelChanges" @click="handleSyncRemoteModels">{{ $t('provider.sync_models') }}</UiButton>
+      </template>
     </Modal>
   </div>
 </template>
@@ -366,6 +344,7 @@ import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
 import { useTheme } from '@/composables/useTheme'
 import { notify } from '@/composables/useNotification'
+import { getAvailableName } from '@/utils/availableName'
 import {
   getProviders, getProviderTypes, getProviderSchema,
   createProvider, updateProvider, updateProviderStatus, deleteProvider,
@@ -377,6 +356,7 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import UiButton from '@/components/ui/UiButton.vue'
 import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
 import type { ProviderResponse, ProviderType } from '@/types'
 
@@ -606,6 +586,12 @@ function openCreateDialog() {
 }
 
 async function onCreateTypeChange(type: string) {
+  if (type !== createForm.value.type) {
+    const providerType = providerTypes.value.find(item => item.id === type)
+    const baseName = localize(providerType, 'display_name', type).trim() || type
+    createForm.value.type = type
+    createForm.value.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
+  }
   if (!type) { ++createTypeChangeId; createSchema.value = null; createForm.value.config = {}; return }
   createSchema.value = null
   createForm.value.config = {}

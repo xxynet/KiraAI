@@ -30,7 +30,11 @@ function focusPanel(layer: ModalLayer) {
   target.focus({ preventScroll: true })
 }
 
-function syncInert() {
+function syncLayers() {
+  // Teleported modals stay mounted, so DOM order can differ from opening order.
+  layers.forEach(({ root }, index) => {
+    root.style.zIndex = String(100 + index)
+  })
   const top = topLayer()
   if (!top) {
     for (const [element, wasInert] of inertBefore) element.inert = wasInert
@@ -85,10 +89,10 @@ export function registerModal(root: HTMLElement, panel: HTMLElement, close: () =
   if (layers.length === 1) {
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('focusin', onFocusIn)
-    observer = new MutationObserver(syncInert)
+    observer = new MutationObserver(syncLayers)
     observer.observe(document.body, { childList: true })
   }
-  syncInert()
+  syncLayers()
   focusPanel(layer)
   return () => {
     const index = layers.indexOf(layer)
@@ -100,7 +104,7 @@ export function registerModal(root: HTMLElement, panel: HTMLElement, close: () =
       }
     }
     layers.splice(index, 1)
-    syncInert()
+    syncLayers()
     if (!layers.length) {
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('focusin', onFocusIn)

@@ -8,6 +8,7 @@ from warnings import warn
 from core.agent.message import OpenAIMessage
 from core.agent.tool import ToolSet
 from core.prompt_manager import Prompt
+from core.provider.token_usage import TokenUsage
 
 # Names of system prompt blocks whose content changes on nearly every request.
 # They sit in the middle of the system prompt, so any change to them invalidates
@@ -45,9 +46,17 @@ class LLMRequest:
 
     def __post_init__(self):
         if self.tools is not None:
-            warn("LLMRequest.tools is deprecated as an input; use tool_set instead", DeprecationWarning, stacklevel=3)
+            warn(
+                "LLMRequest.tools is deprecated as an input; use tool_set instead",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         if self.tool_funcs is not None:
-            warn("LLMRequest.tool_funcs is deprecated; use tool_set instead", DeprecationWarning, stacklevel=3)
+            warn(
+                "LLMRequest.tool_funcs is deprecated; use tool_set instead",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         self.messages = [
             m if isinstance(m, OpenAIMessage) else OpenAIMessage(**m)
             for m in self.messages
@@ -87,8 +96,14 @@ class LLMRequest:
             relocated: list[Prompt] = []
             for p in self.system_prompt:
                 should_relocate = isinstance(p, Prompt) and (
-                    (p.name in DYNAMIC_PROMPT_NAMES and dynamic_position == "latest_user")
-                    or (p.name == MEMORY_PROMPT_NAME and memory_position == "latest_user")
+                    (
+                        p.name in DYNAMIC_PROMPT_NAMES
+                        and dynamic_position == "latest_user"
+                    )
+                    or (
+                        p.name == MEMORY_PROMPT_NAME
+                        and memory_position == "latest_user"
+                    )
                 )
                 if should_relocate:
                     # Relocated blocks are request-only and must never be
@@ -103,28 +118,43 @@ class LLMRequest:
                 # The markers are separate Prompt objects rather than one merged
                 # block so each relocated block is still formatted exactly once.
                 self.user_prompt[:0] = [
-                    Prompt("<system_reminder>", name="dynamic_context_start",
-                           source="system", persist=False),
+                    Prompt(
+                        "<system_reminder>",
+                        name="dynamic_context_start",
+                        source="system",
+                        persist=False,
+                    ),
                     *relocated,
-                    Prompt("</system_reminder>", name="dynamic_context_end",
-                           source="system", persist=False),
+                    Prompt(
+                        "</system_reminder>",
+                        name="dynamic_context_end",
+                        source="system",
+                        persist=False,
+                    ),
                 ]
 
         if self.system_prompt:
             if self.messages and self.messages[0].role == "system":
                 self.messages.pop(0)
             if static_prompt:
-                system_prompt = "".join(p.to_string() for p in static_prompt if isinstance(p, Prompt))
-                self.messages.insert(0, OpenAIMessage(role="system", content=system_prompt))
+                system_prompt = "".join(
+                    p.to_string() for p in static_prompt if isinstance(p, Prompt)
+                )
+                self.messages.insert(
+                    0, OpenAIMessage(role="system", content=system_prompt)
+                )
 
         if self.user_prompt:
-            user_prompt = "".join(p.to_string() for p in self.user_prompt if isinstance(p, Prompt))
+            user_prompt = "".join(
+                p.to_string() for p in self.user_prompt if isinstance(p, Prompt)
+            )
             self.messages.append(OpenAIMessage(role="user", content=user_prompt))
 
 
 @dataclass
 class LLMResponse:
     """Content field in chat completion response"""
+
     text_response: str
 
     """
@@ -160,6 +190,20 @@ class LLMResponse:
         if self.reasoning_content is None:
             self.reasoning_content = ""
 
+    @property
+    def usage(self) -> TokenUsage | None:
+        """Return a snapshot of the existing token fields without duplicating state."""
+        usage = TokenUsage(self.input_tokens, self.output_tokens, self.cached_tokens)
+        return usage if usage.has_counts else None
+
+    @usage.setter
+    def usage(self, value: TokenUsage | None) -> None:
+        if value is None:
+            value = TokenUsage()
+        self.input_tokens = value.input_tokens
+        self.output_tokens = value.output_tokens
+        self.cached_tokens = value.cached_tokens
+
 
 @dataclass
 class LLMStreamChunk:
@@ -180,8 +224,11 @@ class LLMStreamChunk:
     """Finish reason on the final chunk: stop / tool_calls / content_filter"""
     finish_reason: str = ""
 
-    """Token usage — only populated on the final chunk"""
-    usage: dict | None = None
+    """Cumulative token usage, which may arrive after the finish marker."""
+    usage: TokenUsage | None = None
+
+    """Original response when a non-streaming client supplies the fallback chunk."""
+    response: LLMResponse | None = None
 
 
 @dataclass

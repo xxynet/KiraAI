@@ -78,7 +78,7 @@ If your idea hasn't been proposed yet, feel free to open an issue. When proposin
 ### Prerequisites
 
 - **Python 3.10+**
-- **Node.js 18+** and **npm** (for the WebUI frontend)
+- **Node.js 22.22.2+ or 24.15+** and **npm** (for the WebUI frontend)
 - **Git**
 
 ### Backend
@@ -115,10 +115,17 @@ pip install -r requirements.txt
 
 ### Frontend (WebUI)
 
+Use the official npm registry (`https://registry.npmjs.org/`) for all npm dependencies.
+Do not use npmmirror or other third-party registry mirrors in installation commands, registry
+configuration, CI workflows, or committed lockfile `resolved` URLs: these mirrors may be
+unreachable from CI runners and cause dependency installation to fail. When updating
+dependencies, check that the lockfile uses official npm registry URLs before submitting.
+
 ```bash
 cd webui/frontend
-npm install
+npm install --registry=https://registry.npmjs.org/
 npm run build
+npm run lint:css
 ```
 
 For frontend development with hot-reload:

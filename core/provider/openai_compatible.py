@@ -1,6 +1,8 @@
 import base64
 import time
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from copy import deepcopy
 from pathlib import Path
 
 from openai import (
@@ -19,6 +21,10 @@ from core.provider import (
     TTSModelClient,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
+from core.provider.token_usage import (
+    TokenUsage,
+    extract_openai_usage,
+)
 from core.utils.media_refs import resolve_media_references
 
 DEFAULT_USER_AGENT = f"kira-ai/{VERSION.removeprefix('v')}"
@@ -46,6 +52,7 @@ def build_llm_default_headers(provider_config: dict | None) -> dict[str, str]:
         headers["User-Agent"] = DEFAULT_USER_AGENT
     return headers
 
+
 class OpenAICompatibleLLMClient(LLMModelClient):
     def __init__(self, model: ModelInfo):
         super().__init__(model)
@@ -54,7 +61,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         """Create an AsyncOpenAI client from provider config."""
         return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=self.model.provider_config.get("base_url", "").strip(),
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -74,7 +81,9 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             "model": self.model.model_name,
             "messages": [provider_message_dict(m) for m in request.messages],
             "tools": request.tools if request.tools else NOT_GIVEN,
-            "tool_choice": request.tool_choice if request.tool_choice != "none" else NOT_GIVEN,
+            "tool_choice": request.tool_choice
+            if request.tool_choice != "none"
+            else NOT_GIVEN,
             "temperature": temperature if temperature is not None else NOT_GIVEN,
             "timeout": timeout if timeout is not None else NOT_GIVEN,
         }
@@ -86,7 +95,9 @@ class OpenAICompatibleLLMClient(LLMModelClient):
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
         async with self._build_client() as client:
             messages = await resolve_media_references(request.messages)
-            request_kwargs = self._build_request_kwargs(request, messages=messages, **kwargs)
+            request_kwargs = self._build_request_kwargs(
+                request, messages=messages, **kwargs
+            )
             start_time = time.perf_counter()
             # APIStatusError: HTTP errors, e.g. unsupported function calling,
             # invalid API keys (401), or missing permissions (403).
@@ -94,7 +105,9 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             # APIConnectionError: connection failure, e.g. an unreachable base_url.
             response = await client.chat.completions.create(**request_kwargs)
             if not isinstance(getattr(response, "choices", None), list):
-                raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}")
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+                )
             end_time = time.perf_counter()
         llm_resp = LLMResponse("")
         llm_resp.time_consumed = round(end_time - start_time, 2)
@@ -102,40 +115,37 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             message = response.choices[0].message
 
             if message.tool_calls:
-
                 for tool_call in message.tool_calls:
                     name = tool_call.function.name
 
-                    llm_resp.tool_calls.append({
-                        "id": tool_call.id,
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "arguments": tool_call.function.arguments
+                    llm_resp.tool_calls.append(
+                        {
+                            "id": tool_call.id,
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": tool_call.function.arguments,
+                            },
                         }
-                    })
+                    )
 
             content = message.content if message.content else ""
             reasoning_content = getattr(message, "reasoning_content", "")
             llm_resp.text_response = content
             llm_resp.reasoning_content = reasoning_content
 
-            if response.usage:
-                llm_resp.input_tokens = response.usage.prompt_tokens
-                llm_resp.output_tokens = response.usage.completion_tokens
-                # cached tokens (prompt_tokens_details.cached_tokens)
-                prompt_details = getattr(response.usage, "prompt_tokens_details", None)
-                if prompt_details:
-                    llm_resp.cached_tokens = getattr(prompt_details, "cached_tokens", None)
+            llm_resp.usage = extract_openai_usage(getattr(response, "usage", None))
         return llm_resp
 
-    async def chat_stream(self, request: LLMRequest, **kwargs) -> AsyncGenerator[LLMStreamChunk, None]:
+    async def chat_stream(
+        self, request: LLMRequest, **kwargs
+    ) -> AsyncGenerator[LLMStreamChunk, None]:
         async with self._build_client() as client:
             messages = await resolve_media_references(request.messages)
             request_kwargs = self._build_request_kwargs(
                 request, messages=messages, stream=True, **kwargs
             )
-            request_kwargs["stream_options"] = {"include_usage": True}
+            request_kwargs.setdefault("stream_options", {"include_usage": True})
 
             # APIStatusError: HTTP errors, e.g. unsupported function calling,
             # invalid API keys (401), or missing permissions (403).
@@ -143,22 +153,27 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             # APIConnectionError: connection failure, e.g. an unreachable base_url.
             stream = await client.chat.completions.create(**request_kwargs)
             if not hasattr(stream, "__aiter__"):
-                raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}")
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
+                )
+            usage = TokenUsage()
+            emitted_usage = usage
             async for event in stream:
                 if not isinstance(getattr(event, "choices", None), list):
-                    raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}")
+                    raise ProviderAPIError(
+                        f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}"
+                    )
+                event_usage = extract_openai_usage(getattr(event, "usage", None))
+                if event_usage is not None:
+                    usage = usage.merge(event_usage)
+
                 # Usage-only event (sent by OpenAI API after the final choice chunk)
                 if not event.choices:
-                    if event.usage:
-                        prompt_details = getattr(event.usage, "prompt_tokens_details", None)
-                        cached = getattr(prompt_details, "cached_tokens", None) if prompt_details else None
+                    if event_usage is not None:
+                        emitted_usage = usage
                         yield LLMStreamChunk(
                             is_final=True,
-                            usage={
-                                "input_tokens": event.usage.prompt_tokens,
-                                "output_tokens": event.usage.completion_tokens,
-                                "cached_tokens": cached,
-                            },
+                            usage=usage,
                         )
                     continue
 
@@ -184,8 +199,12 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                             "id": tc.id or "",
                             "type": "function",
                             "function": {
-                                "name": tc.function.name if tc.function and tc.function.name else "",
-                                "arguments": tc.function.arguments if tc.function and tc.function.arguments else "",
+                                "name": tc.function.name
+                                if tc.function and tc.function.name
+                                else "",
+                                "arguments": tc.function.arguments
+                                if tc.function and tc.function.arguments
+                                else "",
                             },
                         }
                         chunk.tool_calls_delta.append(fragment)
@@ -195,50 +214,117 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                 if finish_reason:
                     chunk.is_final = True
                     chunk.finish_reason = finish_reason
+                    if usage.has_counts:
+                        chunk.usage = usage
+                        emitted_usage = usage
 
                 yield chunk
 
+            if usage != emitted_usage:
+                yield LLMStreamChunk(usage=usage)
 
 
 class OpenAICompatibleTTSClient(TTSModelClient):
-    def __init__(self, model: ModelInfo):
-        super().__init__(model)
+    def _build_request_kwargs(
+        self, text: str, streaming: bool = False, /, **overrides
+    ) -> dict:
+        """Replace the common extra body for full clips; shallow-merge for streams.
 
-    def _build_request_kwargs(self, text: str, **overrides) -> dict:
+        Per-call extra_body takes precedence over common config for streams. The SDK
+        applies the resulting extra_body over named body fields.
+        """
+        if "streaming" in overrides:
+            raise TypeError(
+                "Use text_to_speech_stream() for streaming; 'streaming' is not a speech argument"
+            )
         model_config = self.model.model_config or {}
-        section_advanced = model_config.get("section_advanced") or {}
+        section_advanced = model_config.get("section_advanced")
+        if not isinstance(section_advanced, dict):
+            section_advanced = {}
         extra_body = section_advanced.get("extra_body")
+        if streaming:
+            per_call = overrides.pop("extra_body", None)
+            extra_body = extra_body.copy() if isinstance(extra_body, dict) else {}
+            if isinstance(per_call, dict):
+                extra_body.update(per_call)
 
         request_kwargs = {
             "model": self.model.model_name,
             "voice": model_config.get("voice_name", ""),
             "input": text,
-            "response_format": "mp3",
+            "response_format": model_config.get("response_format") or "mp3",
         }
         if isinstance(extra_body, dict) and extra_body:
             request_kwargs["extra_body"] = extra_body
         request_kwargs.update(overrides)
+        if isinstance(request_kwargs.get("extra_body"), dict):
+            request_kwargs["extra_body"] = deepcopy(request_kwargs["extra_body"])
         return request_kwargs
 
-    async def text_to_speech(self, text: str, **kwargs) -> Record:
+    def _build_client(self) -> AsyncOpenAI:
         section_advanced = self.model.provider_config.get("section_advanced")
-        default_headers = section_advanced.get("headers", {}) if isinstance(section_advanced, dict) else {}
+        default_headers = (
+            section_advanced.get("headers", {})
+            if isinstance(section_advanced, dict)
+            else {}
+        )
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
-        async with AsyncOpenAI(
+        return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=self.model.provider_config.get("base_url", "").strip(),
             default_headers=default_headers,
-        ) as client:
-            async with client.audio.speech.with_streaming_response.create(
-                    **self._build_request_kwargs(text, **kwargs)
-            ) as response:
-                audio_bytes = b""
-                async for chunk in response.iter_bytes():
-                    audio_bytes += chunk
+        )
 
-        b64_str = base64.b64encode(audio_bytes).decode("utf-8")
-        return Record(record=b64_str)
+    async def _iter_audio_bytes(self, request: dict) -> AsyncGenerator[bytes, None]:
+        """Read raw audio bytes; SSE and JSON-framed responses are not supported."""
+        async with (
+            self._build_client() as client,
+            client.audio.speech.with_streaming_response.create(**request) as response,
+        ):
+            headers = getattr(response, "headers", None) or {}
+            content_type = headers.get("content-type", "")
+            media_type = content_type.partition(";")[0].strip().lower()
+            if media_type in {
+                "text/event-stream",
+                "application/json",
+            } or media_type.endswith("+json"):
+                raise ValueError(
+                    f"Expected raw audio from speech synthesis, got {media_type}"
+                )
+            async for chunk in response.iter_bytes():
+                if chunk:
+                    yield chunk
+
+    async def text_to_speech(self, text: str, **kwargs) -> Record:
+        """Buffer raw audio bytes into a base64 Record; reject an empty response.
+
+        SSE and JSON responses are not supported. Per-call kwargs override configured
+        request fields. A per-call extra_body replaces the configured extra_body,
+        and the SDK applies it over named fields.
+        """
+        request = self._build_request_kwargs(text, **kwargs)
+        audio = bytearray()
+        async with aclosing(self._iter_audio_bytes(request)) as chunks:
+            async for chunk in chunks:
+                audio.extend(chunk)
+        if not audio:
+            raise ValueError("Speech synthesis returned no audio")
+        return Record(record=base64.b64encode(audio).decode("ascii"))
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        """Yield nonempty raw audio byte chunks, or no chunks for an empty response.
+
+        SSE and JSON responses are not supported. Per-call kwargs override configured
+        request fields. A per-call extra_body dict shallow-merges over the configured
+        extra_body; the SDK applies the merged body over named fields.
+        """
+        request = self._build_request_kwargs(text, True, **kwargs)
+        async with aclosing(self._iter_audio_bytes(request)) as chunks:
+            async for chunk in chunks:
+                yield chunk
 
 
 class OpenAICompatibleSTTClient(STTModelClient):
@@ -251,13 +337,17 @@ class OpenAICompatibleSTTClient(STTModelClient):
         provider_config = self.model.provider_config or {}
         model_config = self.model.model_config or {}
         section_advanced = provider_config.get("section_advanced")
-        default_headers = section_advanced.get("headers", {}) if isinstance(section_advanced, dict) else {}
+        default_headers = (
+            section_advanced.get("headers", {})
+            if isinstance(section_advanced, dict)
+            else {}
+        )
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
         timeout = model_config.get("timeout", 120)
         return AsyncOpenAI(
             api_key=provider_config.get("api_key", ""),
-            base_url=provider_config.get("base_url", ""),
+            base_url=provider_config.get("base_url", "").strip(),
             default_headers=default_headers,
             timeout=timeout,
         )
@@ -288,5 +378,7 @@ class OpenAICompatibleSTTClient(STTModelClient):
                 **self._build_request_kwargs(record_path, **kwargs)
             )
         if not hasattr(response, "text"):
-            raise ProviderAPIError(f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}")
+            raise ProviderAPIError(
+                f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+            )
         return response.text or ""

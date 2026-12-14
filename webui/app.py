@@ -2,6 +2,7 @@
 KiraAI WebUI Application
 Provides a web-based admin panel for managing KiraAI system
 """
+
 import mimetypes
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from webui.middleware import (
 from webui.routes.adapters import AdaptersRoutes
 from webui.routes.auth import AuthRoutes
 from webui.routes.config import ConfigRoutes
+from webui.routes.github import GitHubRoutes
 from webui.routes.logs import LogsRoutes
 from webui.routes.mcp import McpRoutes
 from webui.routes.overview import OverviewRoutes
@@ -46,7 +48,12 @@ class KiraWebUI:
     Holds lifecycle instance for accessing system components
     """
 
-    def __init__(self, lifecycle: KiraLifecycle, dist_dir: Path | None = None, disable_auth: bool = False):
+    def __init__(
+        self,
+        lifecycle: KiraLifecycle,
+        dist_dir: Path | None = None,
+        disable_auth: bool = False,
+    ):
         # Ensure proper MIME types on Windows (fixes .js served as text/plain)
         mimetypes.add_type("application/javascript", ".js")
         mimetypes.add_type("text/javascript", ".js")
@@ -60,7 +67,9 @@ class KiraWebUI:
         if disable_auth:
             self.access_token = "disabled"
         else:
-            self.access_token, self.access_token_generated = _get_or_generate_access_token()
+            self.access_token, self.access_token_generated = (
+                _get_or_generate_access_token()
+            )
         self.is_prod = os.environ.get("KIRA_ENV", "prod").lower() == "prod"
         fastapi_kwargs: dict = {
             "title": "KiraAI Admin Panel",
@@ -124,7 +133,9 @@ class KiraWebUI:
             )
         if dist_monaco.exists():
             self.app.mount(
-                "/monacoeditorwork", StaticFiles(directory=str(dist_monaco)), name="dist_monaco"
+                "/monacoeditorwork",
+                StaticFiles(directory=str(dist_monaco)),
+                name="dist_monaco",
             )
 
         # Register routes
@@ -135,7 +146,13 @@ class KiraWebUI:
         self.lifecycle.webui_app = self.app
 
     def _register_routes(self):
-        auth_routes = AuthRoutes(self.app, self.lifecycle, self.access_token, self.dist_dir, self.disable_auth)
+        auth_routes = AuthRoutes(
+            self.app,
+            self.lifecycle,
+            self.access_token,
+            self.dist_dir,
+            self.disable_auth,
+        )
         auth_routes.register()
         OverviewRoutes(self.app, self.lifecycle).register()
         LogsRoutes(self.app, self.lifecycle).register()
@@ -144,6 +161,7 @@ class KiraWebUI:
         AdaptersRoutes(self.app, self.lifecycle).register()
         PluginsRoutes(self.app, self.lifecycle).register()
         PluginStoreRoutes(self.app, self.lifecycle).register()
+        GitHubRoutes(self.app, self.lifecycle).register()
         ProvidersRoutes(self.app, self.lifecycle).register()
         SessionsRoutes(self.app, self.lifecycle).register()
         WebChatRoutes(self.app, self.lifecycle).register()
