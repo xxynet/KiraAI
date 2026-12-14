@@ -226,11 +226,6 @@ const llmShowModelChart = computed(() =>
   (llmSummary.value?.by_model?.length ?? 0) > 0,
 )
 
-const cacheHitAvgLabel = computed(() => {
-  const avg = overview.value?.cache_hit_avg
-  return avg == null ? '-' : `${avg.toFixed(1)}%`
-})
-
 /* ---- Plugin widget helpers ---- */
 
 function resolveWidgetLabel(label: string | Record<string, string>): string {
@@ -310,6 +305,13 @@ const messageHours = computed(() => {
 // Use the same window as the server's token-weighted average.
 const cacheHours = computed(() => overview.value ? hourlyWindow(overview.value.cache_hit_since_ts) : [])
 
+// Round directly from token counts, since the API percentages already have two decimals.
+function cacheHitRate(cached: number, input: number) {
+  if (input <= 0) return null
+  const value = Math.round(cached * 1000 / input) / 10
+  return { value, label: `${value.toFixed(1)}%` }
+}
+
 const cacheHitSeries = computed(() => {
   const hours = cacheHours.value
   const byModel = new Map<string, Map<number, CacheHitHourlyPoint>>()
@@ -332,10 +334,22 @@ const cacheHitSeries = computed(() => {
     }
     return {
       model, label: model.trim() ? model : '—', calls,
-      avg: input > 0 ? Math.round(cached / input * 1000) / 10 : null,
-      points: hours.map(hour => points.get(hour)),
+      cached, input, avg: cacheHitRate(cached, input),
+      points: hours.map(hour => {
+        const p = points.get(hour)
+        return p && { ...p, rate: cacheHitRate(p.cached_tokens, p.input_tokens) }
+      }),
     }
   }).sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model))
+})
+
+const cacheHitAvgLabel = computed(() => {
+  let cached = 0, input = 0
+  for (const model of cacheHitSeries.value) {
+    cached += model.cached
+    input += model.input
+  }
+  return cacheHitRate(cached, input)?.label ?? '-'
 })
 
 const hasCacheHitData = computed(() => cacheHitSeries.value.length > 0)
@@ -601,15 +615,15 @@ function buildCacheHitOption(dark: boolean) {
     textStyle: { color: tok.legendText, fontSize: 11 },
     formatter: (name: string) => {
       const s = byLabel.get(name)
-      return s?.avg == null ? name : `${name} ${s.avg.toFixed(1)}%`
+      return s?.avg ? `${name} ${s.avg.label}` : name
     },
   }
 
   const tooltipRows = (items: HourlyTooltipItem[]) => {
     const rows = items.map(p => {
       const bucket = byLabel.get(p.seriesName)?.points[p.dataIndex]
-      if (!bucket) return ''
-      return `${p.marker}${echarts.format.encodeHTML(p.seriesName)}: ${bucket.hit_rate.toFixed(1)}%<br/>`
+      if (!bucket?.rate) return ''
+      return `${p.marker}${echarts.format.encodeHTML(p.seriesName)}: ${bucket.rate.label}<br/>`
         + `&nbsp;&nbsp;${t('overview.cache_hit_tooltip_cached')}: ${bucket.cached_tokens.toLocaleString()}`
         + ` · ${t('overview.cache_hit_tooltip_input')}: ${bucket.input_tokens.toLocaleString()}`
         + ` · ${t('overview.cache_hit_tooltip_calls')}: ${bucket.calls}`
@@ -624,19 +638,19 @@ function buildCacheHitOption(dark: boolean) {
           silent: true,
           symbol: 'none',
           label: {
-            formatter: `${t('overview.cache_hit_avg')} ${s.avg.toFixed(1)}%`,
+            formatter: `${t('overview.cache_hit_avg')} ${s.avg.label}`,
             color: tok.legendText,
             fontSize: 11,
             position: 'insideEndTop',
           },
           lineStyle: { color, type: 'dashed', width: 1, opacity: 0.8 },
-          data: [{ yAxis: s.avg }],
+          data: [{ yAxis: s.avg.value }],
         }
       : undefined
     return {
       name: s.label,
       type: 'line',
-      data: s.points.map(p => p?.hit_rate ?? null),
+      data: s.points.map(p => p?.rate?.value ?? null),
       smooth: true,
       connectNulls: false,
       lineStyle: { color, width: 2 },
