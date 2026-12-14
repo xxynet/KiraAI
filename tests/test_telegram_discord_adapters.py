@@ -166,9 +166,6 @@ def test_registers_one_owned_im_capability(adapter_factory, platform):
     assert adapter.get_capabilities() == {IMCapability: adapter.im}
     assert adapter.im.adapter is adapter
     assert adapter.get_client() is (adapter.app if platform == "Telegram" else adapter.bot)
-    assert not hasattr(adapter, "group_list")
-    assert not hasattr(adapter, "user_list")
-    assert not hasattr(adapter, "permission_mode")
     with pytest.raises(ValueError):
         adapter.register_capability(IMCapability, type(adapter.im)(adapter))
 
@@ -219,7 +216,6 @@ async def test_incoming_messages_keep_metadata_and_native_session_targets(adapte
     assert event.message.chain[0].text == "hello"
     assert event.supported_elements == list((await adapter.im.get_message_metadata()).supported_elements)
     assert event.adapter is adapter.info
-    assert not hasattr(event, "capability_name")
     assert event.message.is_mentioned is (not group)
 
 
@@ -869,7 +865,7 @@ async def test_metadata_query_is_mutable_and_does_not_start_clients(adapter_fact
     adapter = adapter_factory(platform)
     metadata = await adapter.im.get_message_metadata()
     assert metadata.supported_elements == ["text", "img", "at", "reply", "record", "emoji", "sticker", "file", "video"]
-    assert hasattr(type(adapter), "message_types") and not hasattr(adapter, "emoji_dict")
+    assert hasattr(type(adapter), "message_types")
     metadata.emojis["new"] = "changed"
     assert metadata.emojis["new"] == "changed"
     assert "new" not in (await adapter.im.get_message_metadata()).emojis
@@ -891,7 +887,6 @@ async def test_telegram_capability_loads_once_during_construction(adapter_factor
     monkeypatch.setattr(module, "load_emoji_mapping", loader)
     adapter = adapter_factory("Telegram")
     loader.assert_called_once()
-    assert not hasattr(adapter, "emojis")
     loader.side_effect = AssertionError("Metadata queries must not reload emojis")
     metadata = await asyncio.gather(*(adapter.im.get_message_metadata() for _ in range(5)))
     assert all(item.emojis == {"1": "capability emoji"} for item in metadata)
@@ -927,8 +922,6 @@ async def test_legacy_adapter_elements_write_through_without_starting_clients(ad
     adapter = adapter_factory(platform)
     with pytest.warns(DeprecationWarning, match="message_types is deprecated"):
         elements = adapter.message_types
-    assert not hasattr(adapter, '_emoji_mapping')
-    assert not hasattr(adapter, '_emoji_load_lock')
     elements.append("custom")
     assert "custom" in (await adapter.im.get_message_metadata()).supported_elements
     replacement = ["text", "custom"]

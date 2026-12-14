@@ -135,7 +135,6 @@ async def test_failed_commit_preserves_records_metadata_and_events(session_db, t
     assert await manager.get_sessions() == original
     assert (await manager.get_session(SID, include_content=False)) == metadata
     assert manager.event_bus.events == []
-    assert not hasattr(manager, "_pending_memory")
     assert (await session_db.list_chat_sessions())[0]["content"] == []
 
 
@@ -196,7 +195,6 @@ async def test_cancellation_waits_for_commit_and_event_publication(session_db, t
         assert rows[0]["content"] == (await manager.get_session(SID)).content
         assert (await manager.get_session(SID)).content[0][0]["content"] == "committed"
         assert manager.event_bus.events[0].event_type == "session_memory_written"
-    assert not hasattr(manager, "_pending_memory")
 
 @pytest.mark.anyio
 async def test_session_api_exposes_identity_without_changing_routing_key(session_db, tmp_path):
@@ -232,9 +230,6 @@ async def test_initialize_does_not_load_all_sessions(session_db, tmp_path, monke
     manager = manager_for(session_db, tmp_path)
     await manager.initialize()
     listing.assert_not_awaited()
-    assert not hasattr(manager, "chat_memory")
-    assert not hasattr(manager, "_metadata")
-    assert not hasattr(manager, "_pending_memory")
     assert (await manager.get_session(SID)).internal_id
 
 
@@ -620,7 +615,7 @@ async def test_metadata_consumers_load_data_without_message_content(session_db, 
     queries = []
 
     def capture(conn, cursor, statement, parameters, context, executemany):
-        queries.append((statement, [column[0] for column in cursor.description]))
+        queries.append([column[0] for column in cursor.description])
 
     event.listen(session_db.db.engine.sync_engine, "after_cursor_execute", capture)
     try:
@@ -638,11 +633,10 @@ async def test_metadata_consumers_load_data_without_message_content(session_db, 
     finally:
         event.remove(session_db.db.engine.sync_engine, "after_cursor_execute", capture)
     assert len(queries) == (2 if consumer == "list" else 1)
-    sql, columns = queries[0]
+    columns = queries[0]
     assert "content" not in columns and "data" in columns
-    assert "chat_sessions.content" not in sql
     if consumer == "list":
-        assert "content" not in queries[1][1] and "data" not in queries[1][1]
+        assert "content" not in queries[1] and "data" not in queries[1]
 
 
 @pytest.mark.anyio

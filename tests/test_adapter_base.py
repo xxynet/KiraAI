@@ -275,13 +275,6 @@ def test_registration_requires_an_instance_and_registry_is_read_only():
         adapter.capabilities[IMCapability] = ExampleIM(adapter)
 
 
-def test_registration_has_no_capability_name():
-    adapter = make_adapter()
-    assert not hasattr(adapter.im, "name")
-    assert not hasattr(adapter.im, "_name")
-    assert adapter.capabilities[IMCapability] is adapter.im
-
-
 def test_capability_permissions_use_registered_type_and_are_account_local():
     adapter = make_adapter(enable_qzone=True)
     other = make_adapter()

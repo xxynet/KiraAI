@@ -15,10 +15,13 @@ from webui.routes.personas import PersonasRoutes
 
 
 def test_persona_generator_prompt_is_localized():
-    assert "人设创建助手" in get_persona_generator_prompt("zh-CN")
-    assert "persona creation assistant" in get_persona_generator_prompt("en-US")
-    assert "你希望创建怎样的人设" in get_initial_persona_question("zh-CN")
-    assert "What kind of persona" in get_initial_persona_question("en-US")
+    zh_prompt = get_persona_generator_prompt("zh-CN")
+    en_prompt = get_persona_generator_prompt("en-US")
+    zh_question = get_initial_persona_question("zh-CN")
+    en_question = get_initial_persona_question("en-US")
+
+    assert zh_prompt and en_prompt and zh_prompt != en_prompt
+    assert zh_question and en_question and zh_question != en_question
 
 
 def test_persona_generator_turn_request_accepts_extended_conversation():
@@ -134,7 +137,7 @@ async def test_persona_generator_returns_tool_question():
     result = await PersonaGenerator(client).respond([], "en")
 
     assert isinstance(result, PersonaQuestion)
-    assert result.question.startswith("What kind of persona")
+    assert result.question == get_initial_persona_question("en")
     assert result.options == []
     assert result.allow_custom is True
     assert client.request is None

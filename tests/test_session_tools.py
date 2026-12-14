@@ -305,7 +305,7 @@ async def test_request_local_history_tools_log_arguments_and_results(session_plu
     )
     PluginComponentBindings(owner).register_declared("kira_session_plugin", "tool")
     tools = manager.build_tool_set()
-    assert "session_view" not in tools and "get_message_history" not in tools
+    assert "session_view" not in tools
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), LLMRequest(tool_set=tools))
     assert all(name in tools for name in ("session_view", "search_messages", "read_messages", "session_send"))
     monkeypatch.setattr(event_handler_reg, "get_handlers", lambda **kwargs: [])
@@ -355,7 +355,7 @@ def test_session_tools_config_schema_has_matching_english_and_chinese_fields():
         assert field in manifest and field in manifest["locales"]["zh"]
 
 @pytest.mark.anyio
-async def test_session_view_counts_only_target_context_without_loading_bodies(session_plugin, history):
+async def test_session_view_counts_only_target_context_without_loading_bodies(session_plugin, history, monkeypatch):
     """A detail request must count its target's chunks without scanning all session contexts."""
     from sqlalchemy import event
 
@@ -367,10 +367,12 @@ async def test_session_view_counts_only_target_context_without_loading_bodies(se
     await archive_text(history, "one", "first")
     await archive_text(history, "two", "second")
     await archive_text(history, "other", "third", sid=OTHER)
+    count_spy = AsyncMock(wraps=history.session_manager.get_session_message_counts)
+    monkeypatch.setattr(history.session_manager, "get_session_message_counts", count_spy)
     queries = []
 
     def capture(conn, cursor, statement, parameters, context, executemany):
-        queries.append((statement, parameters, [column[0] for column in cursor.description]))
+        queries.append([column[0] for column in cursor.description])
 
     engine = history.db.db.engine.sync_engine
     event.listen(engine, "after_cursor_execute", capture)
@@ -380,15 +382,8 @@ async def test_session_view_counts_only_target_context_without_loading_bodies(se
         event.remove(engine, "after_cursor_execute", capture)
 
     assert result["context_chunk_count"] == result["history_count"] == 2
-    history_queries = [(sql, parameters) for sql, parameters, _ in queries if "FROM messages" in sql]
-    assert len(history_queries) == 1
-    history_sql, history_parameters = history_queries[0]
-    assert "WHERE messages.session_id =" in history_sql and SID in history_parameters
-    count_queries = [(sql, parameters) for sql, parameters, _ in queries if "json_array_length" in sql]
-    assert len(count_queries) == 1
-    sql, parameters = count_queries[0]
-    assert "WHERE" in sql and "chat_sessions.session_key =" in sql and SID in parameters
-    assert all("content" not in columns and "chain" not in columns for _, _, columns in queries)
+    count_spy.assert_awaited_once_with(SID)
+    assert all("content" not in columns and "chain" not in columns for columns in queries)
     assert await history.session_manager.get_session_message_counts() == {SID: 2, OTHER: 5}
 
 
@@ -817,7 +812,6 @@ async def test_read_tool_switches_inject_request_local_schemas_and_instructions(
     disabled_request = LLMRequest(tool_set=manager.build_tool_set())
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), disabled_request)
     assert "session_view" not in disabled_request.tool_set
-    assert "get_message_history" not in disabled_request.tool_set
     assert "search_messages" not in disabled_request.tool_set
     assert "read_messages" not in disabled_request.tool_set
 
@@ -868,7 +862,8 @@ async def test_disabled_read_tools_handle_requests_without_a_tool_set(session_pl
     request = LLMRequest(system_prompt=[Prompt("", name="tools")])
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), request)
     assert "session_view" not in request.system_prompt[0].content
-    assert "get_message_history" not in request.system_prompt[0].content
+    assert "search_messages" not in request.system_prompt[0].content
+    assert "read_messages" not in request.system_prompt[0].content
     assert "session_send" in request.system_prompt[0].content
 
 

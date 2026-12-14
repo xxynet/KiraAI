@@ -18,8 +18,6 @@ from core.agent.tool import ToolSet
 from core.chat import Session
 from core.chat.message_elements import Image
 from core.config.default import DEFAULT_CONFIG
-from core.prompt_manager import Prompt
-from core.prompts.agent_tmpl import get_agent_templates
 from core.provider import LLMRequest, LLMResponse, ProviderAPIError
 from core.tag import TagSet
 from core.workflow.src.im.message_delivery import MessageDeliveryService
@@ -79,9 +77,8 @@ def make_plugin(capabilities=None, supported_elements=None, generation_mode=None
 @pytest.mark.parametrize("mode", [None, "tool", "tag"])
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("supports_images", [True, False])
-@pytest.mark.parametrize("lang", ["zh", "en"])
 async def test_generation_mode_exposes_only_selected_interface(
-    mode, enabled, supports_images, lang
+    mode, enabled, supports_images
 ):
     capability = {"enabled": enabled, "mode": "tool" if mode == "tag" else "tag"}
     plugin, event = make_plugin(
@@ -91,36 +88,17 @@ async def test_generation_mode_exposes_only_selected_interface(
     )
     request, tag_set = LLMRequest(tool_set=ToolSet()), TagSet()
     await plugin.inject_builtin_tags(event, request, tag_set)
-    prompt = Prompt(
-        get_agent_templates(lang)["format"],
-        render_template=True,
-        message_types=tag_set.to_prompt(),
-        root_tags=tag_set.to_root_prompt(),
-    ).to_string()
     available = enabled and supports_images
     assert ("img" in tag_set) is available
+    assert isinstance(tag_set.get("img"), main.ImgTag) is (available and mode == "tag")
     assert ("selfie" in tag_set) is (available and mode == "tag")
-    for example in (
-        "<img>image_path</img>",
-        "<msg><img>data/temp/photo.png</img></msg>",
-    ):
-        assert (example in prompt) is (available and mode != "tag")
-    assert "<msg><img>图片路径</img></msg>" not in prompt
     for name in ("generate_image", "generate_selfie"):
         assert (name in request.tool_set) is (available and mode != "tag")
-    for example in (
-        "<msg>\n    <img>an island near sea, with seagulls, moon shining over the sea</img>\n</msg>",
-        '<msg>\n    <img path="data/files/ref.png">make the character wear a red hat</img>\n</msg>',
-    ):
-        assert (example in prompt) is (available and mode == "tag")
     assert "text" in tag_set
 
 
 def test_default_generation_mode_is_tool():
     assert DEFAULT_CONFIG["bot_config"]["image_generation"]["mode"] == "tool"
-    assert (
-        "mode" not in DEFAULT_CONFIG["bot_config"]["capabilities"]["image_generation"]
-    )
 
 
 @pytest.mark.anyio

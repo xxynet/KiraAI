@@ -530,7 +530,6 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
         "first-call": "running", "second-call": "pending",
     }
     assert [call["id"] for call in partial["tool_calls"]] == ["first-call", "second-call"]
-    assert "tool_activity" not in partial["_extra"]
     if stop:
         await manager.interrupt(info["id"], caller_id=scope.internal_id)
     else:
@@ -547,7 +546,6 @@ async def test_tool_progress_multi_call_failure_and_restore(web_agents, stop):
         "first-call": "stopped" if stop else "complete", "second-call": "stopped" if stop else "error",
     }
     assert assistant["tool_calls"] == partial["tool_calls"]
-    assert "tool_activity" not in assistant["_extra"]
     results = {message["tool_call_id"]: message["content"] for message in snapshot["messages"] if message["role"] == "tool"}
     if stop:
         assert results["first-call"].startswith("aborted by user after ")
@@ -627,7 +625,6 @@ async def test_tool_results_are_visible_before_batch_finishes_and_survive_cancel
     saved = next(message for message in complete["messages"] if message["role"] == "assistant")
     assert saved["_extra"]["tool_status"] == {"first": "complete", "second": "stopped" if cancel else "complete"}
     assert saved["tool_calls"] == assistant["tool_calls"]
-    assert "tool_activity" not in saved["_extra"]
     results = [message for message in complete["messages"] if message["role"] == "tool"]
     assert results[0]["content"] == "Result 1"
     assert len(results) == 2

@@ -174,7 +174,6 @@ async def test_compatibility_entry_points_share_buffer_and_send_lock():
     assert services.message_formatter.image_desc_cache is cache
     assert services.message_history is history
     assert services.message_delivery.message_history is history
-    assert not hasattr(services, "processor")
     assert processor.message_delivery.min_message_delay == 0.1
     config["bot_config"]["bot"]["max_message_delay"] = 0
     assert services.message_delivery.max_message_delay == 0

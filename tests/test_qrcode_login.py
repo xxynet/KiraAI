@@ -125,7 +125,6 @@ async def test_weixin_oc_empty_token_does_not_start_adapter(monkeypatch):
 
     assert adapter.token is None
     assert not run_loop_started
-    assert not hasattr(adapter, "_login_session")
     await adapter.client.close()
 
 

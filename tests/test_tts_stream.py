@@ -70,8 +70,8 @@ def test_streaming_body_precedence_and_isolation(model):
     assert request("hi", extra_body=None)["extra_body"] is None
 
 
-@pytest.mark.parametrize("section", [None, [], "invalid"])
-def test_malformed_advanced_section_is_ignored(model, section):
+@pytest.mark.parametrize("section", [None, [], "invalid", {"extra_body": {}}])
+def test_malformed_or_empty_advanced_section_is_ignored(model, section):
     model.model_config = {"section_advanced": section}
     request = OpenAICompatibleTTSClient(model)._build_request_kwargs
     for streaming in (False, True):
@@ -79,19 +79,6 @@ def test_malformed_advanced_section_is_ignored(model, section):
         assert request("hi", streaming, extra_body={"speed": 2})["extra_body"] == {
             "speed": 2
         }
-
-
-@pytest.mark.parametrize("unused_body", [None, [], "invalid", {"stream": True}])
-def test_removed_streaming_config_is_ignored(model, unused_body):
-    model.model_config = {
-        "section_advanced": {
-            "extra_body": {"speed": 2},
-            "streaming_extra_body": unused_body,
-        }
-    }
-    request = OpenAICompatibleTTSClient(model)._build_request_kwargs
-    assert request("hi", True) == request("hi")
-    assert request("hi", True)["extra_body"] == {"speed": 2}
 
 
 @pytest.mark.asyncio
