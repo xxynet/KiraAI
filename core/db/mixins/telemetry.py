@@ -362,7 +362,9 @@ class TelemetryMixin:
         Returns [{"hour_ts": int, "model": str, "hit_rate": float (0..100),
                   "cached_tokens": int, "input_tokens": int, "calls": int}, ...].
         """
-        hour_bucket = cast(TelemetryLLMUsage.timestamp / 3600, Integer) * 3600
+        # PostgreSQL rounds numeric casts, so remove the seconds past the hour directly.
+        timestamp = TelemetryLLMUsage.timestamp
+        hour_bucket = timestamp - (timestamp % 3600)
         stmt = (
             select(
                 hour_bucket.label("hour_ts"),
