@@ -103,7 +103,7 @@ class VolcengineVideoClient(VideoModelClient):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError
             return value
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             logger.warning(
                 f"Invalid video timeout '{raw}', fallback to {int(self.DEFAULT_TIMEOUT)}"
             )
@@ -126,7 +126,17 @@ class VolcengineVideoClient(VideoModelClient):
             data = None
 
             while True:
-                data = await self._get_task(client=client, task_id=task_id)
+                remaining = poll_timeout - (time.monotonic() - start_ts)
+                if remaining <= 0:
+                    break
+
+                try:
+                    data = await asyncio.wait_for(
+                        self._get_task(client=client, task_id=task_id),
+                        timeout=remaining,
+                    )
+                except asyncio.TimeoutError:
+                    break
 
                 status = data.get("status")
 

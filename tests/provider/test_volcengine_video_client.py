@@ -34,6 +34,7 @@ def test_volcengine_video_schema_and_resolve_timeout():
         ({"timeout": 180}, 90, 90.0), ({"timeout": None}, None, 300.0), ({"timeout": 0}, None, 300.0),
         ({"timeout": -5}, None, 300.0), ({"timeout": True}, None, 300.0),
         ({"timeout": "bad"}, None, 300.0), ({"timeout": float("inf")}, None, 300.0),
+        ({"timeout": 10**400}, None, 300.0),
     ]:
         assert _client(cfg)._resolve_timeout(override) == expected
 
@@ -70,3 +71,28 @@ async def test_volcengine_video_polling_respects_timeout(monkeypatch, cfg, succe
     else:
         assert (await _client(cfg).generate_video("prompt")).file == "https://v.test/a.mp4"
         assert now >= 45.0 and client_timeouts == [30.0]
+
+
+@pytest.mark.asyncio
+async def test_volcengine_video_polling_bounds_slow_get_by_remaining_deadline(monkeypatch):
+    now, real_client = 0.0, httpx.AsyncClient
+    wait_timeouts: list[float] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal now
+        if req.method == "POST":
+            return httpx.Response(200, json={"id": "task-1"})
+        now += 6.0
+        return httpx.Response(200, json={"status": "running"})
+
+    async def fake_wait_for(coro, timeout):
+        wait_timeouts.append(timeout)
+        return await coro
+
+    monkeypatch.setattr(volc_mod.time, "monotonic", lambda: now)
+    monkeypatch.setattr(volc_mod.asyncio, "wait_for", fake_wait_for)
+    monkeypatch.setattr(volc_mod.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+
+    with pytest.raises(TimeoutError, match="timed out after 5.0s"):
+        await _client({"timeout": 5}).generate_video("prompt")
+    assert wait_timeouts == [5.0]
