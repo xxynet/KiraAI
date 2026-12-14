@@ -355,7 +355,7 @@ def test_session_tools_config_schema_has_matching_english_and_chinese_fields():
         assert field in manifest and field in manifest["locales"]["zh"]
 
 @pytest.mark.anyio
-async def test_session_view_counts_only_target_context_without_loading_bodies(session_plugin, history):
+async def test_session_view_counts_only_target_context_without_loading_bodies(session_plugin, history, monkeypatch):
     """A detail request must count its target's chunks without scanning all session contexts."""
     from sqlalchemy import event
 
@@ -367,6 +367,8 @@ async def test_session_view_counts_only_target_context_without_loading_bodies(se
     await archive_text(history, "one", "first")
     await archive_text(history, "two", "second")
     await archive_text(history, "other", "third", sid=OTHER)
+    count_spy = AsyncMock(wraps=history.session_manager.get_session_message_counts)
+    monkeypatch.setattr(history.session_manager, "get_session_message_counts", count_spy)
     queries = []
 
     def capture(conn, cursor, statement, parameters, context, executemany):
@@ -380,6 +382,7 @@ async def test_session_view_counts_only_target_context_without_loading_bodies(se
         event.remove(engine, "after_cursor_execute", capture)
 
     assert result["context_chunk_count"] == result["history_count"] == 2
+    count_spy.assert_awaited_once_with(SID)
     assert all("content" not in columns and "chain" not in columns for columns in queries)
     assert await history.session_manager.get_session_message_counts() == {SID: 2, OTHER: 5}
 
