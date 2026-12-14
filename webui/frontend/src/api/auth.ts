@@ -29,6 +29,10 @@ export function getReleases(since?: string) {
   return apiClient.get<ReleasesResponse>('/releases', { params: { since } })
 }
 
+export function summarizeRelease(tagName: string) {
+  return apiClient.post<{ summary: string }>('/releases/summary', { tag_name: tagName }, { timeout: 75000 })
+}
+
 export function downloadRelease(tagName: string) {
   return apiClient.post<ReleaseUpdateProgress>('/releases/download', { tag_name: tagName })
 }
