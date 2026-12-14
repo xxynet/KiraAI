@@ -1519,61 +1519,124 @@ async def test_plugin_context_steers_running_im_turn_by_session_or_id(processor,
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("exit_mode", ["cancel", "error", "stop"])
-async def test_plugin_steer_rejects_overlapping_turns_until_one_exits(
-    processor, plugin_context, monkeypatch, exit_mode,
+@pytest.mark.parametrize("exit_mode", ["cancel", "error", "stop", "cancel_waiter"])
+async def test_same_session_turns_wait_and_release_after_exit(
+    processor,
+    plugin_context,
+    exit_mode,
 ):
     instance, model = processor
+    workflow = instance.im_workflow
     first, second = batch(), batch()
-    first_started, second_started = asyncio.Event(), asyncio.Event()
-    resume_first, resume_second = asyncio.Event(), asyncio.Event()
-    response_hook = SimpleNamespace(exec_handler=AsyncMock())
-    monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
-        [response_hook] if event_type == EventType.ON_LLM_RESPONSE else []
-    ))
+    started, resume = asyncio.Event(), asyncio.Event()
 
     async def chat(request):
         if model.chat.await_count == 1:
-            first_started.set()
-            await resume_first.wait()
-        elif model.chat.await_count == 2:
-            second_started.set()
-            await resume_second.wait()
+            started.set()
+            await resume.wait()
             if exit_mode == "error":
                 raise RuntimeError("model failed")
         return LLMResponse("<msg><text>reply</text></msg>")
 
     model.chat.side_effect = chat
-    tasks = [asyncio.create_task(instance.im_workflow.handle_batch_event(first))]
+    first_task = asyncio.create_task(workflow.handle_batch_event(first))
+    tasks = [first_task]
     try:
-        await asyncio.wait_for(first_started.wait(), timeout=5)
-        second_task = asyncio.create_task(instance.im_workflow.handle_batch_event(second))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        second_task = asyncio.create_task(workflow.handle_batch_event(second))
         tasks.append(second_task)
-        await asyncio.wait_for(second_started.wait(), timeout=5)
-        assert not plugin_context.steer_main_agent(first.sid, "ambiguous SID")
-        assert not plugin_context.steer_main_agent("sess_test", "ambiguous internal ID")
+        await asyncio.sleep(0)
+        assert model.chat.await_count == 1
+        assert not second_task.done()
+        assert plugin_context.steer_main_agent(first.sid, "first turn only")
+        assert plugin_context.steer_main_agent("sess_test", "same active turn")
 
-        if exit_mode == "cancel":
+        if exit_mode == "cancel_waiter":
             second_task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await second_task
-        elif exit_mode == "error":
-            resume_second.set()
-            with pytest.raises(RuntimeError, match="model failed"):
-                await second_task
-        else:
-            second.stop()
-            resume_second.set()
-            await second_task
+            second_task = asyncio.create_task(workflow.handle_batch_event(batch()))
+            tasks.append(second_task)
+            await asyncio.sleep(0)
+            assert model.chat.await_count == 1
 
-        assert plugin_context.steer_main_agent(first.sid, "only the first turn remains")
-        assert plugin_context.steer_main_agent("sess_test", "same turn by internal ID")
-        first.stop()
-        assert not plugin_context.steer_main_agent(first.sid, "already stopped")
-        resume_first.set()
-        await tasks[0]
-        assert model.chat.await_count == 2
-        assert not plugin_context.steer_main_agent("sess_test", "after both turns exit")
+        if exit_mode == "cancel":
+            first_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first_task
+        elif exit_mode == "error":
+            resume.set()
+            with pytest.raises(RuntimeError, match="model failed"):
+                await first_task
+        else:
+            first.stop()
+            resume.set()
+            await first_task
+
+        await asyncio.wait_for(second_task, timeout=5)
+        # Steering adds one model step when the first turn completes normally.
+        assert model.chat.await_count == (
+            3 if exit_mode in {"stop", "cancel_waiter"} else 2
+        )
+        assert not plugin_context.steer_main_agent(first.sid, "finished")
+        assert len(workflow._session_turn_locks) == 1
+        assert not workflow._session_turn_locks[batch().sid].locked()
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.anyio
+async def test_queued_turn_reads_history_after_previous_save(
+    processor, session_db, tmp_path
+):
+    instance, model = processor
+    workflow = instance.im_workflow
+    manager = SessionManager(
+        session_db, {"bot_config": {"bot": {"max_memory_length": 10}}}
+    )
+    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
+    await manager.initialize()
+    workflow.ctx.session_manager = manager
+    saving, resume_save = asyncio.Event(), asyncio.Event()
+    save_memory = manager.update_memory
+    snapshots = []
+
+    async def delayed_save(sid, messages):
+        if not saving.is_set():
+            saving.set()
+            await resume_save.wait()
+        return await save_memory(sid, messages)
+
+    manager.update_memory = delayed_save
+
+    async def chat(request):
+        snapshots.append([message.to_dict() for message in request.messages])
+        return LLMResponse("<msg><text>reply</text></msg>")
+
+    model.chat.side_effect = chat
+    tasks = [asyncio.create_task(workflow.handle_batch_event(batch()))]
+    try:
+        await asyncio.wait_for(saving.wait(), timeout=5)
+        tasks.append(asyncio.create_task(workflow.handle_batch_event(batch())))
+        await asyncio.sleep(0)
+        assert len(snapshots) == 1
+        resume_save.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
+        saved = (await manager.get_session(batch().sid)).flatten_content()
+        assert [(m["role"], m["content"]) for m in snapshots[1][:2]] == [
+            (m["role"], m["content"]) for m in saved[:2]
+        ]
+        assert [message["role"] for message in saved] == [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+        ]
+        assert len(workflow._session_turn_locks) == 1
+        assert not workflow._session_turn_locks[batch().sid].locked()
     finally:
         for task in tasks:
             if not task.done():
