@@ -72,6 +72,21 @@
       </div>
     </div>
 
+    <!-- Cache Hit Rate Chart -->
+    <div class="glass-card rounded-lg p-6 mb-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-semibold text-theme-strong">{{ $t('overview.cache_hit_title') }}</h3>
+        <div class="text-sm text-theme-supporting">
+          {{ $t('overview.cache_hit_avg') }}:
+          <span class="text-theme-high font-semibold">{{ cacheHitAvgLabel }}</span>
+        </div>
+      </div>
+      <div v-if="hasCacheHitData" ref="cacheChartRef" class="w-full" style="height: 300px"></div>
+      <div v-else class="flex items-center justify-center text-theme-supporting text-sm" style="height: 300px">
+        {{ $t('overview.cache_hit_empty') }}
+      </div>
+    </div>
+
     <!-- LLM Stats -->
     <div class="glass-card rounded-lg p-6 mb-6">
       <h3 class="text-lg font-semibold text-theme-strong mb-4">{{ $t('overview.llm_title') }}</h3>
@@ -143,7 +158,7 @@ import DOMPurify from 'dompurify'
 import * as echarts from 'echarts'
 import { IconClock, IconChat, IconTerminal, IconCpu } from '@/components/icons'
 import { getOverview } from '@/api/overview'
-import type { OverviewResponse, OverviewWidget, LLMModelStat } from '@/types'
+import type { OverviewResponse, OverviewWidget, LLMModelStat, CacheHitHourlyPoint } from '@/types'
 import { Box } from '@element-plus/icons-vue'
 import { iconMap } from '@/utils/iconMap'
 import { useTheme } from '@/composables/useTheme'
@@ -156,10 +171,12 @@ const lineChartRef = ref<HTMLElement | null>(null)
 const pieChartRef = ref<HTMLElement | null>(null)
 const modelChartRef = ref<HTMLElement | null>(null)
 const tokenChartRef = ref<HTMLElement | null>(null)
+const cacheChartRef = ref<HTMLElement | null>(null)
 let lineChart: echarts.ECharts | null = null
 let pieChart: echarts.ECharts | null = null
 let modelChart: echarts.ECharts | null = null
 let tokenChart: echarts.ECharts | null = null
+let cacheChart: echarts.ECharts | null = null
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 let runtimeTimer: ReturnType<typeof setInterval> | null = null
 let resizeObserver: ResizeObserver | null = null
@@ -275,32 +292,67 @@ function themeTokens(dark: boolean) {
   }
 }
 
-/** Generate a complete 24-hour series filled with zeros, then merge
- *  API data into it so empty hours still appear on the x-axis. */
-function fillMissingHours(hourly: OverviewResponse['message_hourly']): OverviewResponse['message_hourly'] {
-  const now = Date.now()
-  const currentHour = Math.floor(now / 3600000) * 3600
-  const startTs = currentHour - 23 * 3600
-
-  const buckets: OverviewResponse['message_hourly'] = []
-  for (let i = 0; i < 24; i++) {
-    const hourTs = startTs + i * 3600
-    buckets.push({ hour_ts: hourTs, count: 0 })
-  }
-
-  const lookup = new Map<number, number>()
-  for (const d of hourly) {
-    lookup.set(d.hour_ts, d.count)
-  }
-  for (const b of buckets) {
-    b.count = lookup.get(b.hour_ts) ?? 0
-  }
-  return buckets
+function hourlyWindow(start: number) {
+  return Array.from({ length: 24 }, (_, i) => start + i * 3600)
 }
 
-const filledHourly = computed(() =>
-  overview.value ? fillMissingHours(overview.value.message_hourly) : [],
-)
+const messageHours = computed(() => {
+  const counts = new Map(overview.value?.message_hourly.map(p => [p.hour_ts, p.count]))
+  const hours = hourlyWindow(Math.floor(Date.now() / 3600000) * 3600 - 23 * 3600)
+  return { hours, counts: hours.map(hour => counts.get(hour) ?? 0) }
+})
+
+// Use the same window as the server's token-weighted average.
+const cacheHours = computed(() => overview.value ? hourlyWindow(overview.value.cache_hit_since_ts) : [])
+
+// Round directly from token counts, since the API percentages already have two decimals.
+function cacheHitRate(cached: number, input: number) {
+  if (input <= 0) return null
+  const value = Math.round(cached * 1000 / input) / 10
+  return { value, label: `${value.toFixed(1)}%` }
+}
+
+const cacheHitSeries = computed(() => {
+  const hours = cacheHours.value
+  const byModel = new Map<string, Map<number, CacheHitHourlyPoint>>()
+  for (const point of overview.value?.cache_hit_hourly ?? []) {
+    if (!hours.includes(point.hour_ts)) continue
+    let points = byModel.get(point.model)
+    if (!points) {
+      points = new Map()
+      byModel.set(point.model, points)
+    }
+    points.set(point.hour_ts, point)
+  }
+
+  return Array.from(byModel, ([model, points]) => {
+    let cached = 0, input = 0, calls = 0
+    for (const point of points.values()) {
+      cached += point.cached_tokens
+      input += point.input_tokens
+      calls += point.calls
+    }
+    return {
+      model, label: model.trim() ? model : '—', calls,
+      cached, input, avg: cacheHitRate(cached, input),
+      points: hours.map(hour => {
+        const p = points.get(hour)
+        return p && { ...p, rate: cacheHitRate(p.cached_tokens, p.input_tokens) }
+      }),
+    }
+  }).sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model))
+})
+
+const cacheHitAvgLabel = computed(() => {
+  let cached = 0, input = 0
+  for (const model of cacheHitSeries.value) {
+    cached += model.cached
+    input += model.input
+  }
+  return cacheHitRate(cached, input)?.label ?? '-'
+})
+
+const hasCacheHitData = computed(() => cacheHitSeries.value.length > 0)
 
 function formatHourLabel(hourTs: number): string {
   const d = new Date(hourTs * 1000)
@@ -324,8 +376,18 @@ function getPlatformColor(platform: string): string {
   return platformColorMap[platform.toLowerCase()] || '#7f8c8d'
 }
 
-function buildLineOption(data: OverviewResponse['message_hourly'], dark: boolean) {
-  const tok = themeTokens(dark)
+interface HourlyTooltipItem {
+  dataIndex: number
+  seriesName: string
+  marker: string
+  value: number
+}
+
+function hourlyChartOptions(
+  hours: number[],
+  tok: ReturnType<typeof themeTokens>,
+  formatRows: (items: HourlyTooltipItem[]) => string,
+) {
   return {
     backgroundColor: 'transparent',
     tooltip: {
@@ -334,22 +396,31 @@ function buildLineOption(data: OverviewResponse['message_hourly'], dark: boolean
       borderColor: tok.tooltipBorder,
       borderWidth: 1,
       textStyle: { color: tok.tooltipText, fontSize: 13 },
-      formatter: (params: any) => {
-        const p = params[0]
-        if (!p) return ''
-        const raw = new Date(data[p.dataIndex]?.hour_ts * 1000 || 0)
-        const dateStr = `${raw.getMonth() + 1}/${raw.getDate()} ${String(raw.getHours()).padStart(2, '0')}:00`
-        return `<strong>${dateStr}</strong><br/>${t('overview.hourly_tooltip')}: ${p.value}`
+      formatter: (params: HourlyTooltipItem | HourlyTooltipItem[]) => {
+        const items = Array.isArray(params) ? params : [params]
+        if (!items.length) return ''
+        const hour = hours[items[0].dataIndex]
+        const date = new Date(hour * 1000)
+        const title = `${date.getMonth() + 1}/${date.getDate()} ${formatHourLabel(hour)}`
+        return `<strong>${title}</strong><br/>${formatRows(items)}`
       },
     },
-    grid: { left: 50, right: 20, top: 20, bottom: 30 },
     xAxis: {
       type: 'category',
-      data: data.map(d => formatHourLabel(d.hour_ts)),
+      data: hours.map(formatHourLabel),
       axisLabel: { color: tok.axisLabel, fontSize: 11 },
       axisLine: { lineStyle: { color: tok.axisLine } },
       axisTick: { alignWithLabel: true },
     },
+  }
+}
+
+function buildLineOption(dark: boolean) {
+  const tok = themeTokens(dark)
+  const { hours, counts } = messageHours.value
+  return {
+    ...hourlyChartOptions(hours, tok, ([p]) => `${t('overview.hourly_tooltip')}: ${p.value}`),
+    grid: { left: 50, right: 20, top: 20, bottom: 30 },
     yAxis: {
       type: 'value',
       minInterval: 1,
@@ -359,7 +430,7 @@ function buildLineOption(data: OverviewResponse['message_hourly'], dark: boolean
     series: [
       {
         type: 'line',
-        data: data.map(d => d.count),
+        data: counts,
         smooth: true,
         lineStyle: { color: tok.seriesBlue, width: 2 },
         itemStyle: { color: tok.seriesBlue },
@@ -516,6 +587,102 @@ function buildTokenOption(models: LLMModelStat[], dark: boolean) {
   }
 }
 
+const cacheSeriesColors = [
+  '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6',
+  '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6',
+]
+
+// Keep a model's color for the lifetime of the page: a model entering or
+// leaving the 24-hour window must not repaint the remaining series.
+const cacheSeriesColorByModel = new Map<string, string>()
+
+function buildCacheHitOption(dark: boolean) {
+  const tok = themeTokens(dark)
+  const series = cacheHitSeries.value
+  const single = series.length === 1
+  for (const model of series.map(s => s.model).sort()) {
+    if (!cacheSeriesColorByModel.has(model)) {
+      const color = cacheSeriesColors[cacheSeriesColorByModel.size % cacheSeriesColors.length]
+      cacheSeriesColorByModel.set(model, color)
+    }
+  }
+  const byLabel = new Map(series.map(s => [s.label, s]))
+
+  const legend = {
+    type: 'scroll',
+    top: 0,
+    left: 'center',
+    textStyle: { color: tok.legendText, fontSize: 11 },
+    formatter: (name: string) => {
+      const s = byLabel.get(name)
+      return s?.avg ? `${name} ${s.avg.label}` : name
+    },
+  }
+
+  const tooltipRows = (items: HourlyTooltipItem[]) => {
+    const rows = items.map(p => {
+      const bucket = byLabel.get(p.seriesName)?.points[p.dataIndex]
+      if (!bucket?.rate) return ''
+      return `${p.marker}${echarts.format.encodeHTML(p.seriesName)}: ${bucket.rate.label}<br/>`
+        + `&nbsp;&nbsp;${t('overview.cache_hit_tooltip_cached')}: ${bucket.cached_tokens.toLocaleString()}`
+        + ` · ${t('overview.cache_hit_tooltip_input')}: ${bucket.input_tokens.toLocaleString()}`
+        + ` · ${t('overview.cache_hit_tooltip_calls')}: ${bucket.calls}`
+    })
+    return rows.filter(Boolean).join('<br/>') || t('overview.cache_hit_no_data')
+  }
+
+  const chartSeries = series.map(s => {
+    const color = cacheSeriesColorByModel.get(s.model)
+    const markLine = single && s.avg !== null
+      ? {
+          silent: true,
+          symbol: 'none',
+          label: {
+            formatter: `${t('overview.cache_hit_avg')} ${s.avg.label}`,
+            color: tok.legendText,
+            fontSize: 11,
+            position: 'insideEndTop',
+          },
+          lineStyle: { color, type: 'dashed', width: 1, opacity: 0.8 },
+          data: [{ yAxis: s.avg.value }],
+        }
+      : undefined
+    return {
+      name: s.label,
+      type: 'line',
+      data: s.points.map(p => p?.rate?.value ?? null),
+      smooth: true,
+      connectNulls: false,
+      lineStyle: { color, width: 2 },
+      itemStyle: { color },
+      symbol: 'circle',
+      symbolSize: 5,
+      emphasis: { focus: 'series' },
+      areaStyle: single ? {
+        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: dark ? 'rgba(16,185,129,0.25)' : 'rgba(16,185,129,0.3)' },
+          { offset: 1, color: 'rgba(16,185,129,0.02)' },
+        ]),
+      } : undefined,
+      markLine,
+    }
+  })
+
+  return {
+    ...hourlyChartOptions(cacheHours.value, tok, tooltipRows),
+    legend,
+    grid: { left: 55, right: 30, top: 40, bottom: 30 },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      max: 100,
+      axisLabel: { color: tok.axisLabel, fontSize: 11, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: tok.splitLine } },
+    },
+    series: chartSeries,
+  }
+}
+
 function renderCharts() {
   if (!overview.value || disposed) return
 
@@ -523,7 +690,7 @@ function renderCharts() {
     if (!lineChart) {
       lineChart = echarts.init(lineChartRef.value)
     }
-    lineChart.setOption(buildLineOption(filledHourly.value, isDark.value), true)
+    lineChart.setOption(buildLineOption(isDark.value), true)
   }
 
   if (pieChartRef.value) {
@@ -548,6 +715,11 @@ function renderCharts() {
     tokenChart.setOption(buildTokenOption(models, isDark.value), true)
   }
 
+  if (hasCacheHitData.value && cacheChartRef.value) {
+    cacheChart ??= echarts.init(cacheChartRef.value)
+    cacheChart.setOption(buildCacheHitOption(isDark.value), true)
+  }
+
   // Start observing after charts are initialised so resize() fires
   // on a live instance.
   nextTick(observeResize)
@@ -565,19 +737,22 @@ function observeResize() {
     if (pieChart) pieChart.resize()
     if (modelChart) modelChart.resize()
     if (tokenChart) tokenChart.resize()
+    if (cacheChart) cacheChart.resize()
   })
   if (lineChartRef.value) resizeObserver.observe(lineChartRef.value)
   if (pieChartRef.value) resizeObserver.observe(pieChartRef.value)
   if (modelChartRef.value) resizeObserver.observe(modelChartRef.value)
   if (tokenChartRef.value) resizeObserver.observe(tokenChartRef.value)
+  if (cacheChartRef.value) resizeObserver.observe(cacheChartRef.value)
 }
 
 watch(
-  [lineChartRef, pieChartRef, modelChartRef, tokenChartRef],
+  [lineChartRef, pieChartRef, modelChartRef, tokenChartRef, cacheChartRef],
   () => {
     if (!modelChartRef.value && modelChart) { modelChart.dispose(); modelChart = null }
     if (!tokenChartRef.value && tokenChart) { tokenChart.dispose(); tokenChart = null }
-    if (lineChartRef.value || pieChartRef.value || modelChartRef.value || tokenChartRef.value) {
+    if (!cacheChartRef.value && cacheChart) { cacheChart.dispose(); cacheChart = null }
+    if (lineChartRef.value || pieChartRef.value || modelChartRef.value || tokenChartRef.value || cacheChartRef.value) {
       nextTick(renderCharts)
     }
   },
@@ -617,6 +792,7 @@ onUnmounted(() => {
   if (pieChart) { pieChart.dispose(); pieChart = null }
   if (modelChart) { modelChart.dispose(); modelChart = null }
   if (tokenChart) { tokenChart.dispose(); tokenChart = null }
+  if (cacheChart) { cacheChart.dispose(); cacheChart = null }
   if (refreshTimer) clearInterval(refreshTimer)
   if (runtimeTimer) clearInterval(runtimeTimer)
   refreshTimer = null
