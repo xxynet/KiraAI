@@ -596,8 +596,13 @@ const cacheSeriesColors = [
 // leaving the 24-hour window must not repaint the remaining series.
 const cacheSeriesColorByModel = new Map<string, string>()
 
-function buildCacheHitOption(dark: boolean) {
+function buildCacheHitOption(dark: boolean, width: number) {
   const tok = themeTokens(dark)
+  const grid = { left: 55, right: 30, top: 40, bottom: 30 }
+  // Category ticks sit at the center of each band. Canvas expands relative
+  // gradients by the stroke bounds, so anchor the mask in chart pixels.
+  const band = (width - grid.left - grid.right) / cacheHours.value.length
+  const sampleX = (index: number) => grid.left + (index + 0.5) * band
   const series = cacheHitSeries.value
   const single = series.length === 1
   for (const model of series.map(s => s.model).sort()) {
@@ -675,12 +680,15 @@ function buildCacheHitOption(dark: boolean) {
       data,
       smooth: true,
       connectNulls: true,
+      triggerEvent: 'line',
       itemStyle: { color },
     }
     const measured = {
       ...line,
       lineStyle: {
-        color: stops.length ? new echarts.graphic.LinearGradient(0, 0, 1, 0, stops) : color,
+        color: stops.length
+          ? new echarts.graphic.LinearGradient(sampleX(first), 0, sampleX(first + span), 0, stops, true)
+          : color,
         width: 2,
       },
       symbol: 'circle',
@@ -706,14 +714,14 @@ function buildCacheHitOption(dark: boolean) {
       showSymbol: false,
       silent: true,
       tooltip: { show: false },
-      emphasis: { disabled: true },
+      emphasis: { lineStyle: { width: 1.5 } },
     }]
   })
 
   return {
     ...hourlyChartOptions(cacheHours.value, tok, tooltipRows),
     legend,
-    grid: { left: 55, right: 30, top: 40, bottom: 30 },
+    grid,
     yAxis: {
       type: 'value',
       min: 0,
@@ -723,6 +731,18 @@ function buildCacheHitOption(dark: boolean) {
     },
     series: chartSeries,
   }
+}
+
+function initCacheChart(el: HTMLElement) {
+  const chart = echarts.init(el)
+  // ECharts focuses by series index. Highlight both layers by their shared name.
+  chart.on('mouseover', 'series.line', ({ seriesName }) => {
+    chart.dispatchAction({ type: 'highlight', seriesName })
+  })
+  chart.on('mouseout', 'series.line', ({ seriesName }) => {
+    chart.dispatchAction({ type: 'downplay', seriesName })
+  })
+  return chart
 }
 
 function renderCharts() {
@@ -758,8 +778,8 @@ function renderCharts() {
   }
 
   if (hasCacheHitData.value && cacheChartRef.value) {
-    cacheChart ??= echarts.init(cacheChartRef.value)
-    cacheChart.setOption(buildCacheHitOption(isDark.value), true)
+    cacheChart ??= initCacheChart(cacheChartRef.value)
+    cacheChart.setOption(buildCacheHitOption(isDark.value, cacheChart.getWidth()), true)
   }
 
   // Start observing after charts are initialised so resize() fires
@@ -779,7 +799,14 @@ function observeResize() {
     if (pieChart) pieChart.resize()
     if (modelChart) modelChart.resize()
     if (tokenChart) tokenChart.resize()
-    if (cacheChart) cacheChart.resize()
+    if (cacheChart) {
+      const width = cacheChart.getWidth()
+      cacheChart.resize()
+      if (width !== cacheChart.getWidth()) {
+        const { series } = buildCacheHitOption(isDark.value, cacheChart.getWidth())
+        cacheChart.setOption({ series })
+      }
+    }
   })
   if (lineChartRef.value) resizeObserver.observe(lineChartRef.value)
   if (pieChartRef.value) resizeObserver.observe(pieChartRef.value)
