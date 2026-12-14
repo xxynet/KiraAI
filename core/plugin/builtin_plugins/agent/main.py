@@ -29,7 +29,11 @@ from core.utils.image_compression import compress_image_file
 from core.utils.media_refs import store_session_media
 from core.utils.path_utils import get_config_path, get_data_path
 
-from .file_access import get_full_access_sessions, is_data_files_session_allowed
+from .file_access import (
+    get_full_access_sessions,
+    is_extra_path_allowed,
+    is_shared_file_session_allowed,
+)
 from .tools import AGENT_TOOLS
 from .windows_shell import run_windows_shell_command
 
@@ -697,13 +701,20 @@ class AgentPlugin(BasePlugin):
             return False
 
     def _is_file_path_allowed(
-        self, sid: str, path: str, allowed_prefixes: tuple
+        self, sid: str, path: str, allowed_prefixes: tuple, *, write: bool = False
     ) -> bool:
-        if self._is_path_allowed(
-            path, ("data/files",)
-        ) and not is_data_files_session_allowed(sid, self._file_access):
+        shared = is_shared_file_session_allowed(sid, self._file_access)
+        if not shared and self._is_path_allowed(path, ("data/files",)):
             return False
-        return self._is_path_allowed(path, allowed_prefixes)
+        return self._is_path_allowed(path, allowed_prefixes) or (
+            shared
+            and is_extra_path_allowed(
+                self._resolve_path(path),
+                self._file_access,
+                get_data_path(),
+                write=write,
+            )
+        )
 
     def _is_path_allowed(self, path: str, allowed_prefixes: tuple) -> bool:
         """Check a normalized path against the allowed roots with symlinks resolved.
@@ -1001,7 +1012,7 @@ class AgentPlugin(BasePlugin):
             not self._has_full_file_access(event.sid)
             and not self._is_workspace_path(event.sid, path)
             and not self._is_file_path_allowed(
-                event.sid, path, self.allowed_write_paths
+                event.sid, path, self.allowed_write_paths, write=True
             )
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
@@ -1041,7 +1052,7 @@ class AgentPlugin(BasePlugin):
             not self._has_full_file_access(event.sid)
             and not self._is_workspace_path(event.sid, path)
             and not self._is_file_path_allowed(
-                event.sid, path, self.allowed_write_paths
+                event.sid, path, self.allowed_write_paths, write=True
             )
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"

@@ -1,6 +1,6 @@
 """Send policy for shared attachments, session workspaces and full file access.
 
-Only the new explicit full-access list grants access beyond the default roots.
+Extra read paths share the data/files session list.
 The agent config is read directly to keep attachment sending independent of the
 agent plugin instance.
 """
@@ -19,7 +19,8 @@ from core.agent.workspace import (
 from core.logging_manager import get_logger
 from core.plugin.builtin_plugins.agent.file_access import (
     get_full_access_sessions,
-    is_data_files_session_allowed,
+    is_extra_path_allowed,
+    is_shared_file_session_allowed,
 )
 from core.utils.path_utils import get_config_path, get_data_path
 
@@ -155,7 +156,8 @@ def resolve_local_send_path(value: str, sid: str = "") -> str | None:
         )
     except (OSError, RuntimeError, ValueError):
         return None
-    if in_shared_files and not is_data_files_session_allowed(sid, section):
+    shared = is_shared_file_session_allowed(sid, section)
+    if in_shared_files and not shared:
         message_logger.warning(
             f"<file> tag rejected data/files access for session {sid or 'unknown'}"
         )
@@ -166,6 +168,8 @@ def resolve_local_send_path(value: str, sid: str = "") -> str | None:
         for base in FILE_TAG_BASE_PATHS
     ]
     if not path_matches_prefixes(abs_path, base_prefixes):
+        if shared and is_extra_path_allowed(Path(abs_path), section, data_root):
+            return abs_path
         message_logger.warning(
             f"<file> tag rejected path outside send policy: {normalized}"
         )

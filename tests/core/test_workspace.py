@@ -198,8 +198,8 @@ async def test_legacy_file_lists_do_not_grant_full_access(workspace_plugin, tmp_
     plugin = workspace_plugin
     plugin.plugin_cfg["file_access"].update(
         permission_mode=mode,
-        extra_read_paths=[str(tmp_path)],
-        extra_write_paths=[str(tmp_path)],
+        extra_read_paths=[str(tmp_path / "extra")],
+        extra_write_paths=[str(tmp_path / "extra")],
     )
     await plugin.initialize()
     event = SimpleNamespace(sid=SID)
@@ -262,3 +262,34 @@ async def test_original_list_controls_shared_files_only(workspace_plugin, mode, 
     plugin.full_access_sessions = [SID]
     assert await plugin.read_file(child, str(target)) == "shared"
     assert await plugin.write_file(child, str(target), "full") == "File written successfully"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["allow_list", "deny_list"])
+async def test_extra_paths_follow_session_and_operation(workspace_plugin, tmp_path, mode):
+    plugin = workspace_plugin
+    source = tmp_path / "input" / "note.txt"
+    source.parent.mkdir()
+    source.write_text("hello")
+    output = tmp_path / "data" / "output" / "note.txt"
+    plugin.plugin_cfg["file_access"].update(
+        permission_mode=mode,
+        session_list=[SID],
+        extra_read_paths=[None, "", str(source.parent)],
+        extra_write_paths=["data/output"],
+    )
+    await plugin.initialize()
+    allowed, blocked = SimpleNamespace(sid=SID), SimpleNamespace(sid="test:dm:2")
+    if mode == "deny_list":
+        allowed, blocked = blocked, allowed
+    assert await plugin.read_file(allowed, str(source)) == "hello"
+    assert "note.txt" in await plugin.list_files(allowed, str(source.parent))
+    assert "note.txt" in await plugin.search_files(allowed, "*.txt", str(source.parent))
+    assert "hello" in await plugin.grep(allowed, "hello", str(source.parent), output_mode="content")
+    assert (await plugin.write_file(allowed, str(source), "bad")).startswith("Permission denied")
+    assert (await plugin.read_file(blocked, str(source))).startswith("Permission denied")
+    assert (await plugin.write_file(blocked, str(output), "bad")).startswith("Permission denied")
+    assert await plugin.write_file(allowed, "data/output/note.txt", "first") == "File written successfully"
+    assert (await plugin.edit_file(allowed, str(output), "first", "second")).startswith("Successfully edited")
+    assert output.read_text() == "second"
+    assert (await plugin.read_file(allowed, str(output))).startswith("Permission denied")

@@ -163,18 +163,33 @@ async def test_external_path_denied_for_other_session(sandbox):
 
 
 @pytest.mark.anyio
-async def test_legacy_lists_and_extra_paths_do_not_grant_access(sandbox):
+@pytest.mark.parametrize("mode", ["allow_list", "deny_list"])
+async def test_extra_send_requires_read_path_and_session_grant(sandbox, mode):
     data_root, config_root = sandbox
-    outside = data_root.parent / "outside.txt"
-    outside.write_text("private", encoding="utf-8")
-    for mode in ("allow_list", "deny_list"):
-        write_agent_config(config_root, {
-            "permission_mode": mode,
-            "session_list": ["test:dm:1"],
-            "extra_read_paths": [str(outside.parent)],
-        })
-        assert await build_tag(sid="test:dm:1").handle(str(outside)) == []
-        assert await build_tag(sid="test:dm:2").handle(str(outside)) == []
+    source = data_root / "input" / "note.txt"
+    source.parent.mkdir()
+    source.write_text("hello")
+    output = data_root / "input2" / "out.txt"
+    output.parent.mkdir()
+    output.write_text("private")
+    write_agent_config(config_root, {
+        "permission_mode": mode,
+        "session_list": ["test:dm:1"],
+        "extra_read_paths": ["data/input"],
+        "extra_write_paths": [str(output.parent)],
+    })
+    allowed, blocked = "test:dm:1", "test:dm:2"
+    if mode == "deny_list":
+        allowed, blocked = blocked, allowed
+    result = await build_tag(sid=allowed).handle(str(source))
+    assert len(result) == 1 and Path(result[0].file) == source
+    assert await build_tag(sid=blocked).handle(str(source)) == []
+    assert await build_tag().handle(str(source)) == []
+    assert await build_tag(sid=allowed).handle(str(output)) == []
+    assert await build_tag(sid=allowed).handle("data/input/../input2/out.txt") == []
+    sensitive = source.with_name("api_token.txt")
+    sensitive.write_text("private")
+    assert await build_tag(sid=allowed).handle(str(sensitive)) == []
 
 
 @pytest.mark.anyio

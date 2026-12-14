@@ -41,11 +41,11 @@
   "file_access": {
     "type": "section",
     "name": "File Access",
-    "hint": "Every session can use its workspace and data/temp, and read data/skills. The original list controls data/files; the full-access list allows all local paths. Command execution is configured separately.",
+    "hint": "Every session can use its workspace and data/temp, and read data/skills. The shared files list controls data/files and extra paths. Full access allows all local paths. Command execution is configured separately.",
     "locales": {
       "zh": {
         "name": "文件访问",
-        "hint": "所有会话均可使用自己的工作区和 data/temp，并读取 data/skills。原名单控制 data/files；全文件访问名单允许访问全部本地路径。命令执行权限单独配置。"
+        "hint": "所有会话均可使用自己的工作区和 data/temp，并读取 data/skills。共享文件名单控制 data/files 和额外路径。全文件访问名单允许访问全部本地路径。命令执行权限单独配置。"
       }
     },
     "fields": {
@@ -57,11 +57,11 @@
           "deny_list"
         ],
         "default": "allow_list",
-        "hint": "Controls data/files only. allow_list: only listed sessions may read, write and send shared files; deny_list: all except listed sessions. Full file access overrides this restriction.",
+        "hint": "Controls data/files and extra paths. allow_list: only listed sessions may read, write and send shared files; deny_list: all except listed sessions. Full file access overrides this restriction.",
         "locales": {
           "zh": {
             "name": "共享文件权限模式",
-            "hint": "仅控制 data/files。allow_list：仅名单内会话可读取、写入和发送共享文件；deny_list：除名单内会话外均可。全文件访问权限优先。"
+            "hint": "控制 data/files 和额外路径。allow_list：仅名单内会话可读取、写入和发送共享文件；deny_list：除名单内会话外均可。全文件访问权限优先。"
           }
         }
       },
@@ -71,11 +71,35 @@
         "source": "session",
         "allow_custom": true,
         "default": [],
-        "hint": "Original file session list, now used only for data/files. It does not restrict the current workspace or grant full file access.",
+        "hint": "Applies to data/files and extra paths. It does not restrict the current workspace or grant full file access.",
         "locales": {
           "zh": {
             "name": "共享文件会话名单",
-            "hint": "沿用原文件会话名单，现在仅用于 data/files；不限制当前工作区，也不授予全文件访问权限。"
+            "hint": "适用于 data/files 和额外路径。不限制当前工作区，也不授予全文件访问权限。"
+          }
+        }
+      },
+      "extra_read_paths": {
+        "name": "Extra Read Paths",
+        "type": "list",
+        "default": [],
+        "hint": "Allow sessions permitted by the shared files list to read, list, search and send files. Use absolute paths or data/... paths.",
+        "locales": {
+          "zh": {
+            "name": "额外允许读取的路径",
+            "hint": "允许通过共享文件名单校验的会话读取、列出、搜索和发送文件。请填写绝对路径或 data/... 路径。"
+          }
+        }
+      },
+      "extra_write_paths": {
+        "name": "Extra Write Paths",
+        "type": "list",
+        "default": [],
+        "hint": "Allow sessions permitted by the shared files list to write and edit files without granting read or send access. Use absolute paths or data/... paths.",
+        "locales": {
+          "zh": {
+            "name": "额外允许写入的路径",
+            "hint": "允许通过共享文件名单校验的会话写入和编辑文件，不额外授予读取或发送权限。请填写绝对路径或 data/... 路径。"
           }
         }
       },
