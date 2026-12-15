@@ -162,7 +162,10 @@
         class="config-group-body border border-t-0 border-divider rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
         :class="{ 'max-h-0 opacity-0 py-0 border-0': collapsedGroups.has(group.id), 'max-h-[2000px] opacity-100': !collapsedGroups.has(group.id) }"
       >
-        <div class="p-4 space-y-4">
+        <p v-if="loading || !modelOptionsLoaded" class="p-4 text-sm text-theme-subtle" role="status">
+          {{ loading ? t('configuration.loading') : t('configuration.models_load_failed') }}
+        </p>
+        <div v-else class="p-4 space-y-4">
           <div
             v-for="field in getVisibleFields(group)"
             :key="field.key"
@@ -183,17 +186,20 @@
                 <CustomSelect
                   :modelValue="getModelProvider(field.key)"
                   :options="modelProviderOptions"
-                  :placeholder="$t('configuration.none')"
-                  height="38px"
+                  :placeholder="t('configuration.provider_missing')"
+                  :height="providerMissing(field.key) ? 'auto' : '38px'"
+                  :class="{ 'missing-selection': providerMissing(field.key) }"
                   @update:modelValue="(value: string) => setModelProvider(field.key, value, field.modelType)"
                 />
               </div>
               <div class="w-full sm:w-48">
                 <CustomSelect
-                  :modelValue="getModelId(field.key)"
+                  :modelValue="providerMissing(field.key) ? '' : getModelId(field.key)"
+                  :disabled="providerMissing(field.key)"
                   :options="getModelOptions(field.key, field.modelType)"
-                  :placeholder="$t('configuration.none')"
-                  height="38px"
+                  :placeholder="t('configuration.model_missing')"
+                  :height="modelMissing(field) ? 'auto' : '38px'"
+                  :class="{ 'missing-selection': modelMissing(field) }"
                   @update:modelValue="(value: string) => setModelId(field.key, value)"
                 />
               </div>
@@ -375,7 +381,8 @@ const props = defineProps<{ initialTab?: string }>()
 
 const searchTerm = ref('')
 const saving = ref(false)
-const loading = ref(false)
+const loading = ref(true)
+const modelOptionsLoaded = ref(false)
 const searchInputRef = ref<InstanceType<typeof UiInput> | null>(null)
 const activeTab = ref('life')
 
@@ -764,6 +771,16 @@ const modelProviderOptions = computed(() => [
   })),
 ])
 
+function providerMissing(key: string) {
+  const id = getModelProvider(key)
+  return !!id && !providers.value.some(provider => provider.id === id)
+}
+
+function modelMissing(field: ConfigField) {
+  const id = getModelId(field.key)
+  return !!id && !providerMissing(field.key) && !getAvailableModels(field.key, field.modelType).includes(id)
+}
+
 function getModelOptions(key: string, modelType?: string) {
   return [
     { value: '', label: t('configuration.none') },
@@ -1075,11 +1092,15 @@ async function saveThenLeave() {
 
 async function loadConfig() {
   loading.value = true
+  modelOptionsLoaded.value = false
   try {
     const res = await getConfiguration()
     const data = res.data
     originalData.value = deepClone(data.configuration || {})
     currentData.value = deepClone(originalData.value)
+    modelOptionsLoaded.value = Array.isArray(data.providers)
+      && !!data.provider_models
+      && data.providers.every(provider => data.provider_models[provider.id] != null)
     providers.value = data.providers || []
     providerModels.value = data.provider_models || {}
 
@@ -1216,5 +1237,10 @@ onUnmounted(() => {
 .modified-badge-leave-to {
   opacity: 0;
   transform: scale(0.9);
+}
+
+.missing-selection :deep(.custom-select-label) {
+  white-space: normal;
+  color: var(--color-text-secondary);
 }
 </style>

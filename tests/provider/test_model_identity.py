@@ -76,7 +76,9 @@ def model_manager(monkeypatch, tmp_path):
 def api(model_manager):
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: "test"
-    lifecycle = SimpleNamespace(kira_config=model_manager.kira_config, provider_manager=model_manager)
+    lifecycle = SimpleNamespace(
+        kira_config=model_manager.kira_config, provider_manager=model_manager, _apply_network_env=lambda: None,
+    )
     ProvidersRoutes(app, lifecycle).register()
     ConfigRoutes(app, lifecycle).register()
     with TestClient(app) as client:
@@ -274,6 +276,27 @@ def test_missing_and_ambiguous_legacy_references_are_preserved(model_manager):
     assert resolve_model_reference(providers, reference) == reference
     assert resolve_model_reference(providers, reference, "llm") != reference
     assert resolve_model_reference(providers, "missing:model", "llm") == "missing:model"
+
+
+@pytest.mark.parametrize("removal", ["model", "sync", "provider"])
+def test_default_model_survives_removal_and_unrelated_save(api, model_manager, removal):
+    reference = model_manager.kira_config["models"]["default_llm"]
+    model_id = reference.split(":", 1)[1]
+    if removal == "provider":
+        response = api.delete("/api/providers/provider")
+    elif removal == "sync":
+        response = api.post("/api/providers/provider/models/sync/llm", json={"delete_ids": [NAME]})
+        assert response.json()["removed"] == 1
+    else:
+        response = api.delete(f"/api/providers/provider/models/llm/{model_id}")
+    assert response.is_success
+    data = api.get("/api/configuration").json()
+    assert model_id not in data["provider_models"].get("provider", {}).get("llm", {})
+    config = data["configuration"]
+    assert config["models"]["default_llm"] == reference
+    config["bot_config"]["test_setting"] = True
+    assert api.post("/api/configuration", json=config).is_success
+    assert model_manager.kira_config["models"]["default_llm"] == reference
 
 
 def test_invalid_names_are_rejected_and_default_api_normalizes_legacy_reference(api, model_manager):
