@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 
 import httpx
@@ -75,24 +76,67 @@ class VolcengineImageClient(ImageModelClient):
 
 
 class VolcengineVideoClient(VideoModelClient):
+    DEFAULT_TIMEOUT = 300.0
+    REQUEST_TIMEOUT = 30.0
+    POLL_INTERVAL = 2.0
+
     def __init__(self, model: ModelInfo):
         super().__init__(model)
+
+    def _resolve_timeout(self, timeout_override: object = None) -> float:
+        model_cfg = (
+            self.model.model_config if isinstance(self.model.model_config, dict) else {}
+        )
+        video_cfg = model_cfg.get("video")
+        if timeout_override is not None:
+            raw = timeout_override
+        elif isinstance(video_cfg, dict) and video_cfg.get("timeout") is not None:
+            raw = video_cfg["timeout"]
+        else:
+            raw = model_cfg.get("timeout")
+        if raw is None:
+            return self.DEFAULT_TIMEOUT
+        try:
+            if isinstance(raw, bool):
+                raise TypeError
+            value = float(raw)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError
+            return value
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                f"Invalid video timeout '{raw}', fallback to {int(self.DEFAULT_TIMEOUT)}"
+            )
+            return self.DEFAULT_TIMEOUT
 
     async def generate_video(
         self, prompt: str, ref: list[Image] | None = None, duration: int = 5, **kwargs
     ) -> Video:
+        poll_timeout = self._resolve_timeout(kwargs.get("timeout"))
         # Use a context-managed client so the connection is always closed.
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(
+            timeout=min(self.REQUEST_TIMEOUT, poll_timeout)
+        ) as client:
             task_id = await self._create_task(
                 client=client, text=prompt, ref=ref, duration=duration
             )
 
-            start_ts = time.time()
+            start_ts = time.monotonic()
 
             data = None
 
-            while time.time() - start_ts < 30:
-                data = await self._get_task(client=client, task_id=task_id)
+            while True:
+                remaining = poll_timeout - (time.monotonic() - start_ts)
+                if remaining <= 0:
+                    break
+
+                try:
+                    data = await asyncio.wait_for(
+                        self._get_task(client=client, task_id=task_id),
+                        timeout=remaining,
+                    )
+                except asyncio.TimeoutError:
+                    break
 
                 status = data.get("status")
 
@@ -105,7 +149,7 @@ class VolcengineVideoClient(VideoModelClient):
                         raise RuntimeError(
                             "Volcengine video generation succeeded but returned no video_url"
                         )
-                    logger.info(f"火山方舟视频生成耗时：{time.time() - start_ts}")
+                    logger.info(f"火山方舟视频生成耗时：{time.monotonic() - start_ts}")
                     return Video(file=url)
 
                 # Break out early on terminal failure statuses instead of busy-spinning.
@@ -117,11 +161,17 @@ class VolcengineVideoClient(VideoModelClient):
                         f"Volcengine video generation failed with status: {status}"
                     )
 
+                remaining = poll_timeout - (time.monotonic() - start_ts)
+                if remaining <= 0:
+                    break
+
                 # Avoid busy-spinning: wait before polling the task status again.
-                await asyncio.sleep(2)
+                await asyncio.sleep(min(self.POLL_INTERVAL, remaining))
 
             logger.error(f"Timeout while generating video: {data}")
-            raise TimeoutError("Volcengine video generation timed out")
+            raise TimeoutError(
+                f"Volcengine video generation timed out after {poll_timeout}s"
+            )
 
     async def _create_task(
         self,
