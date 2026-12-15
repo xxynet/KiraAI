@@ -242,6 +242,7 @@ const editingChatSession = ref(false)
 const sessionModel = ref('')
 const savedSessionModel = ref('')
 const modelsLoadFailed = ref(false)
+const savedProviderName = ref('')
 const availableModels = ref<{ value: string; label: string }[]>([])
 const savedModelUnavailable = computed(() =>
   Boolean(savedSessionModel.value) && !availableModels.value.some(option => option.value === savedSessionModel.value),
@@ -250,7 +251,12 @@ const sessionModelOptions = computed(() => {
   const options = [{ value: '', label: t('sessions.llm_model_default') }, ...availableModels.value]
   if (savedModelUnavailable.value) {
     const reference = savedSessionModel.value
-    options.push({ value: reference, label: modelsLoadFailed.value ? reference : t('sessions.llm_model_unavailable', { model: reference }) })
+    const label = modelsLoadFailed.value
+      ? t('configuration.models_load_failed')
+      : savedProviderName.value
+        ? `${savedProviderName.value} · ${t('configuration.model_missing')}`
+        : t('configuration.provider_missing')
+    options.push({ value: reference, label })
   }
   return options
 })
@@ -439,8 +445,11 @@ async function editSession(session: SessionItem) {
     sessionDescription.value = data.description || ''
     editingChatSession.value = data.kind === 'im'
     sessionModel.value = savedSessionModel.value = data.llm_model || ''
-    modelsLoadFailed.value = editingChatSession.value && !providersRes
-    availableModels.value = (providersRes?.data || []).flatMap(provider => {
+    modelsLoadFailed.value = editingChatSession.value && !Array.isArray(providersRes?.data)
+    const providers = Array.isArray(providersRes?.data) ? providersRes.data : []
+    const savedProvider = providers.find(provider => provider.id === savedSessionModel.value.split(':', 1)[0])
+    savedProviderName.value = savedProvider?.name || savedProvider?.id || ''
+    availableModels.value = providers.flatMap(provider => {
       const providerName = provider.name || provider.id
       const providerLabel = provider.status === 'inactive' ? `${providerName} · ${t('provider.inactive')}` : providerName
       return Object.entries<{ model_name?: string }>(provider.model_config.llm || {}).map(([id, model]) => ({
