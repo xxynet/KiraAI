@@ -2,6 +2,20 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
+class ModelModality(str, Enum):
+    TEXT = "text"
+    IMAGE = "image"
+    AUDIO = "audio"
+    VIDEO = "video"
+    PDF = "pdf"
+
+
+class ModelStatus(str, Enum):
+    ALPHA = "alpha"
+    BETA = "beta"
+    DEPRECATED = "deprecated"
+
+
 class ModelType(Enum):
     LLM = "llm"
     TTS = "tts"
@@ -20,14 +34,14 @@ class ModelCapabilities:
     structured_output: bool | None = None
     temperature: bool | None = None
     attachment: bool | None = None
-    input_modalities: tuple[str, ...] | None = None
-    output_modalities: tuple[str, ...] | None = None
+    input_modalities: tuple[ModelModality, ...] | None = None
+    output_modalities: tuple[ModelModality, ...] | None = None
 
     @property
     def vision(self) -> bool | None:
         if self.input_modalities is None:
             return None
-        return "image" in self.input_modalities
+        return ModelModality.IMAGE in self.input_modalities
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +77,7 @@ class ModelMetadata:
     last_updated: str | None = None
     knowledge: str | None = None
     open_weights: bool | None = None
-    status: str | None = None
+    status: ModelStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)

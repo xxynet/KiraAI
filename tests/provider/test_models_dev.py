@@ -10,7 +10,9 @@ from core.provider import (
     ModelInfo,
     ModelLimits,
     ModelMetadata,
+    ModelModality,
     ModelPricing,
+    ModelStatus,
     ModelType,
     RemoteModelInfo,
 )
@@ -28,6 +30,7 @@ def download(monkeypatch):
                     "id": "a",
                     "name": "Alpha",
                     "type": "chat",
+                    "status": "beta",
                     "description": "Example",
                     "modalities": {"input": ["text", "image"], "output": ["text"]},
                     "reasoning": True,
@@ -58,7 +61,9 @@ async def test_lookup_and_shared_cache(tmp_path, download):
     assert model.metadata.canonical_model_id == "lab/base"
     assert model.metadata.open_weights is False
     assert model.metadata.capabilities.vision is True
-    assert model.metadata.capabilities.output_modalities == ("text",)
+    assert model.metadata.status is ModelStatus.BETA
+    assert model.metadata.capabilities.input_modalities[1] is ModelModality.IMAGE
+    assert model.metadata.capabilities.output_modalities[0] is ModelModality.TEXT
     assert model.metadata.limits == ModelLimits(context=1000, output=200)
     assert model.metadata.pricing == ModelPricing(input=1, output=2, cache_read=0)
     assert models[1].metadata.capabilities.vision is None
@@ -93,7 +98,9 @@ async def test_enrichment_preserves_provider_values_and_membership(tmp_path, dow
         id="a",
         name="Local",
         metadata=ModelMetadata(
-            capabilities=ModelCapabilities(reasoning=False, input_modalities=("text",)),
+            capabilities=ModelCapabilities(
+                reasoning=False, input_modalities=(ModelModality.TEXT,)
+            ),
             pricing=ModelPricing(input=0),
             limits=ModelLimits(output=100),
         ),
@@ -147,3 +154,36 @@ async def test_specialized_types(tmp_path, download):
     download.return_value = json.dumps({"lab": {"models": models}}).encode()
     result = await ModelsDevClient(cache_dir=tmp_path).get_models("lab")
     assert {m.id: m.model_type for m in result} == types
+
+
+async def test_unknown_catalog_values_preserve_known_modalities(tmp_path, download):
+    models = {
+        "mixed": {
+            "id": "mixed",
+            "status": "preview",
+            "modalities": {
+                "input": ["audio", "future", "pdf"],
+                "output": ["video", "future"],
+            },
+        },
+        "unknown": {"id": "unknown", "modalities": {"input": ["future"], "output": []}},
+        "old": {"id": "old", "status": "deprecated"},
+        "new": {"id": "new", "status": "alpha"},
+    }
+    download.return_value = json.dumps({"lab": {"models": models}}).encode()
+    mixed, unknown, old, new = await ModelsDevClient(cache_dir=tmp_path).get_models(
+        "lab"
+    )
+    assert mixed.metadata.status is None
+    caps = mixed.metadata.capabilities
+    assert caps.input_modalities == (ModelModality.AUDIO, ModelModality.PDF)
+    assert caps.output_modalities == (ModelModality.VIDEO,)
+    assert unknown.metadata.capabilities.input_modalities is None
+    assert unknown.metadata.capabilities.vision is None
+    assert unknown.metadata.capabilities.output_modalities == ()
+    assert old.metadata.status is ModelStatus.DEPRECATED
+    assert new.metadata.status is ModelStatus.ALPHA
+    assert json.loads(json.dumps([new.metadata.status, caps.input_modalities])) == [
+        "alpha",
+        ["audio", "pdf"],
+    ]

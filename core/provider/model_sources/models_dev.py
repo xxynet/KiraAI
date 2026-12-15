@@ -16,7 +16,9 @@ from ..model_info import (
     ModelCapabilities,
     ModelLimits,
     ModelMetadata,
+    ModelModality,
     ModelPricing,
+    ModelStatus,
     ModelType,
     RemoteModelInfo,
 )
@@ -34,6 +36,8 @@ _TYPES = {
     "embedding": ModelType.EMBEDDING,
     "decision": ModelType.DECISION,
 }
+_MODALITIES = {item.value: item for item in ModelModality}
+_STATUSES = {item.value: item for item in ModelStatus}
 _MODEL = TypeAdapter(RemoteModelInfo)
 _Catalog = dict[str, dict[str, RemoteModelInfo]]
 _T = TypeVar(
@@ -57,6 +61,18 @@ def _fill_missing(primary: _T, extra: _T) -> _T:
     return replace(primary, **updates)
 
 
+def _parse_modalities(values: object) -> tuple[ModelModality, ...] | None:
+    if values is None:
+        return None
+    if not isinstance(values, list) or not all(
+        isinstance(item, str) for item in values
+    ):
+        raise ValueError("Invalid models.dev modality list")
+    known = tuple(_MODALITIES[item] for item in values if item in _MODALITIES)
+    # An unrecognized list does not establish that a capability is unsupported.
+    return known if known or not values else None
+
+
 def _parse_model(raw: dict) -> RemoteModelInfo:
     modalities = raw.get("modalities", {})
     if not isinstance(modalities, dict):
@@ -69,14 +85,15 @@ def _parse_model(raw: dict) -> RemoteModelInfo:
             "model_type": _TYPES.get(raw.get("type")),
             "metadata": {
                 **raw,
+                "status": _STATUSES.get(raw.get("status")),
                 "capabilities": {
                     "reasoning": raw.get("reasoning"),
                     "tool_call": raw.get("tool_call"),
                     "structured_output": raw.get("structured_output"),
                     "temperature": raw.get("temperature"),
                     "attachment": raw.get("attachment"),
-                    "input_modalities": modalities.get("input"),
-                    "output_modalities": modalities.get("output"),
+                    "input_modalities": _parse_modalities(modalities.get("input")),
+                    "output_modalities": _parse_modalities(modalities.get("output")),
                 },
                 "limits": raw.get("limit", {}),
                 "pricing": raw.get("cost"),
