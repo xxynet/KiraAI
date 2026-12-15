@@ -1,10 +1,13 @@
 from anthropic import AnthropicError
 
 from core.provider import BaseProvider, ModelType, ProviderAPIError, RemoteModelInfo
+from core.provider.model_sources import models_dev_client
 
 from .model_clients import (
+    DEFAULT_BASE_URL,
     AnthropicCompatibleLLMClient,
     build_anthropic_client,
+    normalize_anthropic_base_url,
 )
 
 MODEL_PAGE_SIZE = 100
@@ -51,4 +54,10 @@ class AnthropicProvider(BaseProvider):
         except AnthropicError as e:
             raise ProviderAPIError(str(e)) from e
 
-        return models
+        base_url = normalize_anthropic_base_url(
+            self.provider_config.get("base_url", "")
+        )
+        provider_id = "anthropic" if base_url == DEFAULT_BASE_URL else None
+        return await models_dev_client.enrich_models(
+            models, base_url=base_url, provider_id=provider_id
+        )

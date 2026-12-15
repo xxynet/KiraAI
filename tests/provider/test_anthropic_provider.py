@@ -361,7 +361,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monke
 
 
 @pytest.mark.anyio
-async def test_lists_all_remote_model_pages(monkeypatch):
+async def test_lists_all_remote_model_pages(monkeypatch, model_catalog):
     requested_limits: list[int] = []
 
     class FakePage:
@@ -417,7 +417,7 @@ async def test_lists_all_remote_model_pages(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_model_pagination_is_bounded(monkeypatch):
+async def test_model_pagination_is_bounded(monkeypatch, model_catalog):
     next_page_calls = 0
 
     class RepeatingPage:
@@ -458,7 +458,7 @@ async def test_model_pagination_is_bounded(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_model_pagination_handles_nonstandard_missing_next_page(monkeypatch):
+async def test_model_pagination_handles_nonstandard_missing_next_page(monkeypatch, model_catalog):
     """Protect compatible paginator implementations outside the SDK contract."""
 
     class NonstandardMissingNextPage:

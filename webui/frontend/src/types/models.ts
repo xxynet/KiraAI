@@ -137,6 +137,25 @@ export interface ProviderResponse extends ProviderBase {
   type_icon_dark?: string | null
 }
 
+export type ModelModality = 'text' | 'image' | 'audio' | 'video' | 'pdf'
+
+export interface ModelCapabilities {
+  reasoning?: boolean
+  tool_call?: boolean
+  structured_output?: boolean
+  temperature?: boolean
+  attachment?: boolean
+  input_modalities?: ModelModality[]
+  output_modalities?: ModelModality[]
+}
+
+export interface RemoteModelInfo {
+  id: string
+  name?: string
+  description?: string
+  capabilities?: ModelCapabilities
+}
+
 export interface ModelCreateRequest {
   model_type: string
   model_name: string

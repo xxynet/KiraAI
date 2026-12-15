@@ -15,6 +15,9 @@ from core.provider import (
     EmbeddingModelClient,
     ImageModelClient,
     LLMModelClient,
+    ModelCapabilities,
+    ModelMetadata,
+    ModelModality,
     ModelType,
     ProviderAPIError,
     ProviderManager,
@@ -116,6 +119,29 @@ async def test_remote_models_delegate_to_provider(manager):
         RemoteModelInfo(id='model', model_type=ModelType.TTS)
     ]
     assert StubProvider.remote_calls == 1
+
+
+def test_remote_models_include_known_capabilities(api, monkeypatch):
+    async def list_models(self, model_type):
+        capabilities = ModelCapabilities(
+            reasoning=True, tool_call=False,
+            input_modalities=(ModelModality.TEXT, ModelModality.IMAGE),
+            output_modalities=(ModelModality.TEXT,),
+        )
+        return [
+            RemoteModelInfo(id='a', metadata=ModelMetadata(capabilities=capabilities)),
+            RemoteModelInfo(id='b'),
+        ]
+
+    monkeypatch.setattr(StubProvider, 'get_model_list', list_models)
+    response = api.get('/api/providers/provider/remote-models')
+    assert response.json()['models'] == [
+        {'id': 'a', 'capabilities': {
+            'reasoning': True, 'tool_call': False,
+            'input_modalities': ['text', 'image'], 'output_modalities': ['text'],
+        }},
+        {'id': 'b'},
+    ]
 
 
 def test_remote_models_reject_unknown_type_before_listing(api):

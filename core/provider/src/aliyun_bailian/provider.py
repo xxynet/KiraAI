@@ -1,6 +1,7 @@
 import httpx
 
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
+from core.provider.model_sources import models_dev_client
 
 from .model_clients import (
     BailianCosyVoiceTTSClient,
@@ -343,4 +344,11 @@ class BailianProvider(BaseProvider):
             models.append(_annotate(model_id, name, description))
 
         # Remote succeeded: fill multimodal IDs that OpenAI-compatible /models omits.
-        return _merge_native_catalog(models)
+        models = _merge_native_catalog(models)
+        catalog = {
+            "https://dashscope.aliyuncs.com/compatible-mode/v1": "alibaba-cn",
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "alibaba",
+        }.get(base_url)
+        return await models_dev_client.enrich_models(
+            models, base_url=base_url, provider_id=catalog
+        )

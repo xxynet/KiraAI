@@ -281,7 +281,7 @@ def test_bailian_resolve_compatible_base_url_strips_and_falls_back():
     ],
 )
 async def test_provider_get_model_list_strips_base_url_and_handles_blank(
-    monkeypatch, provider_cls, default_url
+    monkeypatch, provider_cls, default_url, model_catalog
 ):
     requested_urls: list[str] = []
     real_async_client = httpx.AsyncClient
@@ -309,8 +309,16 @@ async def test_provider_get_model_list_strips_base_url_and_handles_blank(
         id="m1", name="m1", description="",
         model_type=ModelType.LLM if provider_cls is DeepSeekProvider else None,
     )
-    assert await custom_provider.get_model_list(ModelType.LLM) == [expected]
-    assert await blank_provider.get_model_list(ModelType.LLM) == [expected]
+    (custom,) = await custom_provider.get_model_list(ModelType.LLM)
+    assert custom.id == expected.id
+    assert custom.model_type == expected.model_type
+    assert custom.metadata.capabilities.reasoning is False
+    (listed,) = await blank_provider.get_model_list(ModelType.LLM)
+    if provider_cls is OpenAIProvider:
+        assert listed.id == expected.id
+        assert listed.metadata.capabilities.reasoning is True
+    else:
+        assert listed == expected
     assert requested_urls == [
         "https://proxy.example/custom/v1/models",
         default_url,

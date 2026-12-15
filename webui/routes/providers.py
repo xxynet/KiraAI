@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, status
@@ -589,11 +590,18 @@ class ProvidersRoutes(Routes):
             )
             entries = []
             for model in models:
-                entry = {"id": model.id}
+                entry: dict[str, object] = {"id": model.id}
                 if model.name is not None:
                     entry["name"] = model.name
                 if model.description is not None:
                     entry["description"] = model.description
+                capabilities = {
+                    key: value
+                    for key, value in asdict(model.metadata.capabilities).items()
+                    if value is not None
+                }
+                if capabilities:
+                    entry["capabilities"] = capabilities
                 entries.append(entry)
             return {"models": entries}
         except ValueError as e:

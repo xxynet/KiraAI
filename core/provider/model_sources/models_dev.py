@@ -1,10 +1,13 @@
 import asyncio
 import json
 import time
-from dataclasses import fields, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 from typing import TypeVar
+from urllib.parse import urlsplit
 
 from pydantic import TypeAdapter
 
@@ -39,7 +42,17 @@ _TYPES = {
 _MODALITIES = {item.value: item for item in ModelModality}
 _STATUSES = {item.value: item for item in ModelStatus}
 _MODEL = TypeAdapter(RemoteModelInfo)
-_Catalog = dict[str, dict[str, RemoteModelInfo]]
+
+
+@dataclass(frozen=True, slots=True)
+class ModelsDevProvider:
+    id: str
+    name: str
+    api: str | None
+    models: Mapping[str, RemoteModelInfo]
+
+
+_Catalog = dict[str, ModelsDevProvider]
 _T = TypeVar(
     "_T", RemoteModelInfo, ModelMetadata, ModelCapabilities, ModelLimits, ModelPricing
 )
@@ -112,7 +125,14 @@ def _parse_catalog(content: bytes) -> _Catalog:
             provider.get("models"), dict
         ):
             raise ValueError(f"Invalid models.dev provider: {provider_id}")
-        models = catalog[provider_id] = {}
+        models = {}
+        api = provider.get("api")
+        catalog[provider_id] = ModelsDevProvider(
+            id=provider_id,
+            name=provider.get("name") or provider_id,
+            api=api if isinstance(api, str) else None,
+            models=MappingProxyType(models),
+        )
         for key, raw in provider["models"].items():
             if not isinstance(raw, dict) or not key.strip() or raw.get("id") != key:
                 raise ValueError(f"Invalid models.dev model: {provider_id}/{key}")
@@ -120,24 +140,94 @@ def _parse_catalog(content: bytes) -> _Catalog:
     return catalog
 
 
+def _endpoint(url: str | None) -> tuple[str, str, int, str] | None:
+    if not url or "{" in url:
+        return None
+    try:
+        parts = urlsplit(url.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return None
+        port = parts.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    return parts.scheme, parts.hostname, port, parts.path.rstrip("/")
+
+
+def _providers_by_url(
+    catalog: _Catalog, base_url: str | None
+) -> list[ModelsDevProvider]:
+    endpoint = _endpoint(base_url)
+    if not endpoint:
+        return []
+    return [p for p in catalog.values() if _endpoint(p.api) == endpoint]
+
+
+def _shared_capabilities(
+    model_id: str, candidates: list[RemoteModelInfo], *, catalog: _Catalog | None = None
+) -> RemoteModelInfo | None:
+    identities = {
+        m.metadata.canonical_model_id
+        for m in candidates
+        if m.metadata.canonical_model_id
+    }
+    if len(identities) > 1:
+        return None
+
+    # Prefer the original model only for global matches, never for a known endpoint.
+    preferred = ModelCapabilities()
+    if catalog is not None and identities:
+        canonical_id = next(iter(identities))
+        provider_id, _, upstream_id = canonical_id.partition("/")
+        provider = catalog.get(provider_id)
+        original = provider.models.get(upstream_id) if provider else None
+        if original and original.metadata.canonical_model_id in (None, canonical_id):
+            preferred = original.metadata.capabilities
+
+    # Only transfer capabilities. Pricing and limits depend on the serving endpoint.
+    agreed = {}
+    for field in fields(ModelCapabilities):
+        value = getattr(preferred, field.name)
+        if value is not None:
+            agreed[field.name] = value
+            continue
+        values = {
+            value
+            for model in candidates
+            if (value := getattr(model.metadata.capabilities, field.name)) is not None
+        }
+        if len(values) == 1:
+            agreed[field.name] = values.pop()
+    if not agreed:
+        return None
+    return RemoteModelInfo(
+        id=model_id, metadata=ModelMetadata(capabilities=ModelCapabilities(**agreed))
+    )
+
+
 class ModelsDevClient:
     """Share one instance across providers. Only explicit lookups trigger I/O."""
 
     def __init__(self, *, cache_dir: Path | None = None, ttl_seconds: float = 86400):
-        self._path = (cache_dir or get_data_path() / "cache") / "models.dev.json"
+        self._cache_dir = cache_dir
         self._ttl = ttl_seconds
         self._lock = asyncio.Lock()
         self._catalog: _Catalog | None = None
         self._expires = 0.0
 
+    @property
+    def _path(self) -> Path:
+        # The shared client can be imported before the data directory is configured.
+        return (self._cache_dir or get_data_path() / "cache") / "models.dev.json"
+
     def _read_cache(self) -> tuple[_Catalog, float] | None:
         try:
             remaining = self._ttl - max(0, time.time() - self._path.stat().st_mtime)
-            if remaining > 0:
-                return _parse_catalog(self._path.read_bytes()), remaining
+            return _parse_catalog(self._path.read_bytes()), remaining
         except FileNotFoundError:
             pass
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             logger.warning("Cannot read models.dev cache", exc_info=True)
         return None
 
@@ -157,10 +247,21 @@ class ModelsDevClient:
                 if cached is not None:
                     self._catalog, remaining = cached
                     self._expires = time.monotonic() + remaining
-                    return self._catalog
+                    if remaining > 0:
+                        return self._catalog
 
-            content = await get_file_content(_URL, timeout=60)
-            catalog = await asyncio.to_thread(_parse_catalog, content)
+            try:
+                content = await asyncio.wait_for(get_file_content(_URL), timeout=12)
+                catalog = await asyncio.to_thread(_parse_catalog, content)
+            except Exception:
+                if self._catalog is None:
+                    raise
+                logger.warning(
+                    "Cannot refresh models.dev, using stale cache", exc_info=True
+                )
+                # Avoid a retry for each queued request without resetting the disk TTL.
+                self._expires = time.monotonic() + 60
+                return self._catalog
             try:
                 await asyncio.to_thread(self._write_cache, content)
             except OSError:
@@ -169,23 +270,86 @@ class ModelsDevClient:
             self._expires = time.monotonic() + self._ttl
             return catalog
 
+    async def get_provider(self, provider_id: str) -> ModelsDevProvider | None:
+        return (await self._load()).get(provider_id)
+
+    async def find_provider_by_url(self, base_url: str) -> ModelsDevProvider | None:
+        """A shared endpoint alone does not identify a single provider."""
+        providers = _providers_by_url(await self._load(), base_url)
+        return providers[0] if len(providers) == 1 else None
+
     async def get_models(self, provider_id: str) -> list[RemoteModelInfo]:
         """Look up the models.dev provider slug, independent of local instance IDs."""
-        return list((await self._load()).get(provider_id, {}).values())
+        provider = await self.get_provider(provider_id)
+        return list(provider.models.values()) if provider else []
 
     async def get_model(
         self, provider_id: str, model_id: str
     ) -> RemoteModelInfo | None:
-        return (await self._load()).get(provider_id, {}).get(model_id)
+        provider = await self.get_provider(provider_id)
+        return provider.models.get(model_id) if provider else None
 
-    async def enrich_models(
-        self, provider_id: str, models: list[RemoteModelInfo]
+    @staticmethod
+    def _match_and_merge(
+        catalog: _Catalog,
+        models: list[RemoteModelInfo],
+        provider_id: str | None,
+        base_url: str | None,
     ) -> list[RemoteModelInfo]:
-        """Fill unknown fields on exact matches without changing list membership."""
-        if not models:
-            return []
-        index = (await self._load()).get(provider_id, {})
+        model_ids = {model.id for model in models}
+        providers = _providers_by_url(catalog, base_url)
+        if not providers and provider_id is not None and provider_id in catalog:
+            providers = [catalog[provider_id]]
+
+        matches = {}
+        candidates: dict[str, list[RemoteModelInfo]] = {}
+        for model_id in model_ids:
+            local = [p.models[model_id] for p in providers if model_id in p.models]
+            if len(local) == 1:
+                matches[model_id] = local[0]
+            elif local:
+                candidates[model_id] = local
+
+        # Scan the catalog once for the remaining IDs, without a persistent reverse index.
+        missing = model_ids - matches.keys() - candidates.keys()
+        if missing:
+            for provider in catalog.values():
+                for model_id in missing & provider.models.keys():
+                    candidates.setdefault(model_id, []).append(
+                        provider.models[model_id]
+                    )
+
+        for model_id, entries in candidates.items():
+            if extra := _shared_capabilities(
+                model_id, entries, catalog=catalog if model_id in missing else None
+            ):
+                matches[model_id] = extra
         return [
-            _fill_missing(model, index[model.id]) if model.id in index else model
+            _fill_missing(model, matches[model.id]) if model.id in matches else model
             for model in models
         ]
+
+    async def enrich_models(
+        self,
+        models: list[RemoteModelInfo],
+        *,
+        base_url: str | None = None,
+        provider_id: str | None = None,
+    ) -> list[RemoteModelInfo]:
+        """Fill unknown fields, preserving the provider listing if enrichment fails."""
+        if not models:
+            return models
+        try:
+            return await asyncio.to_thread(
+                self._match_and_merge, await self._load(), models, provider_id, base_url
+            )
+        except Exception:
+            logger.warning(
+                "Could not load models.dev metadata for %s",
+                provider_id or "custom endpoint",
+                exc_info=True,
+            )
+            return models
+
+
+models_dev_client = ModelsDevClient()

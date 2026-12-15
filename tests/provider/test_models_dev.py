@@ -51,6 +51,17 @@ def download(monkeypatch):
     return mock
 
 
+async def test_cache_path_resolved_after_client_creation(
+    tmp_path, download, monkeypatch
+):
+    client = ModelsDevClient()
+    monkeypatch.setattr(models_dev, "get_data_path", lambda: tmp_path)
+    await client.get_models("lab")
+    assert (
+        tmp_path / "cache" / "models.dev.json"
+    ).read_bytes() == download.return_value
+
+
 async def test_lookup_and_shared_cache(tmp_path, download):
     client = ModelsDevClient(cache_dir=tmp_path)
     models, model = await asyncio.gather(
@@ -91,7 +102,7 @@ async def test_metadata_can_be_shared_without_changing_local_identity(
 
 async def test_enrichment_preserves_provider_values_and_membership(tmp_path, download):
     client = ModelsDevClient(cache_dir=tmp_path)
-    assert await client.enrich_models("lab", []) == []
+    assert await client.enrich_models([], provider_id="lab") == []
     download.assert_not_awaited()
     custom = RemoteModelInfo(id="custom")
     api = RemoteModelInfo(
@@ -105,7 +116,7 @@ async def test_enrichment_preserves_provider_values_and_membership(tmp_path, dow
             limits=ModelLimits(output=100),
         ),
     )
-    result = await client.enrich_models("lab", [custom, api, custom])
+    result = await client.enrich_models([custom, api, custom], provider_id="lab")
     assert [m.id for m in result] == ["custom", "a", "custom"]
     assert result[0] == result[2] == custom
     enriched = result[1]
@@ -123,13 +134,129 @@ async def test_expiry_and_failed_refresh_preserve_disk_cache(tmp_path, download)
     client = ModelsDevClient(cache_dir=tmp_path, ttl_seconds=0)
     original = await client.get_models("lab")
     download.return_value = b'{"lab":{"models":{"a":{"id":"wrong"}}}}'
-    with pytest.raises(ValueError, match="lab/a"):
-        await client.get_models("lab")
+    assert await client.get_models("lab") == original
+    assert await client.get_models("lab") == original
+    assert download.await_count == 2
     download.side_effect = httpx.ReadTimeout("timeout")
-    with pytest.raises(httpx.ReadTimeout):
-        await client.get_models("lab")
+    restarted = ModelsDevClient(cache_dir=tmp_path, ttl_seconds=0)
+    assert await restarted.get_models("lab") == original
     assert await ModelsDevClient(cache_dir=tmp_path).get_models("lab") == original
     assert download.await_count == 3
+    download.side_effect = None
+    download.return_value = b'{"lab":{"models":{"new":{"id":"new"}}}}'
+    restarted._expires = 0
+    assert await restarted.get_models("lab") == [RemoteModelInfo(id="new")]
+
+
+async def test_failed_first_load_and_cancellation(tmp_path, download):
+    client = ModelsDevClient(cache_dir=tmp_path, ttl_seconds=0)
+    download.side_effect = httpx.ReadTimeout("offline")
+    with pytest.raises(httpx.ReadTimeout):
+        await client.get_models("lab")
+    download.side_effect = None
+    assert await client.get_models("lab")
+    download.side_effect = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await client.get_models("lab")
+
+
+async def test_url_lookup_and_exact_match_before_global(tmp_path, download):
+    data = json.loads(download.return_value)
+    data["lab"].update(name="My Lab", api="https://LAB.example:443/Api/v1/")
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    url = "https://lab.example/Api/v1"
+    provider = await client.find_provider_by_url(url)
+    assert provider is await client.get_provider("lab")
+    assert provider.name == "My Lab"
+    assert await client.find_provider_by_url(url.lower()) is None
+    assert await client.find_provider_by_url("https://lab.example") is None
+    (result,) = await client.enrich_models(
+        [RemoteModelInfo(id="a")], base_url=url, provider_id="other"
+    )
+    assert result == provider.models["a"]
+    assert result.metadata.pricing.input == 1
+    download.assert_awaited_once()
+
+
+async def test_global_match_only_fills_agreed_capabilities(tmp_path, download):
+    data = json.loads(download.return_value)
+    data["other"]["models"]["a"].update(reasoning=False, tool_call=True)
+    data["lab"]["models"]["b"].update(attachment=True, limit={"context": 42})
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    models = [RemoteModelInfo(id=key) for key in ["a", "b", "unknown", "a"]]
+    a, b, unknown, duplicate = await client.enrich_models(
+        models, base_url="https://custom.example/v1"
+    )
+    assert a == duplicate
+    assert a.metadata.capabilities.reasoning is None
+    assert a.metadata.capabilities.tool_call is True
+    assert a.name is a.metadata.pricing is a.model_type is None
+    assert b.metadata.capabilities.attachment is True
+    assert b.metadata.limits == ModelLimits()
+    assert unknown == models[2]
+    assert (await client.enrich_models([models[1]], provider_id="other"))[0] == b
+
+
+async def test_global_match_prefers_original_capabilities(tmp_path, download):
+    data = json.loads(download.return_value)
+    data["lab"]["models"]["a"].update(canonical_model_id="lab/a", attachment=True)
+    data["other"].update(api="https://limited.example/v1")
+    data["other"]["models"]["a"].update(
+        canonical_model_id="lab/a",
+        modalities={"input": ["text"]},
+        attachment=False,
+        structured_output=True,
+    )
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    model = RemoteModelInfo(
+        id="a", metadata=ModelMetadata(capabilities=ModelCapabilities(reasoning=False))
+    )
+    (result,) = await client.enrich_models([model], base_url="https://proxy.example")
+    caps = result.metadata.capabilities
+    assert caps.vision is True
+    assert caps.attachment is True
+    assert caps.structured_output is True
+    assert caps.reasoning is False
+    assert result.metadata.pricing is None
+    assert result.metadata.limits == ModelLimits()
+    (limited,) = await client.enrich_models([model], base_url=data["other"]["api"])
+    assert limited.metadata.capabilities.vision is False
+    assert limited.metadata.capabilities.attachment is False
+
+
+async def test_global_alias_resolves_original_with_nested_id(tmp_path, download):
+    data = json.loads(download.return_value)
+    data["lab"]["models"]["base/v1"] = {"id": "base/v1", "tool_call": True}
+    data["other"]["models"]["alias"] = {
+        "id": "alias",
+        "canonical_model_id": "lab/base/v1",
+        "tool_call": False,
+    }
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    (result,) = await client.enrich_models([RemoteModelInfo(id="alias")])
+    assert result.id == "alias"
+    assert result.metadata.capabilities.tool_call is True
+
+
+async def test_shared_endpoint_and_conflicting_identities(tmp_path, download):
+    data = json.loads(download.return_value)
+    url = "https://shared.example/v1"
+    for provider in data.values():
+        provider["api"] = url
+    data["other"]["models"]["a"].update(canonical_model_id="other/base", tool_call=True)
+    data["lab"]["models"]["b"].update(cost={"input": 2})
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    assert await client.find_provider_by_url(url) is None
+    models = [RemoteModelInfo(id="a"), RemoteModelInfo(id="b")]
+    a, b = await client.enrich_models(models, base_url=url)
+    assert a == models[0]
+    assert b.metadata.pricing.input == 2
+    assert (await client.enrich_models(models))[0] == models[0]
 
 
 async def test_corrupt_cache_is_replaced(tmp_path, download):

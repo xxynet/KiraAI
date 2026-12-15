@@ -28,7 +28,7 @@ def get(monkeypatch):
         (SiliconflowCNProvider, "https://api.siliconflow.cn/v1/models"),
     ],
 )
-async def test_mixed_catalog_keeps_unknown_type(get, provider_cls, url):
+async def test_mixed_catalog_keeps_unknown_type(get, provider_cls, url, model_catalog):
     provider = provider_cls("p", "Test", {"api_key": "key"})
     get.return_value = httpx.Response(
         200,
@@ -47,7 +47,7 @@ async def test_mixed_catalog_keeps_unknown_type(get, provider_cls, url):
     get.assert_awaited_once_with(url, headers={"Authorization": "Bearer key"})
 
 
-async def test_bailian_merges_native_models_only_after_success(get):
+async def test_bailian_merges_native_models_only_after_success(get, model_catalog):
     provider = BailianProvider("p", "Test", {"api_key": "key"})
     request = httpx.Request("GET", "https://example.org/models")
     get.return_value = httpx.Response(403, request=request)
@@ -74,6 +74,18 @@ async def test_bailian_merges_native_models_only_after_success(get):
     )
     assert len({model.id for model in models}) == len(models)
     assert any(model.model_type is ModelType.STT for model in models)
+
+
+async def test_metadata_failure_keeps_remote_models(get, model_catalog, monkeypatch):
+    get.return_value = httpx.Response(
+        200, request=httpx.Request("GET", "https://api.deepseek.com/models"),
+        json={"data": [{"id": "a"}]},
+    )
+    load = AsyncMock(side_effect=TimeoutError("offline"))
+    monkeypatch.setattr(model_catalog, "_load", load)
+    models = await DeepSeekProvider("p", "Test", {}).get_model_list(ModelType.LLM)
+    assert [model.id for model in models] == ["a"]
+    load.assert_awaited_once_with()
 
 
 async def test_typesafe_only_queries_decision_catalog(monkeypatch):

@@ -311,7 +311,13 @@
                 @change="model.selected = !model.selected"
               />
               <div class="flex-1 min-w-0">
-                <div class="text-sm font-medium text-theme-high truncate">{{ model.name || model.id }}</div>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <div class="text-sm font-medium text-theme-high truncate">{{ model.name || model.id }}</div>
+                  <ModelCapabilityIcons
+                    v-if="remoteModelDialogVisible && model.capabilities"
+                    :capabilities="model.capabilities"
+                  />
+                </div>
                 <div v-if="model.name && model.name !== model.id" class="text-xs text-theme-subtle mt-0.5 truncate">{{ model.id }}</div>
                 <div v-if="model.description" class="text-xs text-theme-subtle mt-1 line-clamp-2">{{ model.description }}</div>
               </div>
@@ -358,7 +364,8 @@ import Modal from '@/components/common/Modal.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
-import type { ProviderResponse, ProviderType } from '@/types'
+import ModelCapabilityIcons from '@/components/ModelCapabilityIcons.vue'
+import type { ProviderResponse, ProviderType, RemoteModelInfo } from '@/types'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -428,7 +435,7 @@ const healthCheckingKey = ref<string | null>(null)
 
 // Fetch remote models
 const remoteModelDialogVisible = ref(false)
-const remoteModels = ref<Array<{ id: string; name?: string; description?: string; selected: boolean }>>([])
+const remoteModels = ref<Array<RemoteModelInfo & { selected: boolean }>>([])
 const remoteModelsLoading = ref(false)
 const remoteModelSearch = ref('')
 const remoteModelType = ref('llm')

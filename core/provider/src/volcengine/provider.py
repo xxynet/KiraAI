@@ -1,5 +1,5 @@
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
-from core.provider.model_sources import fetch_openai_models
+from core.provider.model_sources import fetch_openai_models, models_dev_client
 
 from .model_clients import (
     VolcengineEmbeddingClient,
@@ -7,6 +7,8 @@ from .model_clients import (
     VolcengineLLMClient,
     VolcengineVideoClient,
 )
+
+DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 
 
 class VolcengineProvider(BaseProvider):
@@ -24,8 +26,11 @@ class VolcengineProvider(BaseProvider):
         if model_type not in self.models:
             return []
         base_url = (
-            (self.provider_config.get("base_url") or "").strip()
-            or "https://ark.cn-beijing.volces.com/api/v3"
+            (self.provider_config.get("base_url") or "").strip() or DEFAULT_BASE_URL
         ).rstrip("/")
         api_key = self.provider_config.get("api_key", "")
-        return await fetch_openai_models(base_url, api_key)
+        models = await fetch_openai_models(base_url, api_key)
+        provider_id = "volcengine" if base_url == DEFAULT_BASE_URL else None
+        return await models_dev_client.enrich_models(
+            models, base_url=base_url, provider_id=provider_id
+        )
