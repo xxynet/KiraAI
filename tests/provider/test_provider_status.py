@@ -15,9 +15,13 @@ from core.provider import (
     EmbeddingModelClient,
     ImageModelClient,
     LLMModelClient,
+    ModelCapabilities,
+    ModelMetadata,
+    ModelModality,
     ModelType,
     ProviderAPIError,
     ProviderManager,
+    RemoteModelInfo,
     RerankModelClient,
     STTModelClient,
     TTSModelClient,
@@ -61,9 +65,9 @@ class StubProvider(BaseProvider):
         super().__init__(*args)
         type(self).constructions += 1
 
-    async def get_llm_list(self):
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
         type(self).remote_calls += 1
-        return [{'id': 'model'}]
+        return [RemoteModelInfo(id='model', model_type=model_type)]
 
 
 for model_type, base, method_name in CAPABILITIES:
@@ -107,6 +111,43 @@ def api(manager):
     routes.register()
     with TestClient(app) as client:
         yield client
+
+
+@pytest.mark.anyio
+async def test_remote_models_delegate_to_provider(manager):
+    assert await manager.fetch_remote_models('provider', ModelType.TTS) == [
+        RemoteModelInfo(id='model', model_type=ModelType.TTS)
+    ]
+    assert StubProvider.remote_calls == 1
+
+
+def test_remote_models_include_known_capabilities(api, monkeypatch):
+    async def list_models(self, model_type):
+        capabilities = ModelCapabilities(
+            reasoning=True, tool_call=False,
+            input_modalities=(ModelModality.TEXT, ModelModality.IMAGE),
+            output_modalities=(ModelModality.TEXT,),
+        )
+        return [
+            RemoteModelInfo(id='a', metadata=ModelMetadata(capabilities=capabilities)),
+            RemoteModelInfo(id='b'),
+        ]
+
+    monkeypatch.setattr(StubProvider, 'get_model_list', list_models)
+    response = api.get('/api/providers/provider/remote-models')
+    assert response.json()['models'] == [
+        {'id': 'a', 'capabilities': {
+            'reasoning': True, 'tool_call': False,
+            'input_modalities': ['text', 'image'], 'output_modalities': ['text'],
+        }},
+        {'id': 'b'},
+    ]
+
+
+def test_remote_models_reject_unknown_type_before_listing(api):
+    response = api.get('/api/providers/provider/remote-models', params={'model_type': 'unknown'})
+    assert response.status_code == 422
+    assert StubProvider.remote_calls == 0
 
 
 def disable(manager):

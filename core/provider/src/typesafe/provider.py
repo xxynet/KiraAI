@@ -1,4 +1,4 @@
-from core.provider import BaseProvider, ModelType, ProviderAPIError
+from core.provider import BaseProvider, ModelType, ProviderAPIError, RemoteModelInfo
 
 from .model_clients import TypeSafeDecisionClient, request_json
 
@@ -6,8 +6,9 @@ from .model_clients import TypeSafeDecisionClient, request_json
 class TypeSafeProvider(BaseProvider):
     models = {ModelType.DECISION: TypeSafeDecisionClient}
 
-    async def get_llm_list(self) -> list[dict]:
-        """Expose decision models through the existing provider model-list interface."""
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        if model_type not in self.models:
+            return []
         data = await request_json(self.provider_config, "GET", "models", timeout=10)
         if not isinstance(data, dict) or not isinstance(data.get("models"), list):
             raise ProviderAPIError("TypeSafe API returned an invalid model list")
@@ -20,10 +21,11 @@ class TypeSafeProvider(BaseProvider):
             ):
                 raise ProviderAPIError("TypeSafe API returned an invalid model list")
             models.append(
-                {
-                    "id": item["name"],
-                    "name": item["name"],
-                    "description": item.get("description", ""),
-                }
+                RemoteModelInfo(
+                    model_type=model_type,
+                    id=item["name"],
+                    name=item["name"],
+                    description=item.get("description", ""),
+                )
             )
         return models

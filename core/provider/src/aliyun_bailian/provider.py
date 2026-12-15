@@ -1,6 +1,7 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType
+from core.provider import BaseProvider, ModelType, RemoteModelInfo
+from core.provider.model_sources import models_dev_client
 
 from .model_clients import (
     BailianCosyVoiceTTSClient,
@@ -27,7 +28,7 @@ def _tag(model_type: str, text: str = "") -> str:
 def _infer_type(model_id: str) -> str:
     """
     Best-effort type inference from model id.
-    Used only for display tags.
+    Used for display and metadata, not for filtering.
     Order matters: video/tts/stt before broad wan/image prefixes.
     """
     mid = (model_id or "").lower().strip()
@@ -75,15 +76,16 @@ def _infer_type(model_id: str) -> str:
     return "llm"
 
 
-def _annotate(item: dict, forced_type: str | None = None) -> dict:
-    """Return a shallow-copied model dict with type-tagged description."""
-    out = dict(item)
-    mid = out.get("id") or ""
-    mtype = forced_type or _infer_type(mid)
-    out["description"] = _tag(mtype, out.get("description") or "")
-    # Keep raw type for potential future UI use (harmless extra field)
-    out.setdefault("type", mtype)
-    return out
+def _annotate(
+    model_id: str, name: str, description: str = "", forced_type: str | None = None
+) -> RemoteModelInfo:
+    model_type = forced_type or _infer_type(model_id)
+    return RemoteModelInfo(
+        id=model_id,
+        name=name,
+        description=_tag(model_type, description),
+        model_type=ModelType(model_type),
+    )
 
 
 # DashScope models that are real and callable via native / WS APIs, but are
@@ -246,24 +248,24 @@ _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
 ]
 
 
-def _merge_native_catalog(remote_models: list[dict]) -> list[dict]:
+def _merge_native_catalog(
+    remote_models: list[RemoteModelInfo],
+) -> list[RemoteModelInfo]:
     """Merge known DashScope-native models missing from OpenAI-compatible /models.
 
     - Remote entries always win for the same id (never override remote)
     - Catalog is only used after a successful remote fetch
     - Does not invent LLM ids; only multimodal native IDs that /models omits
     """
-    by_id: dict[str, dict] = {}
-    for item in remote_models:
-        mid = item.get("id")
-        if isinstance(mid, str) and mid:
-            by_id[mid] = item
+    by_id = {model.id: model for model in remote_models}
 
     for catalog, forced_type in _DASH_SCOPE_NATIVE_CATALOG:
         for item in catalog:
             mid = item["id"]
             if mid not in by_id:
-                by_id[mid] = _annotate(dict(item), forced_type=forced_type)
+                by_id[mid] = _annotate(
+                    mid, item.get("name", mid), item.get("description", ""), forced_type
+                )
 
     return list(by_id.values())
 
@@ -297,13 +299,9 @@ class BailianProvider(BaseProvider):
     def __init__(self, provider_id, provider_name, provider_config):
         super().__init__(provider_id, provider_name, provider_config)
 
-    async def get_llm_list(self) -> list[dict]:
-        """
-        Fetch available models from Bailian OpenAI-compatible API (GET /models),
-        then merge known DashScope-native multimodal models missing from that API.
-
-        Failure / empty key / HTTP error still raises (same as other providers).
-        """
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        if model_type not in self.models:
+            return []
         base_url = resolve_compatible_base_url(self.provider_config).rstrip("/")
         api_key = (self.provider_config.get("api_key") or "").strip()
         headers = {"Authorization": f"Bearer {api_key}"}
@@ -312,7 +310,7 @@ class BailianProvider(BaseProvider):
             resp.raise_for_status()
             data = resp.json()
 
-        models: list[dict] = []
+        models: list[RemoteModelInfo] = []
         # Accept common response shapes, but only keep ids that the API actually returned.
         raw_list = []
         if isinstance(data, dict):
@@ -323,15 +321,7 @@ class BailianProvider(BaseProvider):
         for item in raw_list:
             if not isinstance(item, dict):
                 if isinstance(item, str) and item.strip():
-                    models.append(
-                        _annotate(
-                            {
-                                "id": item.strip(),
-                                "name": item.strip(),
-                                "description": "",
-                            }
-                        )
-                    )
+                    models.append(_annotate(item.strip(), item.strip()))
                 continue
             model_id = item.get("id") or item.get("model") or item.get("model_id") or ""
             # Require a non-empty string id (strip whitespace); skip invalid types
@@ -351,15 +341,14 @@ class BailianProvider(BaseProvider):
                 description = item.get("owned_by")
             if not isinstance(description, str):
                 description = ""
-            models.append(
-                _annotate(
-                    {
-                        "id": model_id,
-                        "name": name,
-                        "description": description,
-                    }
-                )
-            )
+            models.append(_annotate(model_id, name, description))
 
         # Remote succeeded: fill multimodal IDs that OpenAI-compatible /models omits.
-        return _merge_native_catalog(models)
+        models = _merge_native_catalog(models)
+        catalog = {
+            "https://dashscope.aliyuncs.com/compatible-mode/v1": "alibaba-cn",
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "alibaba",
+        }.get(base_url)
+        return await models_dev_client.enrich_models(
+            models, base_url=base_url, provider_id=catalog
+        )

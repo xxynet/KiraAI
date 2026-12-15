@@ -1,8 +1,7 @@
 import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass, field
-from enum import Enum
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import unquote_to_bytes
 
@@ -10,21 +9,11 @@ from core.chat.message_elements import Image, Record, Video
 
 from .decision_model import ChoiceResponse, DecisionContent, NoulResponse, ScoreResponse
 from .llm_model import LLMRequest, LLMResponse, LLMStreamChunk, RerankResult
+from .model_info import ModelInfo, ModelType, RemoteModelInfo
 
 
 class ProviderAPIError(Exception):
     """Provider-level API error eligible for model failover."""
-
-
-class ModelType(Enum):
-    LLM = "llm"
-    TTS = "tts"
-    STT = "stt"
-    EMBEDDING = "embedding"
-    RERANK = "rerank"
-    IMAGE = "image"
-    VIDEO = "video"
-    DECISION = "decision"
 
 
 @dataclass
@@ -42,37 +31,6 @@ class ProviderInfo:
 
     """Provider instance config"""
     provider_config: dict
-
-
-@dataclass
-class ModelInfo:
-    """Dataclass describing info of a model"""
-
-    """Model type, e.g. llm, tts, image"""
-    model_type: ModelType
-
-    """Stable internal model identity"""
-    model_id: str
-
-    """Provider instance ID"""
-    provider_id: str
-
-    """Provider name defined by user"""
-    provider_name: str
-
-    """Provider config"""
-    provider_config: dict = field(default_factory=dict)
-
-    """Model instance config"""
-    model_config: dict = field(default_factory=dict)
-
-    """Upstream model identifier sent to the provider API."""
-    model_name: str = ""
-
-    def __post_init__(self):
-        # Preserve direct ModelInfo construction used by older integrations.
-        if not self.model_name:
-            self.model_name = self.model_id
 
 
 class BaseModelClient:
@@ -304,17 +262,6 @@ class BaseProvider(ABC):
             raise ValueError(f"Model type {model_type.value} not implemented")
         return self.models[model_type]
 
-    async def get_model_list(self, model_type: str) -> list[dict]:
-        """List models for a capability, defaulting to the provider's existing catalog."""
-        return await self.get_llm_list()
-
-    async def get_llm_list(self) -> list[dict]:
-        """
-        Fetch available models from the provider's remote API.
-        Override in subclasses to implement remote model listing.
-
-        Returns a list of model info dicts with at least 'id'.
-        Example:
-            [{"id": "gpt-4o", "name": "GPT-4o", "description": "..."}, ...]
-        """
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        """List candidates using the data sources chosen by this provider."""
         return []

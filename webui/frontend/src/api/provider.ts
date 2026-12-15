@@ -1,5 +1,5 @@
 import apiClient from './client'
-import type { ProviderBase, ProviderResponse, ProviderType, ModelCreateRequest, ModelUpdateRequest } from '@/types'
+import type { ProviderBase, ProviderResponse, RemoteModelInfo, ProviderType, ModelCreateRequest, ModelUpdateRequest } from '@/types'
 import type { AxiosPromise } from 'axios'
 
 export function getProviderTypes(details: true): AxiosPromise<ProviderType[]>
@@ -55,7 +55,7 @@ export function deleteModel(providerId: string, modelType: string, modelId: stri
 }
 
 export function fetchRemoteModels(providerId: string, modelType: string = 'llm') {
-  return apiClient.get<{ models: Array<{ id: string; name?: string; description?: string }> }>(
+  return apiClient.get<{ models: RemoteModelInfo[] }>(
     `/providers/${encodeURIComponent(providerId)}/remote-models`,
     { params: { model_type: modelType } }
   )
