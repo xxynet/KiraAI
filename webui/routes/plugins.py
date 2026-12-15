@@ -20,7 +20,7 @@ from core.plugin.plugin_installer import (
     install_from_zip,
     install_requirements,
 )
-from core.plugin.store import PluginStore, StoreSource, extract_plugins
+from core.plugin.store import PluginStore, extract_plugins
 from webui.models import (
     PageMenu,
     PluginComponent,
@@ -842,15 +842,15 @@ class PluginsRoutes(Routes):
         if db_service:
             try:
                 sources = await db_service.list_plugin_store_sources()
-                current = next((s for s in sources if s.get("is_current")), None)
-                if current and current.get("url"):
-                    fetched = await PluginStore(StoreSource.from_record(current)).fetch(
+                current = next((s for s in sources if s.is_current), None)
+                if current and current.url:
+                    fetched = await PluginStore(current).fetch(
                         persist_cache=True,
                         strict_cache=True,
                     )
                     if fetched.cache_file is not None:
                         await db_service.update_plugin_store_source(
-                            current["id"],
+                            current.id,
                             cache_file=fetched.cache_file,
                             updated_at=fetched.updated_at,
                         )

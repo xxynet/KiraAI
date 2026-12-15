@@ -144,6 +144,8 @@ async def test_nickname_cache_is_account_local(monkeypatch):
 @pytest.mark.asyncio
 async def test_image_download_keeps_cookie_auth_and_timeout_without_logging_secrets(monkeypatch):
     adapter = make_im_adapter(bili_jct="test-csrf", buvid3="test-device", dedeuserid="99")
+    adapter.credential.ac_time_value = "refresh-token"
+    adapter.credential.buvid4 = "other-device"
     adapter.logger = Mock()
     response = SimpleNamespace(headers={"content-type": "image/png"}, content=b"image", raise_for_status=Mock())
     client = SimpleNamespace(get=AsyncMock(return_value=response))

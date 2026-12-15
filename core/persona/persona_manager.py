@@ -26,28 +26,9 @@ class PersonaManager:
         :return: PersonaInfo
         """
         if persona_id:
-            persona_dict = await self.db.get_persona(persona_id)
-            if not persona_dict:
-                return None
-            return self.wrap_persona(persona_dict)
-        else:
-            # Get the currently active persona
-            return await self.get_active_persona()
-
-    @staticmethod
-    def wrap_persona(persona_dict: dict) -> PersonaInfo:
-        return PersonaInfo(
-            id=persona_dict.get("id"),
-            name=persona_dict.get("name"),
-            format=persona_dict.get("format"),
-            content=persona_dict.get("content"),
-            created_at=persona_dict.get("created_at"),
-            is_active=persona_dict.get("is_active", False),
-            reference_image_path=persona_dict.get("reference_image_path"),
-            chat_rules=persona_dict.get("chat_rules", ""),
-            private_chat_rules=persona_dict.get("private_chat_rules", ""),
-            group_chat_rules=persona_dict.get("group_chat_rules", ""),
-        )
+            record = await self.db.get_persona(persona_id)
+            return PersonaInfo.from_record(record) if record is not None else None
+        return await self.get_active_persona()
 
     async def update_persona(self, persona: PersonaInfo) -> bool:
         # Activation changes are routed through set_active_persona to maintain
@@ -81,8 +62,9 @@ class PersonaManager:
             )
 
     async def list_personas(self) -> list[PersonaInfo]:
-        rows = await self.db.list_personas()
-        return [self.wrap_persona(r) for r in rows]
+        return [
+            PersonaInfo.from_record(record) for record in await self.db.list_personas()
+        ]
 
     async def create_persona(self, persona: PersonaInfo) -> bool:
         await self.db.add_persona(
@@ -204,7 +186,5 @@ class PersonaManager:
 
     async def get_active_persona(self) -> PersonaInfo | None:
         """Get the currently active persona."""
-        persona_dict = await self.db.get_active_persona()
-        if not persona_dict:
-            return None
-        return self.wrap_persona(persona_dict)
+        record = await self.db.get_active_persona()
+        return PersonaInfo.from_record(record) if record is not None else None

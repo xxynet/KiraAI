@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
 from sqlalchemy import JSON, BigInteger, Boolean, Column, Index, Integer, String, Text
 
 from .db_mgr import Base
@@ -132,6 +136,20 @@ class ChatSessionRecord(Base):
     created_at = Column(BigInteger, nullable=False)
     updated_at = Column(BigInteger, nullable=False)
     data = Column(JSON, nullable=False, server_default="{}")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "session_key": self.session_key,
+            "kind": self.kind or "im",
+            "parent_id": self.parent_id,
+            "title": self.title,
+            "description": self.description,
+            "content": deepcopy(self.content),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "data": deepcopy(self.data),
+        }
 
 
 class DatabaseMigration(Base):

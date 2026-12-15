@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 
 
@@ -36,6 +36,9 @@ class ModelCapabilities:
     attachment: bool | None = None
     input_modalities: tuple[ModelModality, ...] | None = None
     output_modalities: tuple[ModelModality, ...] | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {key: value for key, value in asdict(self).items() if value is not None}
 
     @property
     def vision(self) -> bool | None:
@@ -89,6 +92,16 @@ class RemoteModelInfo:
     description: str | None = None
     model_type: ModelType | None = None
     metadata: ModelMetadata = field(default_factory=ModelMetadata)
+
+    def to_public_dict(self) -> dict[str, object]:
+        """Return the public catalog fields, omitting unknown values."""
+        fields = {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "capabilities": self.metadata.capabilities.to_dict() or None,
+        }
+        return {key: value for key, value in fields.items() if value is not None}
 
 
 @dataclass

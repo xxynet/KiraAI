@@ -5,6 +5,18 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import inspect, text
 
+from core.db.models import ChatSessionRecord
+
+
+def test_session_record_snapshot_is_independent_of_nested_json():
+    record = ChatSessionRecord(content=[[{"content": "original"}]], data={"options": {"enabled": False}})
+    snapshot = record.to_dict()
+    assert snapshot["kind"] == "im"
+    snapshot["content"][0][0]["content"] = "changed"
+    snapshot["data"]["options"]["enabled"] = True
+    assert record.content == [[{"content": "original"}]]
+    assert record.data == {"options": {"enabled": False}}
+
 
 @pytest.mark.anyio
 async def test_session_columns_and_identity_survive_updates_and_reconnection(session_db, monkeypatch):

@@ -52,7 +52,7 @@ class StickerManager:
 
             # Sort by numeric id so stickers display in creation order
             def _sort_key(row):
-                sid = row["id"]
+                sid = row.id
                 try:
                     return (0, int(sid))
                 except ValueError:
@@ -64,13 +64,13 @@ class StickerManager:
             self._sticker_paths = []
             numeric_ids = []
             for row in rows:
-                sid = row["id"]
+                sid = row.id
                 self._sticker_cache[sid] = {
-                    "desc": row["desc"],
-                    "path": row["path"],
-                    "extra": row.get("extra") or {},
+                    "desc": row.desc,
+                    "path": row.path,
+                    "extra": row.extra or {},
                 }
-                self._sticker_paths.append(row["path"])
+                self._sticker_paths.append(row.path)
                 if sid.isdigit():
                     numeric_ids.append(int(sid))
             self._sticker_index = max(numeric_ids) if numeric_ids else 0
