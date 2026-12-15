@@ -1262,7 +1262,7 @@ export default {
     message_count: 'Context rounds',
     adapter_name: 'Adapter Name',
     session_type: 'Session Type',
-    session_id: 'Session ID',
+    peer_id: 'Peer ID',
     type_dm: 'Direct Message',
     type_gm: 'Group Message',
     expand_children: 'Expand child sessions of {name}',

@@ -3,6 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+from core.chat._compat import deprecated_field
+
 
 @dataclass
 class User:
@@ -33,6 +35,7 @@ class Group:
     extra: dict = field(default_factory=dict)
 
 
+@deprecated_field("session_id", "peer_id")
 @dataclass
 class Session:
     adapter_name: str
@@ -40,8 +43,8 @@ class Session:
     """gm for group message, dm for direct message"""
     session_type: str
 
-    """group id or user id"""
-    session_id: str
+    """Identifier of the conversation peer."""
+    peer_id: str
 
     """session title, could be group name or user nickname"""
     session_title: str = None
@@ -75,7 +78,7 @@ class Session:
         return cls(
             adapter_name=parts[0],
             session_type=parts[1],
-            session_id=parts[2],
+            peer_id=parts[2],
             session_title=record["title"],
             session_description=record["description"],
             timestamp=record["updated_at"],
@@ -91,7 +94,7 @@ class Session:
     @property
     def sid(self) -> str:
         """unique session identifier"""
-        return f"{self.adapter_name}:{self.session_type}:{self.session_id}"
+        return f"{self.adapter_name}:{self.session_type}:{self.peer_id}"
 
     def __str__(self) -> str:
-        return f"{self.adapter_name}:{self.session_type}:{self.session_id}"
+        return self.sid

@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import uuid
-import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
-from functools import wraps
 from typing import TYPE_CHECKING, Any, Literal, overload
 
-from deprecated import deprecated
-
 from core.adapter.adapter_info import AdapterInfo
+from core.chat._compat import deprecated_field
 from core.chat.message_elements import (
     At,
     BaseMessageElement,
@@ -91,30 +88,7 @@ class KiraFinalResult:
     step_results: list[KiraStepResult]
 
 
-def _accept_legacy_message_types(cls) -> Any:
-    """Accept the deprecated constructor keyword without adding a second field."""
-    original_init = cls.__init__
-
-    @wraps(original_init)
-    def initialize(self, *args, **kwargs) -> None:
-        if "message_types" in kwargs:
-            if args or "supported_elements" in kwargs:
-                raise TypeError(
-                    "Specify only supported_elements or deprecated message_types"
-                )
-            warnings.warn(
-                "message_types is deprecated; use supported_elements instead",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            kwargs["supported_elements"] = kwargs.pop("message_types")
-        original_init(self, *args, **kwargs)
-
-    cls.__init__ = initialize
-    return cls
-
-
-@_accept_legacy_message_types
+@deprecated_field("message_types", "supported_elements")
 @dataclass
 class KiraMessageEvent:
     supported_elements: list[str]
@@ -130,23 +104,12 @@ class KiraMessageEvent:
         default=None, init=False, repr=False
     )
 
-    @property
-    @deprecated("message_types is deprecated; use supported_elements instead")
-    def message_types(self) -> list[str]:
-        """Deprecated read/write alias of supported_elements."""
-        return self.supported_elements
-
-    @message_types.setter
-    @deprecated("message_types is deprecated; use supported_elements instead")
-    def message_types(self, value: list[str]) -> None:
-        self.supported_elements = value
-
     def __post_init__(self) -> None:
         self.message_repr = " ".join(ele.repr for ele in self.message.chain)
         self.session = Session(
             adapter_name=self.adapter.name,
             session_type="gm" if self.message.group else "dm",
-            session_id=self.message.group.group_id
+            peer_id=self.message.group.group_id
             if self.message.group
             else self.message.sender.user_id,
             session_title=self.message.group.group_name
@@ -237,7 +200,7 @@ class KiraMessageEvent:
         return True
 
 
-@_accept_legacy_message_types
+@deprecated_field("message_types", "supported_elements")
 @dataclass
 class KiraMessageBatchEvent:
     supported_elements: list[str]
@@ -260,17 +223,6 @@ class KiraMessageBatchEvent:
     model_group: list[LLMModelClient] | None = field(default_factory=list)
 
     _is_stopped: bool = False
-
-    @property
-    @deprecated("message_types is deprecated; use supported_elements instead")
-    def message_types(self) -> list[str]:
-        """Deprecated read/write alias of supported_elements."""
-        return self.supported_elements
-
-    @message_types.setter
-    @deprecated("message_types is deprecated; use supported_elements instead")
-    def message_types(self, value: list[str]) -> None:
-        self.supported_elements = value
 
     def __post_init__(self) -> None:
         self.event_id = uuid.uuid4().hex

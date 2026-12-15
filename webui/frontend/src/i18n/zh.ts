@@ -1262,7 +1262,7 @@ export default {
     message_count: '上下文轮数',
     adapter_name: '适配器名称',
     session_type: '会话类型',
-    session_id: '会话 ID',
+    peer_id: '会话 ID',
     type_dm: '私聊',
     type_gm: '群聊',
     expand_children: '展开 {name} 的子会话',

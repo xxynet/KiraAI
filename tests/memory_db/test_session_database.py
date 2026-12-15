@@ -51,7 +51,7 @@ async def test_delivery_resolution_preserves_objects_and_does_not_persist_new_ta
     assert await manager.resolve_session(session, include_content=include_content) is session
     assert session.content == content
     resolved = await manager.resolve_session("adapter:dm:opaque:123", include_content=include_content)
-    assert resolved.session_id == "opaque:123" and resolved.internal_id is None
+    assert resolved.peer_id == "opaque:123" and resolved.internal_id is None
     assert await session_db.list_chat_sessions() == []
     for invalid in ("sess_missing", "adapter:dm", "adapter::user", "", None):
         with pytest.raises(ValueError):
@@ -269,6 +269,10 @@ async def test_reads_and_edits_use_latest_database_state(session_db, tmp_path):
     assert (await routes.list_sessions())["sessions"][0]["message_count"] == 1
     scope = await ScopeRoutes(FastAPI(), lifecycle).get_scope()
     assert scope["sessions"][0]["title"] == "External"
+    for item in (detail, scope["sessions"][0]):
+        assert item["id"] == SID
+        assert item["peer_id"] == SID.split(":", 2)[2]
+        assert "session_id" not in item
 
     await manager.update_session(SID, content=[])
     persisted = await session_db.get_chat_session(SID)
@@ -334,7 +338,7 @@ async def test_session_queries_return_complete_independent_snapshots(session_db,
     assert record.sid == sid
     assert record.adapter_name == "adapter"
     assert record.session_type == "dm"
-    assert record.session_id == "user:thread"
+    assert record.peer_id == "user:thread"
     assert record.internal_id == stored["id"]
     assert record.session_title == "Title"
     assert record.session_description == "Description"

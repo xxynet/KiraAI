@@ -243,7 +243,7 @@ async def test_session_send_checks_adapter_permission_before_publishing_to_event
         permission="im.direct.receive",
         policy=ListAccessPolicy.from_lists(
             "allow_list",
-            allow_list=[] if denied else [session.session_id],
+            allow_list=[] if denied else [session.peer_id],
         ),
     )
     ctx.adapter_mgr = SimpleNamespace(get_adapter=lambda name: adapter)
@@ -288,7 +288,7 @@ async def test_im_route_delivers_events_to_the_matching_workflow_entry(batched):
         message_id="input",
         self_id="bot",
         timestamp=1,
-        sender=User(session.session_id),
+        sender=User(session.peer_id),
         chain=MessageChain([Text("hello")]),
     )
     if batched:
@@ -346,7 +346,7 @@ async def test_event_bus_selects_receiver_using_persisted_session_context(sessio
         message_id="input",
         self_id="bot",
         timestamp=1,
-        sender=User(session.session_id),
+        sender=User(session.peer_id),
         chain=MessageChain([Text("new instruction")]),
     )
     adapter = make_adapter()
