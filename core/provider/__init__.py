@@ -8,6 +8,15 @@ from .decision_model import (
     ScoreResponse,
 )
 from .llm_model import LLMRequest, LLMResponse, LLMStreamChunk
+from .model_info import (
+    ModelCapabilities,
+    ModelInfo,
+    ModelLimits,
+    ModelMetadata,
+    ModelPricing,
+    ModelType,
+    RemoteModelInfo,
+)
 from .provider import (
     BaseModelClient,
     BaseProvider,
@@ -15,8 +24,6 @@ from .provider import (
     EmbeddingModelClient,
     ImageModelClient,
     LLMModelClient,
-    ModelInfo,
-    ModelType,
     ProviderAPIError,
     ProviderInfo,
     RerankModelClient,
@@ -41,12 +48,17 @@ __all__ = [
     "LLMRequest",
     "LLMResponse",
     "LLMStreamChunk",
+    "ModelCapabilities",
     "ModelInfo",
+    "ModelLimits",
+    "ModelMetadata",
+    "ModelPricing",
     "ModelType",
     "NoulResponse",
     "ProviderAPIError",
     "ProviderInfo",
     "ProviderManager",
+    "RemoteModelInfo",
     "RerankModelClient",
     "STTModelClient",
     "ScoreResponse",
