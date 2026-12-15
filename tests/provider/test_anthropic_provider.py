@@ -6,7 +6,14 @@ import pytest
 from anthropic import AnthropicError, AsyncAnthropic, DefaultAsyncHttpxClient
 
 from core.agent.message import OpenAIMessage
-from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError, TokenUsage
+from core.provider import (
+    LLMRequest,
+    ModelInfo,
+    ModelType,
+    ProviderAPIError,
+    RemoteModelInfo,
+    TokenUsage,
+)
 from core.provider.openai_compatible import DEFAULT_USER_AGENT
 from core.provider.src.anthropic.model_clients import (
     AnthropicCompatibleLLMClient,
@@ -400,11 +407,11 @@ async def test_lists_all_remote_model_pages(monkeypatch):
         {"base_url": "https://api.example.com", "api_key": "test-key"},
     )
 
-    models = await provider.get_llm_list()
+    models = await provider.get_model_list(ModelType.LLM)
 
     assert models == [
-        {"id": "claude-new", "name": "Claude New", "description": ""},
-        {"id": "claude-old", "name": "Claude Old", "description": ""},
+        RemoteModelInfo(id="claude-new", name="Claude New", description="", model_type=ModelType.LLM),
+        RemoteModelInfo(id="claude-old", name="Claude Old", description="", model_type=ModelType.LLM),
     ]
     assert requested_limits == [100]
 
@@ -444,7 +451,7 @@ async def test_model_pagination_is_bounded(monkeypatch):
     )
     provider = AnthropicProvider("test", "Test", {})
 
-    models = await provider.get_llm_list()
+    models = await provider.get_model_list(ModelType.LLM)
 
     assert len(models) == 20
     assert next_page_calls == 19
@@ -484,9 +491,9 @@ async def test_model_pagination_handles_nonstandard_missing_next_page(monkeypatc
     )
     provider = AnthropicProvider("test", "Test", {})
 
-    models = await provider.get_llm_list()
+    models = await provider.get_model_list(ModelType.LLM)
 
-    assert models == [{"id": "first", "name": "First", "description": ""}]
+    assert models == [RemoteModelInfo(id="first", name="First", description="", model_type=ModelType.LLM)]
 
 
 @pytest.mark.anyio

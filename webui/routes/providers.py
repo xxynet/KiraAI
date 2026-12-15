@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse
 
 from core.config import ConfigError
 from core.logging_manager import get_logger
+from core.provider import ModelType
 from webui.models import (
     HealthCheckResponse,
     ModelCreateRequest,
@@ -574,7 +575,9 @@ class ProvidersRoutes(Routes):
         )
         return HealthCheckResponse(**result)
 
-    async def fetch_remote_models(self, provider_id: str, model_type: str = "llm"):
+    async def fetch_remote_models(
+        self, provider_id: str, model_type: ModelType = ModelType.LLM
+    ):
         """Fetch available models from a provider's remote API."""
         if not self.lifecycle or not self.lifecycle.provider_manager:
             raise HTTPException(
@@ -584,7 +587,15 @@ class ProvidersRoutes(Routes):
             models = await self.lifecycle.provider_manager.fetch_remote_models(
                 provider_id, model_type
             )
-            return {"models": models}
+            entries = []
+            for model in models:
+                entry = {"id": model.id}
+                if model.name is not None:
+                    entry["name"] = model.name
+                if model.description is not None:
+                    entry["description"] = model.description
+                entries.append(entry)
+            return {"models": entries}
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except Exception as e:

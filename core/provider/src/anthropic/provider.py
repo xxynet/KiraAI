@@ -1,6 +1,6 @@
 from anthropic import AnthropicError
 
-from core.provider import BaseProvider, ModelType, ProviderAPIError
+from core.provider import BaseProvider, ModelType, ProviderAPIError, RemoteModelInfo
 
 from .model_clients import (
     AnthropicCompatibleLLMClient,
@@ -17,9 +17,10 @@ class AnthropicProvider(BaseProvider):
     def __init__(self, provider_id, provider_name, provider_config) -> None:
         super().__init__(provider_id, provider_name, provider_config)
 
-    async def get_llm_list(self) -> list[dict]:
-        """Fetch all models exposed by an Anthropic-compatible Models API."""
-        models: list[dict] = []
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        if model_type not in self.models:
+            return []
+        models: list[RemoteModelInfo] = []
         try:
             async with build_anthropic_client(
                 self.provider_config,
@@ -34,13 +35,14 @@ class AnthropicProvider(BaseProvider):
                         if not model_id:
                             continue
                         models.append(
-                            {
-                                "id": model_id,
-                                "name": getattr(item, "display_name", "")
+                            RemoteModelInfo(
+                                model_type=model_type,
+                                id=model_id,
+                                name=getattr(item, "display_name", "")
                                 or getattr(item, "name", "")
                                 or model_id,
-                                "description": getattr(item, "description", "") or "",
-                            }
+                                description=getattr(item, "description", "") or "",
+                            )
                         )
 
                     if page_number == MAX_MODEL_PAGES or not page.has_next_page():

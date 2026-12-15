@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from core.provider import ModelInfo, ModelType
+from core.provider import ModelInfo, ModelType, RemoteModelInfo
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     OpenAICompatibleSTTClient,
@@ -264,29 +264,25 @@ def test_bailian_resolve_compatible_base_url_strips_and_falls_back():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("provider_cls", "module_path", "default_url"),
+    ("provider_cls", "default_url"),
     [
         (
             OpenAIProvider,
-            "core.provider.src.openai.provider",
             "https://api.openai.com/v1/models",
         ),
         (
             DeepSeekProvider,
-            "core.provider.src.deepseek.provider",
             "https://api.deepseek.com/models",
         ),
         (
             VolcengineProvider,
-            "core.provider.src.volcengine.provider",
             "https://ark.cn-beijing.volces.com/api/v3/models",
         ),
     ],
 )
-async def test_provider_get_llm_list_strips_base_url_and_handles_blank(
-    monkeypatch, provider_cls, module_path, default_url
+async def test_provider_get_model_list_strips_base_url_and_handles_blank(
+    monkeypatch, provider_cls, default_url
 ):
-    module = importlib.import_module(module_path)
     requested_urls: list[str] = []
     real_async_client = httpx.AsyncClient
 
@@ -295,7 +291,7 @@ async def test_provider_get_llm_list_strips_base_url_and_handles_blank(
         return httpx.Response(200, json={"data": [{"id": "m1"}]})
 
     monkeypatch.setattr(
-        module.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: real_async_client(
             transport=httpx.MockTransport(handler), **kwargs
@@ -309,12 +305,12 @@ async def test_provider_get_llm_list_strips_base_url_and_handles_blank(
     )
     blank_provider = provider_cls("p2", "P2", {"api_key": "k", "base_url": "   "})
 
-    assert await custom_provider.get_llm_list() == [
-        {"id": "m1", "name": "m1", "description": ""}
-    ]
-    assert await blank_provider.get_llm_list() == [
-        {"id": "m1", "name": "m1", "description": ""}
-    ]
+    expected = RemoteModelInfo(
+        id="m1", name="m1", description="",
+        model_type=ModelType.LLM if provider_cls is DeepSeekProvider else None,
+    )
+    assert await custom_provider.get_model_list(ModelType.LLM) == [expected]
+    assert await blank_provider.get_model_list(ModelType.LLM) == [expected]
     assert requested_urls == [
         "https://proxy.example/custom/v1/models",
         default_url,

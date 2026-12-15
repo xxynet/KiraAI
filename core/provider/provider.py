@@ -9,7 +9,7 @@ from core.chat.message_elements import Image, Record, Video
 
 from .decision_model import ChoiceResponse, DecisionContent, NoulResponse, ScoreResponse
 from .llm_model import LLMRequest, LLMResponse, LLMStreamChunk, RerankResult
-from .model_info import ModelInfo, ModelType
+from .model_info import ModelInfo, ModelType, RemoteModelInfo
 
 
 class ProviderAPIError(Exception):
@@ -262,17 +262,6 @@ class BaseProvider(ABC):
             raise ValueError(f"Model type {model_type.value} not implemented")
         return self.models[model_type]
 
-    async def get_model_list(self, model_type: str) -> list[dict]:
-        """List models for a capability, defaulting to the provider's existing catalog."""
-        return await self.get_llm_list()
-
-    async def get_llm_list(self) -> list[dict]:
-        """
-        Fetch available models from the provider's remote API.
-        Override in subclasses to implement remote model listing.
-
-        Returns a list of model info dicts with at least 'id'.
-        Example:
-            [{"id": "gpt-4o", "name": "GPT-4o", "description": "..."}, ...]
-        """
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        """List candidates using the data sources chosen by this provider."""
         return []

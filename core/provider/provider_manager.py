@@ -26,6 +26,7 @@ from .model_identity import (
     resolve_model_entry,
     validate_model_names,
 )
+from .model_info import ModelInfo, ModelType, RemoteModelInfo
 from .model_migration import migrate_model_config_file, migrate_provider_models
 from .provider import (
     BaseModelClient,
@@ -34,8 +35,6 @@ from .provider import (
     EmbeddingModelClient,
     ImageModelClient,
     LLMModelClient,
-    ModelInfo,
-    ModelType,
     ProviderAPIError,
     ProviderInfo,
     RerankModelClient,
@@ -925,16 +924,12 @@ class ProviderManager:
         return self._providers.copy()
 
     async def fetch_remote_models(
-        self, provider_id: str, model_type: str = "llm"
-    ) -> list[dict]:
-        """
-        Fetch available models from a provider's remote API.
-        Returns a list of model info dicts.
-        """
+        self, provider_id: str, model_type: ModelType = ModelType.LLM
+    ) -> list[RemoteModelInfo]:
+        """Delegate model discovery to the configured provider instance."""
         provider = self._require_provider_available(provider_id)
         try:
-            models = await provider.get_model_list(model_type)
-            return models
+            return await provider.get_model_list(model_type)
         except Exception as e:
             logger.error(
                 f"Failed to fetch remote models for provider {provider_id}: {e}"
