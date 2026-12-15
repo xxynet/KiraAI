@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
@@ -23,6 +23,8 @@ from ..model_info import (
     ModelPricing,
     ModelStatus,
     ModelType,
+    ReasoningEffort,
+    ReasoningOptions,
     RemoteModelInfo,
 )
 
@@ -40,6 +42,7 @@ _TYPES = {
     "decision": ModelType.DECISION,
 }
 _MODALITIES = {item.value: item for item in ModelModality}
+_EFFORTS = {item.value: item for item in ReasoningEffort}
 _STATUSES = {item.value: item for item in ModelStatus}
 _MODEL = TypeAdapter(RemoteModelInfo)
 
@@ -54,7 +57,13 @@ class ModelsDevProvider:
 
 _Catalog = dict[str, ModelsDevProvider]
 _T = TypeVar(
-    "_T", RemoteModelInfo, ModelMetadata, ModelCapabilities, ModelLimits, ModelPricing
+    "_T",
+    RemoteModelInfo,
+    ModelMetadata,
+    ModelCapabilities,
+    ModelLimits,
+    ModelPricing,
+    ReasoningOptions,
 )
 
 
@@ -67,9 +76,7 @@ def _fill_missing(primary: _T, extra: _T) -> _T:
             continue
         if value is None:
             updates[field.name] = fallback
-        elif isinstance(
-            value, (ModelMetadata, ModelCapabilities, ModelLimits, ModelPricing)
-        ):
+        elif is_dataclass(value):
             updates[field.name] = _fill_missing(value, fallback)
     return replace(primary, **updates)
 
@@ -84,6 +91,32 @@ def _parse_modalities(values: object) -> tuple[ModelModality, ...] | None:
     known = tuple(_MODALITIES[item] for item in values if item in _MODALITIES)
     # An unrecognized list does not establish that a capability is unsupported.
     return known if known or not values else None
+
+
+def _parse_reasoning_options(options: object) -> ReasoningOptions | None:
+    if not isinstance(options, list):
+        return None
+    toggle = efforts = None
+    for option in options:
+        if not isinstance(option, dict):
+            continue
+        kind = option.get("type")
+        if kind == "toggle":
+            toggle = True
+        elif kind == "effort":
+            values = option.get("values")
+            if isinstance(values, list):
+                efforts = (
+                    tuple(
+                        _EFFORTS[v]
+                        for v in values
+                        if isinstance(v, str) and v in _EFFORTS
+                    )
+                    or None
+                )
+    if options and not (toggle or efforts):
+        return None
+    return ReasoningOptions(toggle=toggle, efforts=efforts)
 
 
 def _parse_model(raw: dict) -> RemoteModelInfo:
@@ -108,6 +141,9 @@ def _parse_model(raw: dict) -> RemoteModelInfo:
                     "input_modalities": _parse_modalities(modalities.get("input")),
                     "output_modalities": _parse_modalities(modalities.get("output")),
                 },
+                "reasoning_options": _parse_reasoning_options(
+                    raw.get("reasoning_options")
+                ),
                 "limits": raw.get("limit", {}),
                 "pricing": raw.get("cost"),
             },
@@ -199,10 +235,24 @@ def _shared_capabilities(
         }
         if len(values) == 1:
             agreed[field.name] = values.pop()
-    if not agreed:
+    options = {
+        m.metadata.reasoning_options
+        for m in candidates
+        if m.metadata.reasoning_options is not None
+    }
+    reasoning_options = (
+        options.pop()
+        if len(options) == 1 and agreed.get("reasoning") is not False
+        else None
+    )
+    if not agreed and reasoning_options is None:
         return None
     return RemoteModelInfo(
-        id=model_id, metadata=ModelMetadata(capabilities=ModelCapabilities(**agreed))
+        id=model_id,
+        metadata=ModelMetadata(
+            capabilities=ModelCapabilities(**agreed),
+            reasoning_options=reasoning_options,
+        ),
     )
 
 

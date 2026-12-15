@@ -1,5 +1,5 @@
 import apiClient from './client'
-import type { ProviderBase, ProviderResponse, RemoteModelInfo, ProviderType, ModelCreateRequest, ModelUpdateRequest } from '@/types'
+import type { ProviderBase, ProviderResponse, ProviderModels, RemoteModelInfo, ProviderType, ModelCreateRequest, ModelUpdateRequest } from '@/types'
 import type { AxiosPromise } from 'axios'
 
 export function getProviderTypes(details: true): AxiosPromise<ProviderType[]>
@@ -43,7 +43,7 @@ export function addModel(providerId: string, data: ModelCreateRequest) {
 }
 
 export function getModels(providerId: string) {
-  return apiClient.get<Record<string, any>>(`/providers/${encodeURIComponent(providerId)}/models`)
+  return apiClient.get<ProviderModels>(`/providers/${encodeURIComponent(providerId)}/models`)
 }
 
 export function updateModel(providerId: string, modelType: string, modelId: string, data: ModelUpdateRequest) {
@@ -61,7 +61,7 @@ export function fetchRemoteModels(providerId: string, modelType: string = 'llm')
   )
 }
 
-export function syncModels(providerId: string, modelType: string, data: { add_ids: string[]; delete_ids: string[] }) {
+export function syncModels(providerId: string, modelType: string, data: { add_models: RemoteModelInfo[]; delete_ids: string[] }) {
   return apiClient.post<{ added: number; removed: number; errors: string[] }>(
     `/providers/${encodeURIComponent(providerId)}/models/sync/${encodeURIComponent(modelType)}`,
     data

@@ -17,6 +17,8 @@ from .model_info import (
     ModelPricing,
     ModelStatus,
     ModelType,
+    ReasoningEffort,
+    ReasoningOptions,
     RemoteModelInfo,
 )
 from .provider import (
@@ -62,6 +64,8 @@ __all__ = [
     "ProviderAPIError",
     "ProviderInfo",
     "ProviderManager",
+    "ReasoningEffort",
+    "ReasoningOptions",
     "RemoteModelInfo",
     "RerankModelClient",
     "STTModelClient",

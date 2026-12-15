@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 
 from core.config import ConfigError
 from core.logging_manager import get_logger
-from core.provider import ModelType
+from core.provider import ModelType, RemoteModelInfo
 from webui.models import (
     HealthCheckResponse,
     ModelCreateRequest,
@@ -471,6 +471,7 @@ class ProvidersRoutes(Routes):
             model_type=model_type,
             model_name=model_name,
             config=payload.config or {},
+            metadata=payload.metadata,
         )
         if not model_id:
             raise HTTPException(status_code=404, detail="Provider not found")
@@ -552,7 +553,8 @@ class ProvidersRoutes(Routes):
             self.lifecycle.provider_manager.sync_models,
             provider_id=provider_id,
             model_type=model_type,
-            add_ids=payload.add_ids,
+            add_models=[RemoteModelInfo(id=name) for name in payload.add_ids]
+            + payload.add_models,
             delete_ids=payload.delete_ids,
             config=payload.config or {},
         )

@@ -1,6 +1,8 @@
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
+from pydantic import TypeAdapter
+
 
 class ModelModality(str, Enum):
     TEXT = "text"
@@ -8,6 +10,23 @@ class ModelModality(str, Enum):
     AUDIO = "audio"
     VIDEO = "video"
     PDF = "pdf"
+
+
+class ReasoningEffort(str, Enum):
+    NONE = "none"
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+    DEFAULT = "default"
+
+
+@dataclass(frozen=True, slots=True)
+class ReasoningOptions:
+    toggle: bool | None = None
+    efforts: tuple[ReasoningEffort, ...] | None = None
 
 
 class ModelStatus(str, Enum):
@@ -81,6 +100,21 @@ class ModelMetadata:
     knowledge: str | None = None
     open_weights: bool | None = None
     status: ModelStatus | None = None
+    reasoning_options: ReasoningOptions | None = None
+
+    def to_dict(self) -> dict:
+        data = _METADATA.dump_python(self, mode="json", exclude_none=True)
+        for key in ("capabilities", "limits"):
+            if not data.get(key):
+                data.pop(key, None)
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ModelMetadata":
+        return _METADATA.validate_python(data)
+
+
+_METADATA = TypeAdapter(ModelMetadata)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +133,7 @@ class RemoteModelInfo:
             "id": self.id,
             "name": self.name,
             "description": self.description,
-            "capabilities": self.metadata.capabilities.to_dict() or None,
+            "metadata": self.metadata.to_dict() or None,
         }
         return {key: value for key, value in fields.items() if value is not None}
 

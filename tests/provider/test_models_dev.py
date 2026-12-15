@@ -14,6 +14,8 @@ from core.provider import (
     ModelPricing,
     ModelStatus,
     ModelType,
+    ReasoningEffort,
+    ReasoningOptions,
     RemoteModelInfo,
 )
 from core.provider.model_sources import ModelsDevClient, models_dev
@@ -314,3 +316,48 @@ async def test_unknown_catalog_values_preserve_known_modalities(tmp_path, downlo
         "alpha",
         ["audio", "pdf"],
     ]
+
+
+async def test_reasoning_options_round_trip(tmp_path, download):
+    data = json.loads(download.return_value)
+    models = data["lab"]["models"]
+    models["a"]["reasoning_options"] = [
+        {"type": "toggle"},
+        {"type": "effort", "values": ["none", "future", "xhigh", "max"]},
+        {"type": "future"},
+    ]
+    models["b"]["reasoning_options"] = []
+    models["c"] = {"id": "c", "reasoning_options": [{"type": "budget_tokens"}]}
+    models["d"] = {"id": "d", "reasoning_options": [{"type": "effort", "values": ["future"]}]}
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    a, b, c, d = await client.get_models("lab")
+    assert a.metadata.reasoning_options == ReasoningOptions(
+        toggle=True,
+        efforts=(ReasoningEffort.NONE, ReasoningEffort.XHIGH, ReasoningEffort.MAX),
+    )
+    assert b.metadata.reasoning_options == ReasoningOptions()
+    assert c.metadata.reasoning_options is None
+    assert d.metadata.reasoning_options is None
+    for model in (a, b, c, d):
+        saved = json.loads(json.dumps(model.metadata.to_dict()))
+        assert ModelMetadata.from_dict(saved) == model.metadata
+
+
+async def test_reasoning_options_respect_endpoint_and_provider(tmp_path, download):
+    data = json.loads(download.return_value)
+    for provider, level in (("lab", "low"), ("other", "high")):
+        data[provider]["models"]["a"]["reasoning_options"] = [
+            {"type": "effort", "values": [level]}, {"type": "toggle"}
+        ]
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    (unknown,) = await client.enrich_models([RemoteModelInfo(id="a")])
+    assert unknown.metadata.reasoning_options is None
+    local = RemoteModelInfo(id="a", metadata=ModelMetadata(
+        reasoning_options=ReasoningOptions(toggle=False)
+    ))
+    (known,) = await client.enrich_models([local], provider_id="lab")
+    assert known.metadata.reasoning_options == ReasoningOptions(
+        toggle=False, efforts=(ReasoningEffort.LOW,)
+    )
