@@ -39,3 +39,67 @@ test('model picker submits metadata only for new selections and reloads saved mo
   assert.deepEqual(request, ['provider', 'llm', { add_models: [model], delete_ids: ['remove'] }])
   assert.equal(ctx.providerModels.value, saved)
 })
+
+test('manual add waits for exact lookup, ignores stale responses and preserves edits', async () => {
+  const source = view.slice(view.indexOf('function openAddModelDialog'), view.indexOf('async function removeModel'))
+  const requests = []
+  const saved = []
+  const ctx = {
+    providerSchema: { value: {} }, selectedId: { value: 'abc' }, modelEditMode: {}, originalModelId: {},
+    modelDialogVisible: {}, modelForm: {}, lookupStatus: {}, addingModel: {}, modelConfigFormRef: {},
+    restoringModality: {}, metadataName: '', pendingLookup: undefined, providerModels: { value: {} }, deepClone: structuredClone,
+    lookupModelMetadata: (...args) => new Promise((resolve, reject) => requests.push({ args, resolve, reject })),
+    addModel: async (_, data) => saved.push(JSON.parse(JSON.stringify(data))),
+    getModels: async () => ({ data: {} }), notify: (_, type) => assert.equal(type, 'success'), t: key => key,
+  }
+  runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, ctx)
+  ctx.openAddModelDialog('llm')
+  const form = ctx.modelForm.value
+  form.model_name = 'old'
+  const old = ctx.loadModelMetadata()
+  form.model_name = ' new '
+  ctx.loadModelMetadata()
+  form.metadata.capabilities = { tool_call: false }
+  const save = ctx.handleAddModel()
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1].args, ['abc', 'llm', 'new'])
+  assert.equal(saved.length, 0)
+  requests[1].resolve({ data: { capabilities: { tool_call: true, reasoning: true, input_modalities: ['text'] }, limits: { context: 2048 } } })
+  await save
+  requests[0].resolve({ data: { limits: { context: 1 } } })
+  await old
+  assert.equal(form.metadata.limits.context, 2048)
+  assert.deepEqual(saved, [{ model_type: 'llm', model_name: 'new', config: {},
+    metadata: { capabilities: { tool_call: false, reasoning: true, input_modalities: ['text'] }, limits: { context: 2048 } } }])
+  ctx.editModel('llm', 'id', saved[0])
+  await ctx.loadModelMetadata()
+  assert.equal(requests.length, 2)
+  const caps = ctx.modelForm.value.metadata.capabilities
+  caps.output_modalities = ['audio']
+  const restore = ctx.restoreModality('input_modalities')
+  assert.equal(ctx.restoringModality.value, 'input_modalities')
+  await ctx.restoreModality('input_modalities')
+  assert.equal(requests.length, 3)
+  requests[2].resolve({ data: { capabilities: {
+    input_modalities: ['text', 'image'], output_modalities: ['text'], tool_call: true,
+  } } })
+  await restore
+  assert.equal(ctx.restoringModality.value, undefined)
+  assert.deepEqual(caps.input_modalities, ['text', 'image'])
+  assert.deepEqual(caps.output_modalities, ['audio'])
+  assert.equal(caps.tool_call, false)
+
+  const notifications = []
+  ctx.notify = (message, type) => notifications.push([message, type])
+  const missing = ctx.restoreModality('output_modalities')
+  requests[3].resolve({ data: {} })
+  await missing
+  const failed = ctx.restoreModality('output_modalities')
+  requests[4].reject(new Error('offline'))
+  await failed
+  assert.deepEqual(notifications, [
+    ['provider.settings.unavailable', 'warning'], ['provider.settings.restore_failed', 'error'],
+  ])
+  assert.deepEqual(caps.output_modalities, ['audio'])
+  assert.equal(ctx.restoringModality.value, undefined)
+})

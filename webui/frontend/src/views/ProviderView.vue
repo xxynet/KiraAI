@@ -234,16 +234,21 @@
               </div>
             </div>
           </div>
-          <UiInput v-model="modelForm.model_name" type="text" class="w-full rounded-lg px-3 py-2 transition-colors" :placeholder="$t('provider.model_name_placeholder')" />
+          <UiInput v-model="modelForm.model_name" :disabled="addingModel || !!restoringModality" type="text" @blur="loadModelMetadata" class="w-full rounded-lg px-3 py-2 transition-colors" :placeholder="$t('provider.model_name_placeholder')" />
           <p class="text-xs text-theme-subtle mt-1">{{ $t('provider.model_name_hint') }}</p>
         </div>
-        <div v-if="modelSchema">
-          <ConfigForm ref="modelConfigFormRef" v-model="modelForm.config" :schema="modelSchema" />
-        </div>
+        <p v-if="lookupStatus" class="mb-3 text-xs text-theme-subtle" role="status">{{ $t('provider.settings.' + lookupStatus) }}</p>
+        <ConfigForm v-if="modelSchema" ref="modelConfigFormRef" v-model="modelForm.config" :schema="modelSchema" />
+        <ModelSettings
+          v-if="modelDialogVisible" v-model="modelForm.metadata" v-model:effort="modelForm.config.reasoning_effort"
+          :restoring="restoringModality" :restore-disabled="addingModel || !modelForm.model_name.trim() || lookupStatus === 'loading'"
+          @restore="restoreModality"
+          :llm="modelForm.model_type === 'llm'" :provider-levels="effortField?.options"
+        />
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="modelDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
-        <UiButton :disabled="addingModel" :dim-when-disabled="false" @click="handleAddModel">{{ $t('provider.save') }}</UiButton>
+        <UiButton :disabled="addingModel || !!restoringModality" :dim-when-disabled="false" @click="handleAddModel">{{ $t('provider.save') }}</UiButton>
       </template>
     </Modal>
 
@@ -361,7 +366,7 @@ import {
   getProviders, getProviderTypes, getProviderSchema,
   createProvider, updateProvider, updateProviderStatus, deleteProvider,
   addModel, updateModel, getModels, deleteModel,
-  fetchRemoteModels, syncModels, healthCheck,
+  fetchRemoteModels, lookupModelMetadata, syncModels, healthCheck,
 } from '@/api/provider'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
@@ -370,8 +375,9 @@ import Modal from '@/components/common/Modal.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
+import ModelSettings from '@/components/ModelSettings.vue'
 import ModelCapabilityIcons from '@/components/ModelCapabilityIcons.vue'
-import type { ConfiguredModel, ProviderModels, ProviderResponse, ProviderType, RemoteModelInfo } from '@/types'
+import type { ModelMetadata, ConfiguredModel, ProviderModels, ProviderResponse, ProviderType, RemoteModelInfo } from '@/types'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -430,8 +436,18 @@ const creating = ref(false)
 
 // Add model
 const modelDialogVisible = ref(false)
-const modelForm = ref({ model_name: '', model_type: '', config: {} as Record<string, any> })
-const modelSchema = ref<any>(null)
+const modelForm = ref({ model_name: '', model_type: '', config: {} as Record<string, any>, metadata: {} as ModelMetadata })
+const modelSchema = computed(() => {
+  const fields = providerSchema.value?.model_config?.[modelForm.value.model_type]
+  if (!fields || modelForm.value.model_type !== 'llm') return fields
+  const { reasoning_effort, ...rest } = fields
+  return rest
+})
+const effortField = computed(() => providerSchema.value?.model_config?.[modelForm.value.model_type]?.reasoning_effort)
+const lookupStatus = ref('')
+const restoringModality = ref<'input_modalities' | 'output_modalities'>()
+let metadataName = ''
+let pendingLookup: Promise<void> | undefined
 const addingModel = ref(false)
 const modelEditMode = ref(false)
 const originalModelId = ref('')
@@ -705,15 +721,74 @@ function openAddModelDialog(modelType: string) {
   if (!providerSchema.value) return
   modelEditMode.value = false
   originalModelId.value = ''
-  modelForm.value = { model_name: '', model_type: modelType, config: {} }
-  // Get model config schema from provider schema
-  const modelConfigs = providerSchema.value?.model_config || {}
-  modelSchema.value = modelConfigs[modelType] || null
+  modelForm.value = { model_name: '', model_type: modelType, config: {}, metadata: { capabilities: {}, reasoning_options: {} } }
+  restoringModality.value = undefined
+  metadataName = lookupStatus.value = ''
+  pendingLookup = undefined
   modelDialogVisible.value = true
 }
 
+async function restoreModality(key: 'input_modalities' | 'output_modalities') {
+  const form = modelForm.value
+  const providerId = selectedId.value
+  const name = form.model_name.trim()
+  if (!providerId || !name || restoringModality.value || addingModel.value || lookupStatus.value === 'loading') return
+  restoringModality.value = key
+  try {
+    const { data } = await lookupModelMetadata(providerId, form.model_type, name)
+    if (!modelDialogVisible.value || form !== modelForm.value || providerId !== selectedId.value || name !== form.model_name.trim()) return
+    const modes = data.capabilities?.[key]
+    if (!modes) {
+      notify(t('provider.settings.unavailable'), 'warning')
+      return
+    }
+    form.metadata.capabilities![key] = modes
+  } catch (error) {
+    console.warn('Model modality defaults lookup failed', error)
+    if (modelDialogVisible.value && form === modelForm.value) notify(t('provider.settings.restore_failed'), 'error')
+  } finally {
+    if (form === modelForm.value) restoringModality.value = undefined
+  }
+}
+
+function loadModelMetadata() {
+  const form = modelForm.value
+  const name = form.model_name.trim()
+  const providerId = selectedId.value
+  if (!providerId || !modelDialogVisible.value || name === metadataName) return pendingLookup
+  if (metadataName) {
+    form.metadata = { capabilities: {}, reasoning_options: {} }
+    delete form.config.reasoning_effort
+  }
+  restoringModality.value = undefined
+  metadataName = name
+  if (!name) {
+    lookupStatus.value = ''
+    pendingLookup = undefined
+    return
+  }
+  lookupStatus.value = 'loading'
+  const request = lookupModelMetadata(providerId, form.model_type, name).then(({ data }) => {
+    if (request !== pendingLookup) return
+    const manual = form.metadata
+    form.metadata = {
+      ...data,
+      limits: { ...data.limits, ...manual.limits },
+      capabilities: { ...data.capabilities, ...manual.capabilities },
+      reasoning_options: { ...data.reasoning_options, ...manual.reasoning_options },
+    }
+    lookupStatus.value = Object.keys(data).length ? 'loaded' : 'missing'
+  }).catch((error: unknown) => {
+    if (request !== pendingLookup) return
+    console.warn('Model metadata lookup failed', error)
+    lookupStatus.value = 'failed'
+  })
+  pendingLookup = request
+  return request
+}
+
 async function handleAddModel() {
-  if (!selectedId.value || !modelForm.value.model_name) return
+  if (addingModel.value || restoringModality.value || !selectedId.value || !modelForm.value.model_name.trim()) return
   const providerId = selectedId.value
   const isEdit = modelEditMode.value
   const modelName = modelForm.value.model_name.trim()
@@ -732,17 +807,22 @@ async function handleAddModel() {
   }
   addingModel.value = true
   try {
+    const form = modelForm.value
+    await loadModelMetadata()
+    if (!modelDialogVisible.value || form !== modelForm.value || selectedId.value !== providerId) return
+    const metadata = deepClone(form.metadata)
+    if (Object.values(metadata.limits ?? {}).some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) {
+      notify(t('provider.settings.invalid'), 'error')
+      return
+    }
+    if (metadata.reasoning_options && !Object.values(metadata.reasoning_options).some(v => v !== undefined)) {
+      delete metadata.reasoning_options
+    }
+    const payload = { model_name: modelName, config: form.config, metadata }
     if (isEdit) {
-      await updateModel(providerId, modelForm.value.model_type, originalModelId.value, {
-        model_name: modelForm.value.model_name,
-        config: modelForm.value.config,
-      })
+      await updateModel(providerId, form.model_type, originalModelId.value, payload)
     } else {
-      await addModel(providerId, {
-        model_type: modelForm.value.model_type,
-        model_name: modelForm.value.model_name,
-        config: modelForm.value.config,
-      })
+      await addModel(providerId, { model_type: form.model_type, ...payload })
     }
     modelDialogVisible.value = false
     notify(isEdit ? t('provider.model_update_success') : t('provider.model_add_success'), 'success')
@@ -769,9 +849,16 @@ function editModel(modelType: string, modelId: string, entry: ConfiguredModel) {
   if (!providerSchema.value) return
   modelEditMode.value = true
   originalModelId.value = modelId
-  modelForm.value = { model_name: entry.model_name, model_type: modelType, config: deepClone(entry.config ?? {}) }
-  const modelConfigs = providerSchema.value?.model_config || {}
-  modelSchema.value = modelConfigs[modelType] || null
+  modelForm.value = {
+    model_name: entry.model_name,
+    model_type: modelType,
+    config: deepClone(entry.config ?? {}),
+    metadata: { capabilities: {}, reasoning_options: {}, ...deepClone(entry.metadata ?? {}) },
+  }
+  restoringModality.value = undefined
+  metadataName = entry.model_name.trim()
+  lookupStatus.value = ''
+  pendingLookup = undefined
   modelDialogVisible.value = true
 }
 

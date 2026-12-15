@@ -550,3 +550,39 @@ def test_manual_metadata_survives_config_edit_but_not_rename(api, manager):
     assert manager.get_model_info("provider", model_id).metadata == ModelMetadata()
     assert manager.delete_model("provider", "llm", model_id)
     assert manager.get_provider("provider") is provider
+
+
+def test_model_lookup_and_edit_metadata(api, manager, monkeypatch):
+    metadata = ModelMetadata(limits=ModelLimits(context=8192))
+
+    async def list_models(self, model_type):
+        assert model_type is ModelType.LLM
+        return [RemoteModelInfo(id="model", metadata=metadata)]
+
+    monkeypatch.setattr(StubProvider, "get_model_list", list_models)
+    result = api.get("/api/providers/provider/model-metadata",
+                     params={"model_type": "llm", "model_name": " model "})
+    assert result.json() == metadata.to_dict()
+    path = "/api/providers/provider/models/llm/model"
+    data = {"capabilities": {"tool_call": False, "input_modalities": ["text", "image"]},
+            "limits": {"context": 4096}, "reasoning_options": {"toggle": True}}
+    assert api.put(path, json={"metadata": data}).is_success
+    assert manager.get_model_info("provider", "model", "llm").metadata.to_dict() == data
+    assert api.put(path, json={"metadata": {"reasoning_options": {"efforts": ["bad"]}}}).status_code == 422
+    assert api.put(path, json={"metadata": {}}).is_success
+    assert manager.get_model_info("provider", "model", "llm").metadata == ModelMetadata()
+
+
+def test_manual_lookup_falls_back_for_unlisted_model(api, monkeypatch):
+    from core.provider.model_sources import models_dev_client
+
+    async def enrich(models, **kwargs):
+        assert models == [RemoteModelInfo(id="custom/model")]
+        return [RemoteModelInfo(id="custom/model", metadata=ModelMetadata(
+            capabilities=ModelCapabilities(reasoning=True)
+        ))]
+
+    monkeypatch.setattr(models_dev_client, "enrich_models", enrich)
+    result = api.get("/api/providers/provider/model-metadata",
+                     params={"model_type": "llm", "model_name": "custom/model"})
+    assert result.json() == {"capabilities": {"reasoning": True}}

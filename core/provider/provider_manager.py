@@ -28,6 +28,7 @@ from .model_identity import (
 )
 from .model_info import ModelInfo, ModelMetadata, ModelType, RemoteModelInfo
 from .model_migration import migrate_model_config_file, migrate_provider_models
+from .model_sources import models_dev_client
 from .provider import (
     BaseModelClient,
     BaseProvider,
@@ -519,6 +520,7 @@ class ProviderManager:
         model_id: str,
         config: dict | None = None,
         model_name: str | None = None,
+        metadata: ModelMetadata | None = None,
     ) -> bool:
         ModelType(model_type)
         original = self.kira_config.get("providers", {}).get(provider_id)
@@ -539,6 +541,11 @@ class ProviderManager:
                 entry["model_name"] = model_name
         if config is not None:
             entry["config"] = copy.deepcopy(config)
+        if metadata is not None:
+            if data := metadata.to_dict():
+                entry["metadata"] = data
+            else:
+                entry.pop("metadata", None)
         validate_model_names(provider["model_config"][model_type])
         self._save_provider_models(provider_id, provider)
         return True
@@ -930,6 +937,36 @@ class ProviderManager:
     def get_all_providers(self) -> dict[str, BaseProvider]:
         """获取所有 providers"""
         return self._providers.copy()
+
+    async def lookup_model_metadata(
+        self, provider_id: str, model_type: ModelType, model_name: str
+    ) -> ModelMetadata:
+        info = self.get_provider_info(provider_id)
+        if not info:
+            raise ValueError(f"Provider {provider_id} not found")
+        if self.get_provider(provider_id):
+            try:
+                models = await self.fetch_remote_models(provider_id, model_type)
+            except Exception:
+                logger.warning(
+                    "Falling back to models.dev for %s", model_name, exc_info=True
+                )
+            else:
+                for model in models:
+                    if model.id == model_name and model.metadata != ModelMetadata():
+                        return model.metadata
+
+        base_url = info.provider_config.get("base_url")
+        (model,) = await models_dev_client.enrich_models(
+            [RemoteModelInfo(id=model_name)],
+            base_url=base_url,
+            provider_id=None if base_url else info.provider_type,
+        )
+        return (
+            model.metadata
+            if model.model_type in (None, model_type)
+            else ModelMetadata()
+        )
 
     async def fetch_remote_models(
         self, provider_id: str, model_type: ModelType = ModelType.LLM

@@ -87,6 +87,9 @@ class OpenAICompatibleLLMClient(LLMModelClient):
             "temperature": temperature if temperature is not None else NOT_GIVEN,
             "timeout": timeout if timeout is not None else NOT_GIVEN,
         }
+        effort = model_config.get("reasoning_effort")
+        if effort and effort != "default":
+            kwargs["reasoning_effort"] = effort
         if extra_body:
             kwargs["extra_body"] = extra_body
         kwargs.update(overrides)

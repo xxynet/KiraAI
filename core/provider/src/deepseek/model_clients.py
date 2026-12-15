@@ -90,7 +90,9 @@ class DeepSeekLLMClient(LLMModelClient):
         }
 
         if thinking_enabled:
-            kwargs["reasoning_effort"] = reasoning_effort
+            kwargs["reasoning_effort"] = (
+                "high" if reasoning_effort == "default" else reasoning_effort
+            )
         else:
             temperature = section_advanced.get("temperature")
             kwargs["temperature"] = temperature if temperature is not None else 1

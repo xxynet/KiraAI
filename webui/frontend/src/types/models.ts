@@ -188,6 +188,7 @@ export interface ModelCreateRequest extends ConfiguredModel {
 }
 
 export interface ModelUpdateRequest {
+  metadata?: ModelMetadata
   model_name?: string
   config: Record<string, any>
 }

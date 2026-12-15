@@ -1,5 +1,5 @@
 import apiClient from './client'
-import type { ProviderBase, ProviderResponse, ProviderModels, RemoteModelInfo, ProviderType, ModelCreateRequest, ModelUpdateRequest } from '@/types'
+import type { ProviderBase, ProviderResponse, ProviderModels, RemoteModelInfo, ProviderType, ModelCreateRequest, ModelUpdateRequest, ModelMetadata } from '@/types'
 import type { AxiosPromise } from 'axios'
 
 export function getProviderTypes(details: true): AxiosPromise<ProviderType[]>
@@ -52,6 +52,13 @@ export function updateModel(providerId: string, modelType: string, modelId: stri
 
 export function deleteModel(providerId: string, modelType: string, modelId: string) {
   return apiClient.delete(`/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelType)}/${encodeURIComponent(modelId)}`)
+}
+
+export function lookupModelMetadata(providerId: string, modelType: string, modelName: string) {
+  return apiClient.get<ModelMetadata>(`/providers/${encodeURIComponent(providerId)}/model-metadata`, {
+    params: { model_type: modelType, model_name: modelName },
+    timeout: 10000,
+  })
 }
 
 export function fetchRemoteModels(providerId: string, modelType: string = 'llm') {

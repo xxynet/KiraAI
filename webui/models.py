@@ -140,6 +140,7 @@ class ModelCreateRequest(BaseModel):
 
 
 class ModelUpdateRequest(BaseModel):
+    metadata: ModelMetadata | None = None
     model_name: str | None = Field(default=None, min_length=1)
     config: dict = Field(default_factory=dict)
 

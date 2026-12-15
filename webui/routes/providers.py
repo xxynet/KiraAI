@@ -135,6 +135,13 @@ class ProvidersRoutes(Routes):
                 dependencies=[Depends(require_auth)],
             ),
             RouteDefinition(
+                path="/api/providers/{provider_id}/model-metadata",
+                methods=["GET"],
+                endpoint=self.lookup_model_metadata,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
                 path="/api/providers/{provider_id}/remote-models",
                 methods=["GET"],
                 endpoint=self.fetch_remote_models,
@@ -503,6 +510,7 @@ class ProvidersRoutes(Routes):
             model_id=model_id,
             model_name=payload.model_name,
             config=payload.config if "config" in payload.model_fields_set else None,
+            metadata=payload.metadata,
         )
         if not success:
             raise HTTPException(status_code=404, detail="Model not found")
@@ -576,6 +584,23 @@ class ProvidersRoutes(Routes):
             model_id=model_id,
         )
         return HealthCheckResponse(**result)
+
+    async def lookup_model_metadata(
+        self, provider_id: str, model_type: ModelType, model_name: str
+    ):
+        if not self.lifecycle or not self.lifecycle.provider_manager:
+            raise HTTPException(
+                status_code=500, detail="Provider manager not available"
+            )
+        if not model_name.strip():
+            raise HTTPException(status_code=422, detail="model_name must not be empty")
+        try:
+            metadata = await self.lifecycle.provider_manager.lookup_model_metadata(
+                provider_id, model_type, model_name.strip()
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        return metadata.to_dict()
 
     async def fetch_remote_models(
         self, provider_id: str, model_type: ModelType = ModelType.LLM

@@ -234,6 +234,9 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
         }
         if system:
             body["system"] = system
+        effort = model_config.get("reasoning_effort")
+        if effort and effort != "default":
+            body["output_config"] = {"effort": effort}
 
         tools = self._convert_tools(request.tools)
         if tools and request.tool_choice != "none":
