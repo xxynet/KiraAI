@@ -1,5 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Literal
+
+from core.db.models import Persona
 
 
 @dataclass
@@ -14,3 +16,7 @@ class PersonaInfo:
     chat_rules: str | None = None
     private_chat_rules: str | None = None
     group_chat_rules: str | None = None
+
+    @classmethod
+    def from_record(cls, record: Persona) -> "PersonaInfo":
+        return cls(**{field.name: getattr(record, field.name) for field in fields(cls)})

@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
+from core.db.models import PluginStoreSource
 from core.plugin import store as store_module
 from core.plugin.store import extract_plugins
 from webui.app import KiraWebUI
@@ -23,10 +24,10 @@ class FakeDatabaseService:
         self.source = source
 
     async def get_plugin_store_source(self, source_id):
-        return dict(self.source) if self.source and source_id == self.source["id"] else None
+        return PluginStoreSource(**self.source) if self.source and source_id == self.source["id"] else None
 
     async def list_plugin_store_sources(self):
-        return [dict(self.source)] if self.source else []
+        return [PluginStoreSource(**self.source)] if self.source else []
 
     async def add_plugin_store_source(self, source_id, **values):
         self.source = {"id": source_id, "cache_file": None, **values}
@@ -343,6 +344,7 @@ async def test_source_creation_and_selection_succeed_when_initial_fetch_fails(tm
     )
     assert created.cache_file is None
     assert database.source["id"] == created.id
+    assert await routes.list_plugin_sources() == [created]
     database.source["updated_at"] = 0
     assert await routes.set_current_source(created.id) == {"success": True}
     assert database.source["is_current"] is True

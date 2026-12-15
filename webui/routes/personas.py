@@ -10,6 +10,7 @@ from core.logging_manager import get_logger
 from core.persona import (
     PersonaGenerationError,
     PersonaGenerator,
+    PersonaProposal,
     PersonaQuestion,
     PersonaTextDelta,
 )
@@ -298,20 +299,12 @@ class PersonasRoutes(Routes):
             raise HTTPException(
                 status_code=502, detail="Failed to generate persona"
             ) from exc
-        if isinstance(result, PersonaQuestion):
-            return PersonaGeneratorTurnResponse(
-                type="question",
-                question=result.question,
-                options=result.options,
-                allow_custom=result.allow_custom,
-            )
-        return PersonaGeneratorTurnResponse(
-            type="proposal",
-            name=result.name,
-            format=result.format,
-            content=result.content,
-            chat_rules=result.chat_rules,
-        )
+        return PersonaGeneratorTurnResponse(**self._generator_result(result))
+
+    @staticmethod
+    def _generator_result(result: PersonaQuestion | PersonaProposal) -> dict:
+        kind = "question" if isinstance(result, PersonaQuestion) else "proposal"
+        return {"type": kind, **result.to_dict()}
 
     async def persona_generator_stream(self, payload: PersonaGeneratorTurnRequest):
         """Stream one persona-generation interview turn as server-sent events."""
@@ -336,25 +329,8 @@ class PersonasRoutes(Routes):
                             yield self._sse_event(
                                 {"type": "text", "content": result.content}
                             )
-                        elif isinstance(result, PersonaQuestion):
-                            yield self._sse_event(
-                                {
-                                    "type": "question",
-                                    "question": result.question,
-                                    "options": result.options,
-                                    "allow_custom": result.allow_custom,
-                                }
-                            )
                         else:
-                            yield self._sse_event(
-                                {
-                                    "type": "proposal",
-                                    "name": result.name,
-                                    "format": result.format,
-                                    "content": result.content,
-                                    "chat_rules": result.chat_rules,
-                                }
-                            )
+                            yield self._sse_event(self._generator_result(result))
             except PersonaGenerationError as exc:
                 logger.warning(
                     "Persona generator returned an invalid streamed result: %s", exc

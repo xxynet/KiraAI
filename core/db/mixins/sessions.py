@@ -70,21 +70,6 @@ class ChatSessionMixin:
             )
 
     @staticmethod
-    def _chat_session_record(row: ChatSessionRecord) -> dict:
-        return {
-            "id": row.id,
-            "session_key": row.session_key,
-            "kind": row.kind or "im",
-            "parent_id": row.parent_id,
-            "title": row.title,
-            "description": row.description,
-            "content": deepcopy(row.content),
-            "created_at": row.created_at,
-            "updated_at": row.updated_at,
-            "data": deepcopy(row.data),
-        }
-
-    @staticmethod
     def _chat_session_query(*, include_content: bool):
         """Always select metadata; load message content only when requested."""
         columns = [
@@ -208,7 +193,7 @@ class ChatSessionMixin:
                 if value is not _FIELD_UNSET:
                     setattr(row, name, deepcopy(value))
             row.updated_at = updated_at
-            record = self._chat_session_record(row)
+            record = row.to_dict()
         return record
 
     async def delete_chat_session(self, session_key: str) -> None:

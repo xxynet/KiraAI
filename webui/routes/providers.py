@@ -1,4 +1,3 @@
-from dataclasses import asdict
 from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, status
@@ -588,22 +587,7 @@ class ProvidersRoutes(Routes):
             models = await self.lifecycle.provider_manager.fetch_remote_models(
                 provider_id, model_type
             )
-            entries = []
-            for model in models:
-                entry: dict[str, object] = {"id": model.id}
-                if model.name is not None:
-                    entry["name"] = model.name
-                if model.description is not None:
-                    entry["description"] = model.description
-                capabilities = {
-                    key: value
-                    for key, value in asdict(model.metadata.capabilities).items()
-                    if value is not None
-                }
-                if capabilities:
-                    entry["capabilities"] = capabilities
-                entries.append(entry)
-            return {"models": entries}
+            return {"models": [model.to_public_dict() for model in models]}
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except Exception as e:

@@ -5,7 +5,9 @@ import pytest
 from sqlalchemy import text
 
 from core.db.db_mgr import DatabaseManager
+from core.db.models import Persona, PluginStoreSource, Sticker
 from core.db.service import DatabaseService
+from core.sticker_manager import StickerManager
 from core.telemetry.client import TelemetryClient
 
 
@@ -24,15 +26,15 @@ async def test_sticker_crud(svc):
     await svc.add_sticker("s1", "desc1", "path1.png", extra={"tags": ["a", "b"]})
 
     item = await svc.get_sticker("s1")
-    assert item is not None
-    assert item["id"] == "s1"
-    assert item["desc"] == "desc1"
-    assert item["path"] == "path1.png"
-    assert item["extra"] == {"tags": ["a", "b"]}
+    assert isinstance(item, Sticker)
+    assert item.id == "s1"
+    assert item.desc == "desc1"
+    assert item.path == "path1.png"
+    assert item.extra == {"tags": ["a", "b"]}
 
     items = await svc.list_stickers()
     assert len(items) == 1
-    assert items[0]["id"] == "s1"
+    assert items[0].id == "s1"
 
     deleted = await svc.delete_sticker("s1")
     assert deleted is True
@@ -45,6 +47,19 @@ async def test_sticker_crud(svc):
 
 
 @pytest.mark.anyio
+async def test_sticker_manager_loads_detached_records_in_numeric_order(svc):
+    await svc.add_sticker("10", "ten", "10.png")
+    await svc.add_sticker("2", "two", "2.png", extra={"tag": "happy"})
+    manager = StickerManager(svc)
+    await manager._load_from_db()
+    assert manager.sticker_paths == ["2.png", "10.png"]
+    assert manager.sticker_dict == {
+        "2": {"desc": "two", "path": "2.png", "extra": {"tag": "happy"}},
+        "10": {"desc": "ten", "path": "10.png", "extra": {}},
+    }
+
+
+@pytest.mark.anyio
 async def test_image_desc_cache_crud(svc):
     await svc.add_image_desc_cache(
         "abc123", "a cute cat", count=1, last_seen=1000
@@ -52,6 +67,8 @@ async def test_image_desc_cache_crud(svc):
 
     item = await svc.get_image_desc_cache("abc123")
     assert item is not None
+    assert isinstance(item, dict)
+    assert item.get("description") == "a cute cat"
     assert item["md5"] == "abc123"
     assert item["description"] == "a cute cat"
     assert item["count"] == 1
@@ -82,23 +99,23 @@ async def test_persona_crud(svc):
     await svc.add_persona("default", "Default Persona", "Hello, I am Kira.", format="text")
 
     item = await svc.get_persona("default")
-    assert item is not None
-    assert item["id"] == "default"
-    assert item["name"] == "Default Persona"
-    assert item["format"] == "text"
-    assert item["content"] == "Hello, I am Kira."
+    assert isinstance(item, Persona)
+    assert item.id == "default"
+    assert item.name == "Default Persona"
+    assert item.format == "text"
+    assert item.content == "Hello, I am Kira."
 
     updated = await svc.update_persona("default", name="Updated Name", content="Updated content.", format="markdown")
     assert updated is True
 
     item = await svc.get_persona("default")
-    assert item["name"] == "Updated Name"
-    assert item["content"] == "Updated content."
-    assert item["format"] == "markdown"
+    assert item.name == "Updated Name"
+    assert item.content == "Updated content."
+    assert item.format == "markdown"
 
     items = await svc.list_personas()
     assert len(items) == 1
-    assert items[0]["id"] == "default"
+    assert items[0].id == "default"
 
     deleted = await svc.delete_persona("default")
     assert deleted is True
@@ -118,14 +135,14 @@ async def test_sticker_update(svc):
     assert updated is True
 
     item = await svc.get_sticker("s1")
-    assert item["desc"] == "new desc"
-    assert item["path"] == "new.png"
-    assert item["extra"] == {"v": 2}
+    assert item.desc == "new desc"
+    assert item.path == "new.png"
+    assert item.extra == {"v": 2}
 
     updated = await svc.update_sticker("s1", desc="partial")
     item = await svc.get_sticker("s1")
-    assert item["desc"] == "partial"
-    assert item["path"] == "new.png"
+    assert item.desc == "partial"
+    assert item.path == "new.png"
 
     updated = await svc.update_sticker("not_exist", desc="x")
     assert updated is False
@@ -159,18 +176,18 @@ async def test_plugin_store_source_crud(svc):
     )
 
     item = await svc.get_plugin_store_source("src1")
-    assert item is not None
-    assert item["id"] == "src1"
-    assert item["name"] == "Official"
-    assert item["url"] == "https://example.com/plugins"
-    assert item["cache_file"] == "official.json"
-    assert item["updated_at"] == 1000
-    assert item["is_current"] is True
-    assert item["created_at"] == 1000
+    assert isinstance(item, PluginStoreSource)
+    assert item.id == "src1"
+    assert item.name == "Official"
+    assert item.url == "https://example.com/plugins"
+    assert item.cache_file == "official.json"
+    assert item.updated_at == 1000
+    assert item.is_current is True
+    assert item.created_at == 1000
 
     by_url = await svc.get_plugin_store_source_by_url("https://example.com/plugins")
     assert by_url is not None
-    assert by_url["id"] == "src1"
+    assert by_url.id == "src1"
 
     assert await svc.get_plugin_store_source_by_url("https://nope.com") is None
 
@@ -181,8 +198,8 @@ async def test_plugin_store_source_crud(svc):
 
     items = await svc.list_plugin_store_sources()
     assert len(items) == 2
-    assert items[0]["id"] == "src1"
-    assert items[1]["id"] == "src2"
+    assert items[0].id == "src1"
+    assert items[1].id == "src2"
 
     updated = await svc.update_plugin_store_source(
         "src2", name="Community v2", url="https://community.com/v2",
@@ -191,10 +208,10 @@ async def test_plugin_store_source_crud(svc):
     assert updated is True
 
     item = await svc.get_plugin_store_source("src2")
-    assert item["name"] == "Community v2"
-    assert item["url"] == "https://community.com/v2"
-    assert item["cache_file"] == "community_v2.json"
-    assert item["updated_at"] == 3000
+    assert item.name == "Community v2"
+    assert item.url == "https://community.com/v2"
+    assert item.cache_file == "community_v2.json"
+    assert item.updated_at == 3000
 
     updated = await svc.update_plugin_store_source("not_exist", name="x")
     assert updated is False
@@ -214,22 +231,22 @@ async def test_plugin_store_source_is_current_invariant(svc):
 
     item_a = await svc.get_plugin_store_source("a")
     item_b = await svc.get_plugin_store_source("b")
-    assert item_a["is_current"] is True
-    assert item_b["is_current"] is False
+    assert item_a.is_current is True
+    assert item_b.is_current is False
 
     await svc.add_plugin_store_source("c", "C", "https://c.com", is_current=True)
 
     item_a = await svc.get_plugin_store_source("a")
     item_c = await svc.get_plugin_store_source("c")
-    assert item_a["is_current"] is False
-    assert item_c["is_current"] is True
+    assert item_a.is_current is False
+    assert item_c.is_current is True
 
     await svc.update_plugin_store_source("b", is_current=True)
 
     item_b = await svc.get_plugin_store_source("b")
     item_c = await svc.get_plugin_store_source("c")
-    assert item_b["is_current"] is True
-    assert item_c["is_current"] is False
+    assert item_b.is_current is True
+    assert item_c.is_current is False
 
 
 # ------------------------------------------------------------------

@@ -121,6 +121,17 @@ async def test_remote_models_delegate_to_provider(manager):
     assert StubProvider.remote_calls == 1
 
 
+def test_remote_model_public_fields_preserve_empty_strings_and_omit_internal_metadata():
+    model = RemoteModelInfo(
+        id="example",
+        name="",
+        description="Demo",
+        model_type=ModelType.LLM,
+        metadata=ModelMetadata(release_date="2026-01-01"),
+    )
+    assert model.to_public_dict() == {"id": "example", "name": "", "description": "Demo"}
+
+
 def test_remote_models_include_known_capabilities(api, monkeypatch):
     async def list_models(self, model_type):
         capabilities = ModelCapabilities(

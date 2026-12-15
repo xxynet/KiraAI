@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from core.db.models import PluginStoreSource
 from core.logging_manager import get_logger
 from core.utils.network import get_json
 from core.utils.path_utils import get_data_path
@@ -31,18 +31,6 @@ class StoreSource:
     updated_at: int = 0
     is_current: bool = False
     created_at: int = 0
-
-    @classmethod
-    def from_record(cls, record: Mapping[str, Any]) -> "StoreSource":
-        return cls(
-            url=record["url"],
-            id=record["id"],
-            name=record.get("name", ""),
-            cache_file=record.get("cache_file"),
-            updated_at=record.get("updated_at", 0),
-            is_current=record.get("is_current", False),
-            created_at=record.get("created_at", 0),
-        )
 
 
 class PluginStoreItemResponse(BaseModel):
@@ -75,9 +63,11 @@ class StoreFetchResult:
 
 
 class PluginStore:
-    """Retrieve and cache a catalog bound to one immutable source snapshot."""
+    """Retrieve and cache a catalog for a local source or a detached database record."""
 
-    def __init__(self, source: StoreSource, cache_dir: Path | None = None):
+    def __init__(
+        self, source: StoreSource | PluginStoreSource, cache_dir: Path | None = None
+    ):
         self.source = source
         self.cache_dir = (
             cache_dir if cache_dir is not None else get_data_path() / "plugin_src"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 from core.agent.message import OpenAIMessage
@@ -37,6 +37,9 @@ class PersonaProposal:
     content: str
     chat_rules: str
 
+    def to_dict(self) -> dict:
+        return asdict(self)
+
 
 @dataclass(frozen=True, slots=True)
 class PersonaQuestion:
@@ -45,6 +48,9 @@ class PersonaQuestion:
     question: str
     options: list[str]
     allow_custom: bool
+
+    def to_dict(self) -> dict:
+        return asdict(self)
 
 
 @dataclass(frozen=True, slots=True)
