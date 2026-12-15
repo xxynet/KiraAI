@@ -22,7 +22,7 @@
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.name') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.adapter_name') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.session_type') }}</th>
-            <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.session_id') }}</th>
+            <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.peer_id') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.message_count') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.history.count') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.actions') }}</th>
@@ -59,7 +59,7 @@
             </td>
             <td class="px-6 py-4">
               <div class="flex items-center gap-2 max-w-48">
-                <div class="min-w-0 truncate text-sm text-theme-subtle font-mono" :title="session.session_id || session.id">{{ session.session_id || session.id }}</div>
+                <div class="min-w-0 truncate text-sm text-theme-subtle font-mono" :title="session.peer_id || session.id">{{ session.peer_id || session.id }}</div>
                 <button
                   type="button"
                   class="session-copy-button shrink-0 text-theme-faint hover:text-blue-600 dark:hover:text-blue-300 transition-colors"
@@ -334,11 +334,11 @@ async function loadSessions() {
 }
 
 function resolveSessionId(session: SessionItem): string {
-  return session.id || session.session_id || ''
+  return session.id || session.peer_id || ''
 }
 
 function getSessionIdentifier(session: SessionItem): string {
-  return session.id || [session.adapter_name, session.session_type, session.session_id].filter(Boolean).join(':')
+  return session.id || [session.adapter_name, session.session_type, session.peer_id].filter(Boolean).join(':')
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -381,7 +381,7 @@ async function copySessionId(session: SessionItem) {
 }
 
 function getDisplayTitleSource(session: SessionItem): string {
-  return session.title || session.session_id || session.adapter_name || ''
+  return session.title || session.peer_id || session.adapter_name || ''
 }
 
 function getDisplayTitle(session: SessionItem): string {

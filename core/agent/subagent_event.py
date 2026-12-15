@@ -105,7 +105,7 @@ class SubAgentEvent(KiraMessageBatchEvent):
         display = " ".join(element.repr for element in elements)
         group = None
         if self.session.session_type == "gm":
-            group = Group(self.session.session_id, self.session.session_title)
+            group = Group(self.session.peer_id, self.session.session_title)
         input_message = KiraIMMessage(
             message_id=f"{self.event_id}:{len(self.messages)}",
             self_id=self._source_bot.user_id if self._source_bot is not None else "",

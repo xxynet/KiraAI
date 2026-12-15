@@ -525,7 +525,7 @@ class SessionPlugin(BasePlugin):
                     else "im.group.receive"
                 )
                 is_allowed = capability.is_allowed(
-                    session.session_id,
+                    session.peer_id,
                     permission=permission,
                 )
             if not is_allowed:

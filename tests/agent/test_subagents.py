@@ -235,7 +235,7 @@ async def test_background_agent_has_independent_session_and_parent_tool_permissi
     assert [(row["model"], row["source"]) for row in usage] == [("Test", "subagent")] * 2
     session = await sessions.resolve_session(info["id"])
     assert session.kind == "subagent" and session.parent_id == parent.internal_id
-    assert session.session_id == session.internal_id == info["id"]
+    assert session.peer_id == session.internal_id == info["id"]
     assert session.sid != parent.sid
     event = tool.events[0]
     executor = manager._agents[info["id"]].executor
@@ -276,7 +276,7 @@ def test_subagent_batch_exposes_group_and_multimodal_task():
         ),
     )
     assert event.is_group_message()
-    assert event.messages[0].group.group_id == group.session_id
+    assert event.messages[0].group.group_id == group.peer_id
     assert event.messages[0].chain[0].text == "inspect this"
     assert isinstance(event.messages[0].chain[1], Image)
     assert event.messages[0].native_content == event.content.content
@@ -1458,7 +1458,7 @@ async def test_management_tools_follow_stored_session_scope_without_presets(agen
         data={"subagent": {"scope_id": parent.internal_id}},
     )
     plugin = SubAgentsPlugin(SimpleNamespace(session_mgr=sessions, subagent_mgr=manager), {})
-    caller = Session(parent.adapter_name, parent.session_type, parent.session_id)
+    caller = Session(parent.adapter_name, parent.session_type, parent.peer_id)
     request = LLMRequest(tool_set=ToolSet())
     await plugin.inject_tools(_source_batch(caller, ["text"]), request)
     assert {tool.name for tool in request.tool_set.tools} == SUBAGENT_TOOL_NAMES - {"spawn_agent"}

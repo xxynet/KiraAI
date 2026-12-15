@@ -2,7 +2,7 @@
   <div class="rounded-lg shadow-xl flex flex-col max-h-[90vh] modal-card">
     <div class="flex items-center justify-between gap-4 px-6 py-4 border-b border-divider">
       <div class="min-w-0">
-        <h3 class="text-lg font-semibold text-theme-strong break-all">{{ session.title || session.session_id || session.adapter_name || session.id }}</h3>
+        <h3 class="text-lg font-semibold text-theme-strong break-all">{{ session.title || session.peer_id || session.adapter_name || session.id }}</h3>
         <p class="text-sm text-theme-subtle break-all">{{ session.id }}</p>
       </div>
       <button type="button" :aria-label="$t('sessions.history.close')" class="text-theme-faint text-theme-faint-hover" @click="$emit('close')"><IconClose class="w-6 h-6" /></button>

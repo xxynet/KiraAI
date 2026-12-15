@@ -201,7 +201,7 @@ async def test_list_sessions_skips_malformed_history_ids():
     assert sessions[0]["title"] == "Existing"
     assert sessions[0]["message_count"] == 1
     assert sessions[0]["history_count"] == 2
-    assert sessions[1]["session_id"] == "target:with:colons"
+    assert sessions[1]["peer_id"] == "target:with:colons"
     assert sessions[1]["history_count"] == 3
 
 

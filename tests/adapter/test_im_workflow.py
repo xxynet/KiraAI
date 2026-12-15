@@ -528,7 +528,7 @@ async def test_automatic_im_reply_uses_the_session_route_and_keeps_result_hooks(
     session = Session(
         adapter_name="adapter",
         session_type="dm",
-        session_id="user",
+        peer_id="user",
         internal_id="sess_custom",
         data={"kind": "worker"},
         content=[[{"role": "user", "content": "previous instruction"}]],

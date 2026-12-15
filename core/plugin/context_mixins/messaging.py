@@ -111,12 +111,12 @@ class MessagingMixin:
             message=KiraIMMessage(
                 timestamp=now,
                 sender=User(
-                    user_id=target.session_id
+                    user_id=target.peer_id
                     if target.session_type == "dm"
                     else "unknown",
                     nickname="system",
                 ),
-                group=Group(group_id=target.session_id)
+                group=Group(group_id=target.peer_id)
                 if target.session_type == "gm"
                 else None,
                 message_id="system_message",

@@ -79,7 +79,7 @@ class ScopeRoutes(Routes):
                         "id": session.sid,
                         "adapter": session.adapter_name,
                         "type": session.session_type,
-                        "session_id": session.session_id,
+                        "peer_id": session.peer_id,
                         "title": session.session_title,
                     }
                 )
