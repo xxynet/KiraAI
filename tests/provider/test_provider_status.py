@@ -821,3 +821,37 @@ async def test_concrete_client_releases_transport(manager, monkeypatch, module, 
     else:
         closed = transport.is_closed
         assert closed() if callable(closed) else closed
+
+
+@pytest.mark.anyio
+async def test_plugin_provider_cannot_be_recreated_during_cleanup(manager, monkeypatch):
+    from core.plugin import registry
+    from core.plugin.manager import PluginComponents, PluginManager
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def terminate(self):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(StubProvider.models[ModelType.LLM], "terminate", terminate)
+    components = PluginComponents()
+    components.register_provider("stub", {"class": StubProvider})
+    monkeypatch.setitem(registry._plugin_components, "cleanup-race", components)
+    plugins = object.__new__(PluginManager)
+    plugins.ctx = SimpleNamespace(provider_mgr=manager)
+    client = manager.get_model_client("provider", "model", "llm")
+    await client.chat()
+    cleanup = asyncio.create_task(plugins.unregister_plugin_provider("cleanup-race", "stub"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        manager.set_provider("provider", manager.kira_config["providers"]["provider"])
+        assert manager.get_provider("provider") is None
+    finally:
+        release.set()
+        removed = await asyncio.wait_for(cleanup, timeout=2)
+    assert removed is True
+    assert manager.get_provider("provider") is None
+    assert manager.get_provider_class("stub") is None
+    with pytest.raises(ProviderAPIError, match="no longer available"):
+        await client.chat()
