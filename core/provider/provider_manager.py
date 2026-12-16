@@ -953,7 +953,11 @@ class ProviderManager:
                 )
             else:
                 for model in models:
-                    if model.id == model_name and model.metadata != ModelMetadata():
+                    if (
+                        model.id == model_name
+                        and model.model_type in (None, model_type)
+                        and model.metadata != ModelMetadata()
+                    ):
                         return model.metadata
 
         base_url = info.provider_config.get("base_url")

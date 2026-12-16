@@ -573,6 +573,38 @@ def test_model_lookup_and_edit_metadata(api, manager, monkeypatch):
     assert manager.get_model_info("provider", "model", "llm").metadata == ModelMetadata()
 
 
+@pytest.mark.parametrize(
+    "listed_type, fallback_type, expected",
+    [
+        (ModelType.TTS, None, {"limits": {"input": 100}}),
+        (None, None, {"limits": {"input": 100}}),
+        (ModelType.LLM, ModelType.TTS, {"limits": {"input": 200}}),
+        (ModelType.LLM, ModelType.LLM, {}),
+    ],
+)
+def test_manual_lookup_checks_model_type(api, monkeypatch, listed_type, fallback_type, expected):
+    from core.provider.model_sources import models_dev_client
+
+    async def list_models(self, model_type):
+        assert model_type is ModelType.TTS
+        return [RemoteModelInfo(
+            id="model", model_type=listed_type, metadata=ModelMetadata(limits=ModelLimits(input=100))
+        )]
+
+    async def enrich(models, **kwargs):
+        assert fallback_type is not None
+        return [RemoteModelInfo(
+            id="model", model_type=fallback_type, metadata=ModelMetadata(limits=ModelLimits(input=200))
+        )]
+
+    monkeypatch.setattr(StubProvider, "get_model_list", list_models)
+    monkeypatch.setattr(models_dev_client, "enrich_models", enrich)
+    result = api.get("/api/providers/provider/model-metadata",
+                     params={"model_type": "tts", "model_name": "model"})
+    assert result.status_code == 200
+    assert result.json() == expected
+
+
 def test_manual_lookup_falls_back_for_unlisted_model(api, monkeypatch):
     from core.provider.model_sources import models_dev_client
 
