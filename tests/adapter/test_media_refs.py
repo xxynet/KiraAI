@@ -335,18 +335,25 @@ async def test_provider_replies_with_unavailable_historical_image(
     async def events():
         yield event
 
-    create = AsyncMock(return_value=events() if streaming else response)
+    stream = MagicMock()
+    stream.__aiter__.side_effect = events
+    create = AsyncMock(return_value=stream if streaming else response)
     sdk = MagicMock()
     sdk.chat.completions.create = create
     sdk.messages.create = create
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
+    sdk.close = AsyncMock()
     monkeypatch.setattr(client, "_build_client", lambda: sdk)
 
-    if streaming:
-        assert "".join([chunk.delta_text async for chunk in client.chat_stream(request)]) == "reply"
-    else:
-        assert (await client.chat(request)).text_response == "reply"
+    await client.initialize()
+    try:
+        if streaming:
+            assert "".join([chunk.delta_text async for chunk in client.chat_stream(request)]) == "reply"
+            stream.__aexit__.assert_awaited_once()
+        else:
+            assert (await client.chat(request)).text_response == "reply"
+    finally:
+        await client.terminate()
+    sdk.close.assert_awaited_once()
 
     payload = create.await_args.kwargs
     assert payload["messages"][0]["content"] == [{"type": "text", "text": "[image unavailable]"}]
