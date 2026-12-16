@@ -11,6 +11,7 @@ from core.adapter.adapter_info import AdapterError
 
 # Re-export for webui.routes.plugin_store; kept as an aliased import so linters treat it as intentional.
 from core.plugin.store import PluginStoreItemResponse as PluginStoreItemResponse  # noqa: PLC0414
+from core.provider.model_info import ModelMetadata, RemoteModelInfo
 
 
 class LoginRequest(BaseModel):
@@ -130,6 +131,7 @@ class ProviderResponse(ProviderBase):
 
 
 class ModelCreateRequest(BaseModel):
+    metadata: ModelMetadata | None = None
     model_type: str
     model_name: str = Field(
         min_length=1, validation_alias=AliasChoices("model_name", "model_id")
@@ -138,6 +140,7 @@ class ModelCreateRequest(BaseModel):
 
 
 class ModelUpdateRequest(BaseModel):
+    metadata: ModelMetadata | None = None
     model_name: str | None = Field(default=None, min_length=1)
     config: dict = Field(default_factory=dict)
 
@@ -145,6 +148,7 @@ class ModelUpdateRequest(BaseModel):
 class ModelSyncRequest(BaseModel):
     """Batch sync: add and remove upstream model names."""
 
+    add_models: list[RemoteModelInfo] = Field(default_factory=list)
     add_ids: list[str] = Field(default_factory=list)
     delete_ids: list[str] = Field(default_factory=list)
     config: dict = Field(default_factory=dict)

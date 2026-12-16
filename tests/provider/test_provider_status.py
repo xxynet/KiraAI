@@ -16,11 +16,14 @@ from core.provider import (
     ImageModelClient,
     LLMModelClient,
     ModelCapabilities,
+    ModelLimits,
     ModelMetadata,
     ModelModality,
     ModelType,
     ProviderAPIError,
     ProviderManager,
+    ReasoningEffort,
+    ReasoningOptions,
     RemoteModelInfo,
     RerankModelClient,
     STTModelClient,
@@ -121,7 +124,7 @@ async def test_remote_models_delegate_to_provider(manager):
     assert StubProvider.remote_calls == 1
 
 
-def test_remote_model_public_fields_preserve_empty_strings_and_omit_internal_metadata():
+def test_remote_model_public_fields_preserve_empty_strings_and_metadata():
     model = RemoteModelInfo(
         id="example",
         name="",
@@ -129,7 +132,10 @@ def test_remote_model_public_fields_preserve_empty_strings_and_omit_internal_met
         model_type=ModelType.LLM,
         metadata=ModelMetadata(release_date="2026-01-01"),
     )
-    assert model.to_public_dict() == {"id": "example", "name": "", "description": "Demo"}
+    assert model.to_public_dict() == {
+        "id": "example", "name": "", "description": "Demo",
+        "metadata": {"release_date": "2026-01-01"},
+    }
 
 
 def test_remote_models_include_known_capabilities(api, monkeypatch):
@@ -147,10 +153,10 @@ def test_remote_models_include_known_capabilities(api, monkeypatch):
     monkeypatch.setattr(StubProvider, 'get_model_list', list_models)
     response = api.get('/api/providers/provider/remote-models')
     assert response.json()['models'] == [
-        {'id': 'a', 'capabilities': {
+        {'id': 'a', 'metadata': {'capabilities': {
             'reasoning': True, 'tool_call': False,
             'input_modalities': ['text', 'image'], 'output_modalities': ['text'],
-        }},
+        }}},
         {'id': 'b'},
     ]
 
@@ -484,3 +490,131 @@ async def test_delete_provider_preserves_session_llm_references(manager, session
     assert response.status_code == 204
     assert (await sessions.get_session('bili:dm:gone')).data['llm_model'] == 'provider:model'
     assert (await sessions.get_session('bili:dm:kept')).data['llm_model'] == 'other:m2'
+
+
+def test_sync_persists_discovered_metadata_for_runtime(api, manager, monkeypatch):
+    metadata = ModelMetadata(
+        capabilities=ModelCapabilities(
+            tool_call=False, input_modalities=(ModelModality.IMAGE,)
+        ),
+        limits=ModelLimits(context=4096, input=3000, output=1024),
+        reasoning_options=ReasoningOptions(efforts=(ReasoningEffort.HIGH,)),
+    )
+
+    async def list_models(self, model_type):
+        self.remote_calls += 1
+        return [RemoteModelInfo(id="new", metadata=metadata), RemoteModelInfo(id="other")]
+
+    monkeypatch.setattr(StubProvider, "get_model_list", list_models)
+    provider = manager.get_provider("provider")
+    models = api.get("/api/providers/provider/remote-models").json()["models"]
+    assert models[0]["metadata"] == metadata.to_dict()
+    result = api.post("/api/providers/provider/models/sync/llm", json={"add_models": models})
+    assert result.json()["added"] == 2
+    assert provider.remote_calls == 1
+    assert manager.get_provider("provider") is provider
+    saved = json.loads(config_loader.CONFIG_PATH.read_text(encoding="utf8"))
+    manager.kira_config = KiraConfig(saved)
+    entries = api.get("/api/providers/provider/models").json()["llm"]
+    model_id = next(key for key, entry in entries.items() if entry["model_name"] == "new")
+    assert entries[model_id]["metadata"] == metadata.to_dict()
+    assert all("metadata" not in entry for key, entry in entries.items() if key != model_id)
+    client = manager.get_model_client("provider", model_id, "llm")
+    assert client.model.metadata == metadata
+    assert client.model.metadata.reasoning_options.efforts[0] is ReasoningEffort.HIGH
+    assert client.model.metadata.capabilities.input_modalities[0] is ModelModality.IMAGE
+    assert "metadata" not in client.model.model_config
+
+
+def test_sync_rejects_invalid_metadata_before_deleting_models(api, manager):
+    result = api.post("/api/providers/provider/models/sync/llm", json={
+        "add_models": [{"id": "new", "metadata": {"capabilities": {"input_modalities": ["bad"]}}}],
+        "delete_ids": ["model"],
+    })
+    assert result.status_code == 422
+    assert manager.get_model_info("provider", "model", "llm") is not None
+
+
+def test_manual_metadata_survives_config_edit_but_not_rename(api, manager):
+    provider = manager.get_provider("provider")
+    response = api.post("/api/providers/provider/models", json={
+        "model_type": "llm", "model_name": "manual",
+        "metadata": {"limits": {"context": 123}, "reasoning_options": {"efforts": ["low"]}},
+    })
+    model_id = response.json()["model_id"]
+    assert manager.update_model("provider", "llm", model_id, {"timeout": 7}, "manual")
+    model = manager.get_model_info("provider", model_id)
+    assert model.metadata.limits.context == 123
+    assert model.metadata.reasoning_options.efforts == (ReasoningEffort.LOW,)
+    assert manager.update_model("provider", "llm", model_id, model_name="replacement")
+    assert manager.get_model_info("provider", model_id).metadata == ModelMetadata()
+    assert manager.delete_model("provider", "llm", model_id)
+    assert manager.get_provider("provider") is provider
+
+
+def test_model_lookup_and_edit_metadata(api, manager, monkeypatch):
+    metadata = ModelMetadata(limits=ModelLimits(context=8192))
+
+    async def list_models(self, model_type):
+        assert model_type is ModelType.LLM
+        return [RemoteModelInfo(id="model", metadata=metadata)]
+
+    monkeypatch.setattr(StubProvider, "get_model_list", list_models)
+    result = api.get("/api/providers/provider/model-metadata",
+                     params={"model_type": "llm", "model_name": " model "})
+    assert result.json() == metadata.to_dict()
+    path = "/api/providers/provider/models/llm/model"
+    data = {"capabilities": {"tool_call": False, "input_modalities": ["text", "image"]},
+            "limits": {"context": 4096}, "reasoning_options": {"toggle": True}}
+    assert api.put(path, json={"metadata": data}).is_success
+    assert manager.get_model_info("provider", "model", "llm").metadata.to_dict() == data
+    assert api.put(path, json={"metadata": {"reasoning_options": {"efforts": ["bad"]}}}).status_code == 422
+    assert api.put(path, json={"metadata": {}}).is_success
+    assert manager.get_model_info("provider", "model", "llm").metadata == ModelMetadata()
+
+
+@pytest.mark.parametrize(
+    "listed_type, fallback_type, expected",
+    [
+        (ModelType.TTS, None, {"limits": {"input": 100}}),
+        (None, None, {"limits": {"input": 100}}),
+        (ModelType.LLM, ModelType.TTS, {"limits": {"input": 200}}),
+        (ModelType.LLM, ModelType.LLM, {}),
+    ],
+)
+def test_manual_lookup_checks_model_type(api, monkeypatch, listed_type, fallback_type, expected):
+    from core.provider.model_sources import models_dev_client
+
+    async def list_models(self, model_type):
+        assert model_type is ModelType.TTS
+        return [RemoteModelInfo(
+            id="model", model_type=listed_type, metadata=ModelMetadata(limits=ModelLimits(input=100))
+        )]
+
+    async def enrich(models, **kwargs):
+        assert fallback_type is not None
+        return [RemoteModelInfo(
+            id="model", model_type=fallback_type, metadata=ModelMetadata(limits=ModelLimits(input=200))
+        )]
+
+    monkeypatch.setattr(StubProvider, "get_model_list", list_models)
+    monkeypatch.setattr(models_dev_client, "enrich_models", enrich)
+    result = api.get("/api/providers/provider/model-metadata",
+                     params={"model_type": "tts", "model_name": "model"})
+    assert result.status_code == 200
+    assert result.json() == expected
+
+
+def test_manual_lookup_falls_back_for_unlisted_model(api, monkeypatch):
+    from core.provider.model_sources import models_dev_client
+
+    async def enrich(models, **kwargs):
+        assert models == [RemoteModelInfo(id="custom/model")]
+        return [RemoteModelInfo(id="custom/model", metadata=ModelMetadata(
+            capabilities=ModelCapabilities(reasoning=True)
+        ))]
+
+    monkeypatch.setattr(models_dev_client, "enrich_models", enrich)
+    result = api.get("/api/providers/provider/model-metadata",
+                     params={"model_type": "llm", "model_name": "custom/model"})
+    assert result.json() == {"capabilities": {"reasoning": True}}

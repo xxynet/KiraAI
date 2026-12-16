@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 
 from core.config import ConfigError
 from core.logging_manager import get_logger
-from core.provider import ModelType
+from core.provider import ModelType, RemoteModelInfo
 from webui.models import (
     HealthCheckResponse,
     ModelCreateRequest,
@@ -131,6 +131,13 @@ class ProvidersRoutes(Routes):
                 methods=["POST"],
                 endpoint=self.health_check,
                 response_model=HealthCheckResponse,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/{provider_id}/model-metadata",
+                methods=["GET"],
+                endpoint=self.lookup_model_metadata,
                 tags=["providers"],
                 dependencies=[Depends(require_auth)],
             ),
@@ -471,6 +478,7 @@ class ProvidersRoutes(Routes):
             model_type=model_type,
             model_name=model_name,
             config=payload.config or {},
+            metadata=payload.metadata,
         )
         if not model_id:
             raise HTTPException(status_code=404, detail="Provider not found")
@@ -502,6 +510,7 @@ class ProvidersRoutes(Routes):
             model_id=model_id,
             model_name=payload.model_name,
             config=payload.config if "config" in payload.model_fields_set else None,
+            metadata=payload.metadata,
         )
         if not success:
             raise HTTPException(status_code=404, detail="Model not found")
@@ -552,7 +561,8 @@ class ProvidersRoutes(Routes):
             self.lifecycle.provider_manager.sync_models,
             provider_id=provider_id,
             model_type=model_type,
-            add_ids=payload.add_ids,
+            add_models=[RemoteModelInfo(id=name) for name in payload.add_ids]
+            + payload.add_models,
             delete_ids=payload.delete_ids,
             config=payload.config or {},
         )
@@ -574,6 +584,23 @@ class ProvidersRoutes(Routes):
             model_id=model_id,
         )
         return HealthCheckResponse(**result)
+
+    async def lookup_model_metadata(
+        self, provider_id: str, model_type: ModelType, model_name: str
+    ):
+        if not self.lifecycle or not self.lifecycle.provider_manager:
+            raise HTTPException(
+                status_code=500, detail="Provider manager not available"
+            )
+        if not model_name.strip():
+            raise HTTPException(status_code=422, detail="model_name must not be empty")
+        try:
+            metadata = await self.lifecycle.provider_manager.lookup_model_metadata(
+                provider_id, model_type, model_name.strip()
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        return metadata.to_dict()
 
     async def fetch_remote_models(
         self, provider_id: str, model_type: ModelType = ModelType.LLM

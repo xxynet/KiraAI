@@ -72,8 +72,8 @@
       "reasoning_effort": {
         "name": "思考深度",
         "type": "string",
-        "default": "high",
-        "options": ["high", "max"],
+        "default": "default",
+        "options": ["default", "high", "max"],
         "hint": "思考强度：high（默认）或 max（复杂 Agent 任务推荐）",
         "locales": {
           "en": {

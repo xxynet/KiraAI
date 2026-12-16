@@ -149,20 +149,46 @@ export interface ModelCapabilities {
   output_modalities?: ModelModality[]
 }
 
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'default'
+
+export interface ModelMetadata {
+  family?: string
+  canonical_model_id?: string
+  capabilities?: ModelCapabilities
+  limits?: { context?: number; input?: number; output?: number }
+  reasoning_options?: {
+    toggle?: boolean
+    efforts?: ReasoningEffort[]
+  }
+  pricing?: Partial<Record<'input' | 'output' | 'cache_read' | 'cache_write' | 'reasoning' | 'input_audio' | 'output_audio', number>>
+  release_date?: string
+  last_updated?: string
+  knowledge?: string
+  open_weights?: boolean
+  status?: 'alpha' | 'beta' | 'deprecated'
+}
+
 export interface RemoteModelInfo {
   id: string
   name?: string
   description?: string
-  capabilities?: ModelCapabilities
+  metadata?: ModelMetadata
 }
 
-export interface ModelCreateRequest {
-  model_type: string
+export interface ConfiguredModel {
   model_name: string
+  metadata?: ModelMetadata
   config: Record<string, any>
 }
 
+export type ProviderModels = Record<string, Record<string, ConfiguredModel>>
+
+export interface ModelCreateRequest extends ConfiguredModel {
+  model_type: string
+}
+
 export interface ModelUpdateRequest {
+  metadata?: ModelMetadata
   model_name?: string
   config: Record<string, any>
 }

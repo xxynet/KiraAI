@@ -15,14 +15,15 @@
     >
       <component :is="icon" class="h-4 w-4" aria-hidden="true" />
     </button>
-    <div
-      v-if="tip"
-      role="tooltip"
-      class="pointer-events-none fixed z-10 -translate-x-1/2 -translate-y-full rounded-md bg-gray-900 px-2 py-1 text-xs text-white shadow-md dark:bg-gray-100 dark:text-gray-900"
-      :style="{ left: tip.x + 'px', top: tip.y + 'px' }"
-    >
-      {{ tip.label }}
-    </div>
+    <Teleport v-if="tip" to="body">
+      <div
+        role="tooltip"
+        class="pointer-events-none fixed z-[150] w-max max-w-[min(176px,calc(100vw-1rem))] break-words -translate-x-1/2 -translate-y-full rounded-md bg-gray-900 px-2 py-1 text-xs text-white shadow-md dark:bg-gray-100 dark:text-gray-900"
+        :style="{ left: tip.x + 'px', top: tip.y + 'px' }"
+      >
+        {{ tip.label }}
+      </div>
+    </Teleport>
   </div>
 </template>
 

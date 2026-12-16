@@ -26,8 +26,9 @@ from .model_identity import (
     resolve_model_entry,
     validate_model_names,
 )
-from .model_info import ModelInfo, ModelType, RemoteModelInfo
+from .model_info import ModelInfo, ModelMetadata, ModelType, RemoteModelInfo
 from .model_migration import migrate_model_config_file, migrate_provider_models
+from .model_sources import models_dev_client
 from .provider import (
     BaseModelClient,
     BaseProvider,
@@ -409,7 +410,7 @@ class ProviderManager:
             return False
 
     def _save_provider_models(self, provider_id: str, provider_config: dict):
-        """Persist model changes before applying them to runtime clients."""
+        """Persist model changes without replacing the provider instance."""
         original = self.kira_config["providers"][provider_id]
         self.kira_config["providers"][provider_id] = provider_config
         try:
@@ -417,7 +418,6 @@ class ProviderManager:
         except Exception:
             self.kira_config["providers"][provider_id] = original
             raise
-        self.set_provider(provider_id, provider_config)
 
     def _model_defaults(self, provider_config: dict, model_type: str) -> dict:
         fields = (self.get_schema(provider_config.get("format")) or {}).get(
@@ -435,6 +435,7 @@ class ProviderManager:
         model_type: str,
         model_name: str,
         config: dict | None = None,
+        metadata: ModelMetadata | None = None,
     ):
         """Register an upstream model under a generated, immutable internal ID."""
         ModelType(model_type)
@@ -450,7 +451,10 @@ class ProviderManager:
         model_config = self._model_defaults(provider, model_type)
         model_config.update(config or {})
         models = provider["model_config"].setdefault(model_type, {})
-        models[model_id] = {"model_name": model_name, "config": model_config}
+        entry = {"model_name": model_name, "config": model_config}
+        if metadata and (data := metadata.to_dict()):
+            entry["metadata"] = data
+        models[model_id] = entry
         validate_model_names(models)
         self._save_provider_models(provider_id, provider)
         return model_id
@@ -459,10 +463,10 @@ class ProviderManager:
         """Return model entries keyed by internal ID, with API names and parameters."""
         models = {}
         for info in self.get_model_infos(provider_id):
-            models.setdefault(info.model_type.value, {})[info.model_id] = {
-                "model_name": info.model_name,
-                "config": info.model_config,
-            }
+            entry = {"model_name": info.model_name, "config": info.model_config}
+            if data := info.metadata.to_dict():
+                entry["metadata"] = data
+            models.setdefault(info.model_type.value, {})[info.model_id] = entry
         return models
 
     def _build_model_info(
@@ -477,6 +481,9 @@ class ProviderManager:
             provider_name=provider.get("name", provider_id),
             provider_config=provider.get("provider_config") or {},
             model_config=(entry.get("config") or {}) if modern else entry,
+            metadata=ModelMetadata.from_dict(entry["metadata"])
+            if modern and entry.get("metadata")
+            else ModelMetadata(),
         )
 
     def get_model_info(
@@ -513,6 +520,7 @@ class ProviderManager:
         model_id: str,
         config: dict | None = None,
         model_name: str | None = None,
+        metadata: ModelMetadata | None = None,
     ) -> bool:
         ModelType(model_type)
         original = self.kira_config.get("providers", {}).get(provider_id)
@@ -528,9 +536,16 @@ class ProviderManager:
             model_name = model_name.strip()
             if not model_name:
                 raise ValueError("model_name must not be empty")
-            entry["model_name"] = model_name
+            if model_name != entry["model_name"]:
+                entry.pop("metadata", None)
+                entry["model_name"] = model_name
         if config is not None:
             entry["config"] = copy.deepcopy(config)
+        if metadata is not None:
+            if data := metadata.to_dict():
+                entry["metadata"] = data
+            else:
+                entry.pop("metadata", None)
         validate_model_names(provider["model_config"][model_type])
         self._save_provider_models(provider_id, provider)
         return True
@@ -553,7 +568,7 @@ class ProviderManager:
         self,
         provider_id: str,
         model_type: str,
-        add_ids: list[str],
+        add_models: list[RemoteModelInfo],
         delete_ids: list[str],
         config: dict | None = None,
     ) -> dict:
@@ -565,20 +580,20 @@ class ProviderManager:
         provider = copy.deepcopy(original)
         migrate_provider_models(provider)
         models = provider["model_config"].setdefault(model_type, {})
-        names_to_add = {name.strip() for name in add_ids}
+        additions = {model.id.strip(): model.metadata for model in add_models}
         names_to_delete = {name.strip() for name in delete_ids}
-        if "" in names_to_add or names_to_add & names_to_delete:
+        if "" in additions or additions.keys() & names_to_delete:
             raise ValueError("Invalid model sync selection")
         added = removed = 0
-        for name in names_to_add:
+        for name, metadata in additions.items():
             if any(entry["model_name"] == name for entry in models.values()):
                 continue
             model_config = self._model_defaults(provider, model_type)
             model_config.update(config or {})
-            models[generate_model_id(provider)] = {
-                "model_name": name,
-                "config": model_config,
-            }
+            entry = {"model_name": name, "config": model_config}
+            if data := metadata.to_dict():
+                entry["metadata"] = data
+            models[generate_model_id(provider)] = entry
             added += 1
         for model_id, entry in list(models.items()):
             if entry["model_name"] in names_to_delete:
@@ -922,6 +937,40 @@ class ProviderManager:
     def get_all_providers(self) -> dict[str, BaseProvider]:
         """获取所有 providers"""
         return self._providers.copy()
+
+    async def lookup_model_metadata(
+        self, provider_id: str, model_type: ModelType, model_name: str
+    ) -> ModelMetadata:
+        info = self.get_provider_info(provider_id)
+        if not info:
+            raise ValueError(f"Provider {provider_id} not found")
+        if self.get_provider(provider_id):
+            try:
+                models = await self.fetch_remote_models(provider_id, model_type)
+            except Exception:
+                logger.warning(
+                    "Falling back to models.dev for %s", model_name, exc_info=True
+                )
+            else:
+                for model in models:
+                    if (
+                        model.id == model_name
+                        and model.model_type in (None, model_type)
+                        and model.metadata != ModelMetadata()
+                    ):
+                        return model.metadata
+
+        base_url = info.provider_config.get("base_url")
+        (model,) = await models_dev_client.enrich_models(
+            [RemoteModelInfo(id=model_name)],
+            base_url=base_url,
+            provider_id=None if base_url else info.provider_type,
+        )
+        return (
+            model.metadata
+            if model.model_type in (None, model_type)
+            else ModelMetadata()
+        )
 
     async def fetch_remote_models(
         self, provider_id: str, model_type: ModelType = ModelType.LLM
