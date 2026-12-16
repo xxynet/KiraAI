@@ -277,7 +277,20 @@ class ProviderManager:
         return provider
 
     def _guard_model_call(self, key, client: BaseModelClient, method, name: str):
-        async def ensure_ready(args, kwargs):
+        async def prepare_call(args, kwargs):
+            if isinstance(client, LLMModelClient) and name in {"chat", "chat_stream"}:
+                request = args[0] if args else kwargs.get("request")
+                if isinstance(request, LLMRequest):
+                    # Keep persistent references in the caller's request and history.
+                    prepared = copy.copy(request)
+                    prepared.messages = [
+                        OpenAIMessage(**message)
+                        for message in await resolve_media_references(request.messages)
+                    ]
+                    if args:
+                        args = (prepared, *args[1:])
+                    else:
+                        kwargs = {**kwargs, "request": prepared}
             while True:
                 async with client._lifecycle_lock:
                     if self._model_clients.get(key) is not client:
@@ -301,26 +314,13 @@ class ProviderManager:
                         # Availability may have changed while initialization was pending.
                         continue
                 await asyncio.shield(closing)
-            if isinstance(client, LLMModelClient) and name in {"chat", "chat_stream"}:
-                request = args[0] if args else kwargs.get("request")
-                if isinstance(request, LLMRequest):
-                    # Keep persistent references in the caller's request and history.
-                    prepared = copy.copy(request)
-                    prepared.messages = [
-                        OpenAIMessage(**message)
-                        for message in await resolve_media_references(request.messages)
-                    ]
-                    if args:
-                        args = (prepared, *args[1:])
-                    else:
-                        kwargs = {**kwargs, "request": prepared}
             return args, kwargs
 
         if inspect.isasyncgenfunction(method):
 
             @wraps(method)
             async def guarded_stream(*args, **kwargs):
-                args, kwargs = await ensure_ready(args, kwargs)
+                args, kwargs = await prepare_call(args, kwargs)
                 async with aclosing(method(*args, **kwargs)) as stream:
                     async for chunk in stream:
                         yield chunk
@@ -329,7 +329,7 @@ class ProviderManager:
 
         @wraps(method)
         async def guarded_call(*args, **kwargs):
-            args, kwargs = await ensure_ready(args, kwargs)
+            args, kwargs = await prepare_call(args, kwargs)
             return await method(*args, **kwargs)
 
         return guarded_call
