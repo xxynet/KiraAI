@@ -64,6 +64,8 @@ export default {
     status_interrupted: "Interrupted",
 
     conversations: "Conversations",
+    search: "Search conversations",
+    no_matches: "No matching conversations",
     new: "New Agent conversation",
     im_title: "Instant messaging",
     im_hint: "Chat with the main session",
@@ -111,6 +113,7 @@ export default {
     stop: "Stop generating",
   },
   common: {
+    clear_search: 'Clear search',
     code_plain_text: 'text',
     cancel: 'Cancel',
     close: 'Close',
@@ -1341,7 +1344,6 @@ export default {
     new_coming_soon: 'New Session — coming soon',
   },
   logs: {
-    clear_search: 'Clear search',
     filter: 'Filter',
     search_placeholder: 'Search logs…',
     no_matches: 'No matching logs',

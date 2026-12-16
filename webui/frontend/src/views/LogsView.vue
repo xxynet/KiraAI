@@ -60,26 +60,7 @@
           <IconFilter class="w-5 h-5 mr-2" />
           <span>{{ $t('logs.filter') }}</span>
         </UiButton>
-        <div class="relative flex-1 min-w-0">
-          <UiInput
-            ref="searchInputRef"
-            v-model="searchQuery"
-            type="search"
-            class="log-search-input w-full rounded-lg pl-3 pr-10 py-2"
-            :placeholder="$t('logs.search_placeholder')"
-            :aria-label="$t('logs.search_placeholder')"
-          />
-          <button
-            v-if="searchQuery"
-            type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-theme-faint text-theme-faint-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-            :aria-label="$t('logs.clear_search')"
-            :title="$t('logs.clear_search')"
-            @click="clearSearch"
-          >
-            <IconClose class="w-5 h-5" />
-          </button>
-        </div>
+        <UiSearchInput v-model="searchQuery" class="flex-1" :show-icon="false" :placeholder="$t('logs.search_placeholder')" />
       </div>
 
 
@@ -209,9 +190,9 @@ import { useSSE } from '@/composables/useSSE'
 import { getLogHistory, installPackages } from '@/api/logs'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
-import UiInput from '@/components/ui/UiInput.vue'
+import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import { notify } from '@/composables/useNotification'
-import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconClose } from '@/components/icons'
+import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -239,7 +220,6 @@ const MAX_BUFFER_SIZE = 500
 const displayLimit = ref(100)
 const limitOptions = computed(() => [100, 200, 500].map(value => ({ value, label: t('logs.line_count', { count: value }) })))
 const searchQuery = ref('')
-const searchInputRef = ref<InstanceType<typeof UiInput> | null>(null)
 const searchTerm = computed(() => searchQuery.value.trim().toLowerCase())
 const showFilterPanel = ref(false)
 const clearConfirmRef = ref<InstanceType<typeof ConfirmModal> | null>(null)
@@ -295,11 +275,6 @@ watch(displayLimit, (limit) => {
 watch(searchQuery, () => {
   if (!isHeld.value) scrollToBottom()
 })
-
-function clearSearch() {
-  searchQuery.value = ''
-  searchInputRef.value?.focus()
-}
 
 function logParts(log: LogRow) {
   return [

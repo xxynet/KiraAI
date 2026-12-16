@@ -64,6 +64,8 @@ export default {
     status_interrupted: "执行已中断",
 
     conversations: "会话",
+    search: "搜索会话",
+    no_matches: "未找到匹配的会话",
     new: "新建 Agent 会话",
     im_title: "即时通讯",
     im_hint: "与主会话聊天",
@@ -111,6 +113,7 @@ export default {
     stop: "停止生成",
   },
   common: {
+    clear_search: '清除搜索',
     code_plain_text: '纯文本',
     cancel: '取消',
     close: '关闭',
@@ -1341,7 +1344,6 @@ export default {
     new_coming_soon: '新建会话——即将推出',
   },
   logs: {
-    clear_search: '清除搜索',
     filter: '筛选',
     search_placeholder: '搜索日志…',
     no_matches: '没有匹配的日志',
