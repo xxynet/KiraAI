@@ -335,7 +335,18 @@ async def test_agent_attachments_reach_model_restore_and_scope_media(
         monkeypatch.setattr(module, "get_data_path", lambda: tmp_path)
     routes, manager, _, scope, preset, model = web_agents
     requests = []
-    provider = OpenAICompatibleLLMClient(model.model)
+    from core.provider import ModelType, ProviderManager
+
+    providers = object.__new__(ProviderManager)
+    providers.kira_config = {"providers": {}}
+    providers._providers = {}
+    monkeypatch.setattr(providers, "_require_provider_available", lambda _: SimpleNamespace(
+        models={ModelType.LLM: OpenAICompatibleLLMClient},
+    ))
+    monkeypatch.setattr(providers, "get_model_info", lambda *args: model.model)
+    manager.provider_manager.get_default_llm = lambda: providers.get_model_client(
+        model.model.provider_id, model.model.model_id, ModelType.LLM,
+    )
     sdk = MagicMock()
 
     async def events():
@@ -353,88 +364,92 @@ async def test_agent_attachments_reach_model_restore_and_scope_media(
         return response
 
     sdk.chat.completions.create = AsyncMock(side_effect=create)
-    provider.client = sdk
-    model.chat_stream = provider.chat_stream
-    buffer = io.BytesIO()
-    Image.new("RGB", (2, 2), "red").save(buffer, format="PNG")
-    image = buffer.getvalue()
-    routes.app.dependency_overrides[require_auth] = lambda: "admin"
-    async with AsyncClient(
-        transport=ASGITransport(routes.app), base_url="http://test"
-    ) as client:
-        info = (
-            await client.post(
-                "/api/webchat/agents",
-                json={"title": "Files", "preset_id": preset["id"]},
+    sdk.close = AsyncMock()
+    monkeypatch.setattr(OpenAICompatibleLLMClient, "_build_client", lambda self: sdk)
+    try:
+        buffer = io.BytesIO()
+        Image.new("RGB", (2, 2), "red").save(buffer, format="PNG")
+        image = buffer.getvalue()
+        routes.app.dependency_overrides[require_auth] = lambda: "admin"
+        async with AsyncClient(
+            transport=ASGITransport(routes.app), base_url="http://test"
+        ) as client:
+            info = (
+                await client.post(
+                    "/api/webchat/agents",
+                    json={"title": "Files", "preset_id": preset["id"]},
+                )
+            ).json()
+            identity = info["id"]
+            upload = await client.post(
+                f"/api/webchat/agents/{identity}/messages/upload",
+                data={
+                    "text": "Read these" if with_text else "",
+                    "kinds": ["image", "file"],
+                },
+                files=[
+                    ("files", ("sample.png", image, "image/png")),
+                    ("files", ("notes.txt", b"actual file contents", "text/plain")),
+                ],
             )
-        ).json()
-        identity = info["id"]
-        upload = await client.post(
-            f"/api/webchat/agents/{identity}/messages/upload",
-            data={
-                "text": "Read these" if with_text else "",
-                "kinds": ["image", "file"],
-            },
-            files=[
-                ("files", ("sample.png", image, "image/png")),
-                ("files", ("notes.txt", b"actual file contents", "text/plain")),
-            ],
-        )
-        assert upload.status_code == 200, upload.text
-        assert (await manager.wait(identity, timeout=2))["status"] == "done"
-        content = next(
-            message["content"] for message in requests[0] if message["role"] == "user"
-        )
-        image_url = next(
-            part for part in content if part["type"] == "image_url"
-        )["image_url"]["url"]
-        assert image_url == "data:image/png;base64," + base64.b64encode(image).decode()
-        image_text = next(
-            part["text"] for part in content
-            if part["type"] == "text" and part["text"].startswith("[Image,")
-        )
-        image_path = f"data/workspaces/webchat_dm_admin/attachments/{identity}/sample.png"
-        assert image_text == f"[Image, file_path: {image_path}]"
-        assert (tmp_path / image_path.removeprefix("data/")).read_bytes() == image
-        file_text = next(
-            part["text"]
-            for part in content
-            if part["type"] == "text" and part["text"].startswith("[File name:")
-        )
-        cached_path = file_text.split("file_path: ")[1][:-1]
-        assert cached_path == f"data/workspaces/webchat_dm_admin/attachments/{identity}/notes.txt"
-        assert (
-            tmp_path / cached_path.removeprefix("data/")
-        ).read_bytes() == b"actual file contents"
-        snapshot = (await client.get(f"/api/webchat/agents/{identity}")).json()
-        message = snapshot["messages"][0]
-        assert message["_extra"]["display_text"] == ("Read these" if with_text else "")
-        assert [item["type"] for item in message["_extra"]["attachments"]] == [
-            "image",
-            "file",
-        ]
-        message_id = message["_extra"]["llm_message_id"]
-        base = f"/api/webchat/agents/{identity}/messages/{message_id}/media"
-        assert (await client.get(base, params={"element_path": "0"})).content == image
-        assert (
-            await client.get(base, params={"element_path": "1"})
-        ).content == b"actual file contents"
-        assert (await client.get(base, params={"element_path": "2"})).status_code == 404
-        assert (
-            await client.get(base, params={"element_path": "../0"})
-        ).status_code == 400
-        other = await manager.spawn(None, permission_session=scope)
-        assert (
-            await client.get(
-                base.replace(identity, other["id"]), params={"element_path": "0"}
+            assert upload.status_code == 200, upload.text
+            assert (await manager.wait(identity, timeout=2))["status"] == "done"
+            content = next(
+                message["content"] for message in requests[0] if message["role"] == "user"
             )
-        ).status_code == 404
-        manager._agents.clear()
-        assert (await client.get(f"/api/webchat/agents/{identity}")).json() == snapshot
-        assert (
-            await client.get(base, params={"element_path": "1"})
-        ).content == b"actual file contents"
-    manager.event_bus.publish.assert_not_awaited()
+            image_url = next(
+                part for part in content if part["type"] == "image_url"
+            )["image_url"]["url"]
+            assert image_url == "data:image/png;base64," + base64.b64encode(image).decode()
+            image_text = next(
+                part["text"] for part in content
+                if part["type"] == "text" and part["text"].startswith("[Image,")
+            )
+            image_path = f"data/workspaces/webchat_dm_admin/attachments/{identity}/sample.png"
+            assert image_text == f"[Image, file_path: {image_path}]"
+            assert (tmp_path / image_path.removeprefix("data/")).read_bytes() == image
+            file_text = next(
+                part["text"]
+                for part in content
+                if part["type"] == "text" and part["text"].startswith("[File name:")
+            )
+            cached_path = file_text.split("file_path: ")[1][:-1]
+            assert cached_path == f"data/workspaces/webchat_dm_admin/attachments/{identity}/notes.txt"
+            assert (
+                tmp_path / cached_path.removeprefix("data/")
+            ).read_bytes() == b"actual file contents"
+            snapshot = (await client.get(f"/api/webchat/agents/{identity}")).json()
+            message = snapshot["messages"][0]
+            assert message["_extra"]["display_text"] == ("Read these" if with_text else "")
+            assert [item["type"] for item in message["_extra"]["attachments"]] == [
+                "image",
+                "file",
+            ]
+            message_id = message["_extra"]["llm_message_id"]
+            base = f"/api/webchat/agents/{identity}/messages/{message_id}/media"
+            assert (await client.get(base, params={"element_path": "0"})).content == image
+            assert (
+                await client.get(base, params={"element_path": "1"})
+            ).content == b"actual file contents"
+            assert (await client.get(base, params={"element_path": "2"})).status_code == 404
+            assert (
+                await client.get(base, params={"element_path": "../0"})
+            ).status_code == 400
+            other = await manager.spawn(None, permission_session=scope)
+            assert (
+                await client.get(
+                    base.replace(identity, other["id"]), params={"element_path": "0"}
+                )
+            ).status_code == 404
+            manager._agents.clear()
+            assert (await client.get(f"/api/webchat/agents/{identity}")).json() == snapshot
+            assert (
+                await client.get(base, params={"element_path": "1"})
+            ).content == b"actual file contents"
+        manager.event_bus.publish.assert_not_awaited()
+    finally:
+        await providers.terminate()
+    sdk.close.assert_awaited_once()
 
 
 @pytest.mark.anyio
