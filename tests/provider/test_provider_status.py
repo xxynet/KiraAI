@@ -855,3 +855,55 @@ async def test_plugin_provider_cannot_be_recreated_during_cleanup(manager, monke
     assert manager.get_provider_class("stub") is None
     with pytest.raises(ProviderAPIError, match="no longer available"):
         await client.chat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("keyword_request", [False, True])
+async def test_managed_llm_resolves_media_before_custom_client(
+    manager, monkeypatch, tmp_path, streaming, keyword_request,
+):
+    from copy import deepcopy
+
+    from core.chat.message_elements import Image
+    from core.provider import LLMRequest
+    from core.utils import media_refs
+    from tests.image_samples import PNG_DATA_URL
+
+    monkeypatch.setattr(media_refs, "get_data_path", lambda: tmp_path)
+    reference = await media_refs.store_session_media(Image(PNG_DATA_URL), "session", "message")
+    request = LLMRequest(messages=[{
+        "role": "user", "content": [reference], "_extra": {"internal": True},
+    }])
+    original = deepcopy(request)
+    received = []
+
+    async def chat(self, request, **kwargs):
+        received.append(request)
+        return "reply"
+
+    async def chat_stream(self, request, **kwargs):
+        received.append(request)
+        yield "reply"
+
+    client_type = StubProvider.models[ModelType.LLM]
+    monkeypatch.setattr(client_type, "chat", chat)
+    monkeypatch.setattr(client_type, "chat_stream", chat_stream)
+    client = manager.get_model_client("provider", "model", ModelType.LLM)
+    args = () if keyword_request else (request,)
+    kwargs = {"request": request} if keyword_request else {}
+    try:
+        if streaming:
+            assert [chunk async for chunk in client.chat_stream(*args, **kwargs)] == ["reply"]
+        else:
+            assert await client.chat(*args, **kwargs) == "reply"
+        prepared, = received
+        assert prepared is not request
+        assert prepared.messages[0].content == [{
+            "type": "image_url", "image_url": {"url": PNG_DATA_URL, "detail": "high"},
+        }]
+        assert prepared.messages[0].extra == {}
+        assert request.messages == original.messages
+        assert prepared.tool_set is request.tool_set
+    finally:
+        await manager.terminate()

@@ -344,7 +344,16 @@ async def test_provider_replies_with_unavailable_historical_image(
     sdk.close = AsyncMock()
     monkeypatch.setattr(client, "_build_client", lambda: sdk)
 
-    await client.initialize()
+    from core.provider import ProviderManager
+
+    manager = object.__new__(ProviderManager)
+    manager.kira_config = {"providers": {}}
+    manager._providers = {}
+    key = ("test", ModelType.LLM, "test")
+    manager._model_clients[key] = client
+    monkeypatch.setattr(manager, "_require_provider_available", lambda _: None)
+    for name in ("chat", "chat_stream"):
+        setattr(client, name, manager._guard_model_call(key, client, getattr(client, name), name))
     try:
         if streaming:
             assert "".join([chunk.delta_text async for chunk in client.chat_stream(request)]) == "reply"
@@ -352,7 +361,7 @@ async def test_provider_replies_with_unavailable_historical_image(
         else:
             assert (await client.chat(request)).text_response == "reply"
     finally:
-        await client.terminate()
+        await manager.terminate()
     sdk.close.assert_awaited_once()
 
     payload = create.await_args.kwargs

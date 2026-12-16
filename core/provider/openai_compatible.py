@@ -25,7 +25,6 @@ from core.provider.token_usage import (
     TokenUsage,
     extract_openai_usage,
 )
-from core.utils.media_refs import resolve_media_references
 
 DEFAULT_USER_AGENT = f"kira-ai/{VERSION.removeprefix('v')}"
 
@@ -105,10 +104,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         return kwargs
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
-        messages = await resolve_media_references(request.messages)
-        request_kwargs = self._build_request_kwargs(
-            request, messages=messages, **kwargs
-        )
+        request_kwargs = self._build_request_kwargs(request, **kwargs)
         start_time = time.perf_counter()
         # APIStatusError: HTTP errors, e.g. unsupported function calling,
         # invalid API keys (401), or missing permissions (403).
@@ -151,10 +147,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
     async def chat_stream(
         self, request: LLMRequest, **kwargs
     ) -> AsyncGenerator[LLMStreamChunk, None]:
-        messages = await resolve_media_references(request.messages)
-        request_kwargs = self._build_request_kwargs(
-            request, messages=messages, stream=True, **kwargs
-        )
+        request_kwargs = self._build_request_kwargs(request, stream=True, **kwargs)
         request_kwargs.setdefault("stream_options", {"include_usage": True})
 
         # APIStatusError: HTTP errors, e.g. unsupported function calling,
