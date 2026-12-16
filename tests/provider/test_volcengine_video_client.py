@@ -41,7 +41,7 @@ def test_volcengine_video_schema_and_resolve_timeout():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("cfg", "succeed_after", "expect_timeout"), [({}, 45.0, False), ({"timeout": 5}, 10.0, True)])
-async def test_volcengine_video_polling_respects_timeout(monkeypatch, cfg, succeed_after, expect_timeout):
+async def test_volcengine_video_polling_respects_timeout(start_client, monkeypatch, cfg, succeed_after, expect_timeout):
     now, slept, client_timeouts, real_client = 0.0, [], [], httpx.AsyncClient
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -64,17 +64,18 @@ async def test_volcengine_video_polling_respects_timeout(monkeypatch, cfg, succe
     monkeypatch.setattr(volc_mod.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(volc_mod.httpx, "AsyncClient", make_client)
 
+    client = await start_client(_client(cfg))
     if expect_timeout:
         with pytest.raises(TimeoutError, match="timed out after 5.0s"):
-            await _client(cfg).generate_video("prompt")
+            await client.generate_video("prompt")
         assert sum(slept) == 5.0 and client_timeouts == [5.0]
     else:
-        assert (await _client(cfg).generate_video("prompt")).file == "https://v.test/a.mp4"
+        assert (await client.generate_video("prompt")).file == "https://v.test/a.mp4"
         assert now >= 45.0 and client_timeouts == [30.0]
 
 
 @pytest.mark.asyncio
-async def test_volcengine_video_polling_bounds_slow_get_by_remaining_deadline(monkeypatch):
+async def test_volcengine_video_polling_bounds_slow_get_by_remaining_deadline(start_client, monkeypatch):
     now, real_client = 0.0, httpx.AsyncClient
     wait_timeouts: list[float] = []
 
@@ -93,6 +94,32 @@ async def test_volcengine_video_polling_bounds_slow_get_by_remaining_deadline(mo
     monkeypatch.setattr(volc_mod.asyncio, "wait_for", fake_wait_for)
     monkeypatch.setattr(volc_mod.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
 
+    client = await start_client(_client({"timeout": 5}))
     with pytest.raises(TimeoutError, match="timed out after 5.0s"):
-        await _client({"timeout": 5}).generate_video("prompt")
+        await client.generate_video("prompt")
     assert wait_timeouts == [5.0]
+
+
+@pytest.mark.asyncio
+async def test_video_timeout_override_is_confined_to_one_call(start_client, monkeypatch):
+    timeouts = []
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        timeouts.append(request.extensions["timeout"]["read"])
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "task"})
+        return httpx.Response(200, json={
+            "status": "succeeded", "content": {"video_url": "https://v.test/a.mp4"},
+        })
+
+    monkeypatch.setattr(
+        volc_mod.httpx, "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    client = await start_client(_client({"timeout": 15}))
+    transport = client.client
+    await client.generate_video("first", timeout=3)
+    await client.generate_video("second")
+    assert client.client is transport
+    assert timeouts == [3, 3, 15, 15]

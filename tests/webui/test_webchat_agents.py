@@ -337,8 +337,6 @@ async def test_agent_attachments_reach_model_restore_and_scope_media(
     requests = []
     provider = OpenAICompatibleLLMClient(model.model)
     sdk = MagicMock()
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
 
     async def events():
         yield SimpleNamespace(
@@ -350,10 +348,12 @@ async def test_agent_attachments_reach_model_restore_and_scope_media(
 
     async def create(**payload):
         requests.append(payload["messages"])
-        return events()
+        response = MagicMock()
+        response.__aiter__.side_effect = events
+        return response
 
     sdk.chat.completions.create = AsyncMock(side_effect=create)
-    monkeypatch.setattr(provider, "_build_client", lambda: sdk)
+    provider.client = sdk
     model.chat_stream = provider.chat_stream
     buffer = io.BytesIO()
     Image.new("RGB", (2, 2), "red").save(buffer, format="PNG")

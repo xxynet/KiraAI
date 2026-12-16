@@ -543,6 +543,7 @@ class PluginManager:
         if metadata is None:
             return False
         self.ctx.provider_mgr.remove_provider_instances_by_format(provider_format)
+        await self.ctx.provider_mgr.wait_for_client_cleanup()
         removed = self.ctx.provider_mgr.unregister_provider_type(
             provider_format, metadata["class"]
         )

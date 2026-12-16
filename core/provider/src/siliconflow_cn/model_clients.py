@@ -34,6 +34,15 @@ class SiliconflowLLMClient(OpenAICompatibleLLMClient):
 class SiliconflowImageClient(ImageModelClient):
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(timeout=30)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
 
     async def text_to_image(self, prompt) -> Image:
         url = "https://api.siliconflow.cn/v1/images/generations"
@@ -52,9 +61,8 @@ class SiliconflowImageClient(ImageModelClient):
             "Content-Type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
+        response = await self.client.post(url, json=payload, headers=headers)
+        response.raise_for_status()
         image_url = response.json().get("images")[0].get("url")
         return Image(image=image_url)
 
@@ -64,8 +72,17 @@ class SiliconflowTTSClient(OpenAICompatibleTTSClient):
 
 
 class SiliconflowSTTClient(STTModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(timeout=30)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
 
     async def health_check(self) -> None:
         sample = BytesIO()
@@ -106,11 +123,10 @@ class SiliconflowSTTClient(STTModelClient):
             "Authorization": f"Bearer {self.model.provider_config.get('api_key', '')}"
         }
 
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                url, data=payload, files=files, headers=headers
-            )
-            response.raise_for_status()
+        response = await self.client.post(
+            url, data=payload, files=files, headers=headers
+        )
+        response.raise_for_status()
         resp_json = response.json()
         if validate_response and (
             not isinstance(resp_json, dict)
@@ -121,55 +137,71 @@ class SiliconflowSTTClient(STTModelClient):
 
 
 class SiliconflowEmbeddingClient(EmbeddingModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
+    def _build_client(self) -> AsyncOpenAI:
+        timeout_sec = (self.model.model_config or {}).get("timeout", 60)
+        return AsyncOpenAI(
+            api_key=self.model.provider_config.get("api_key", ""),
+            base_url="https://api.siliconflow.cn/v1",
+            timeout=timeout_sec,
+        )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
 
-        timeout_sec = (
-            self.model.model_config.get("timeout", 60)
-            if self.model.model_config
-            else 60
-        )
         slow_threshold = (
             self.model.model_config.get("slow_request_threshold", 5.0)
             if self.model.model_config
             else 5.0
         )
 
-        async with AsyncOpenAI(
-            api_key=self.model.provider_config.get("api_key", ""),
-            base_url="https://api.siliconflow.cn/v1",
-            timeout=timeout_sec,
-        ) as client:
-            try:
-                start_time = time.perf_counter()
-                response = await client.embeddings.create(
-                    model=self.model.model_name, input=texts
+        try:
+            start_time = time.perf_counter()
+            response = await self.client.embeddings.create(
+                model=self.model.model_name, input=texts
+            )
+            elapsed = round(time.perf_counter() - start_time, 2)
+            if elapsed > slow_threshold:
+                logger.warning(
+                    f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
                 )
-                elapsed = round(time.perf_counter() - start_time, 2)
-                if elapsed > slow_threshold:
-                    logger.warning(
-                        f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
-                    )
-                if not isinstance(getattr(response, "data", None), list):
-                    raise ProviderAPIError(
-                        f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
-                    )
-                return [item.embedding for item in response.data]
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Embedding API error: {e}")
-                return []
-            except Exception as e:
-                logger.error(f"Embedding error: {e}")
-                return []
+            if not isinstance(getattr(response, "data", None), list):
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+                )
+            return [item.embedding for item in response.data]
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Embedding API error: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"Embedding error: {e}")
+            return []
 
 
 class SiliconflowRerankClient(RerankModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(timeout=20)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
 
     async def rerank(
         self, query: str, documents: list[str], top_n: int | None = None, **kwargs
@@ -192,15 +224,14 @@ class SiliconflowRerankClient(RerankModelClient):
         if "instruction" in kwargs:
             payload["instruction"] = kwargs["instruction"]
 
-        async with httpx.AsyncClient(timeout=20) as client:
-            resp = await client.post(
-                url,
-                json=payload,
-                headers={
-                    "Authorization": f"Bearer {self.model.provider_config.get('api_key', '')}",
-                    "Content-Type": "application/json",
-                },
-            )
+        resp = await self.client.post(
+            url,
+            json=payload,
+            headers={
+                "Authorization": f"Bearer {self.model.provider_config.get('api_key', '')}",
+                "Content-Type": "application/json",
+            },
+        )
 
         resp.raise_for_status()
         data = resp.json()

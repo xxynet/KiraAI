@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import importlib.util
 import inspect
@@ -6,7 +7,7 @@ import os
 import time
 import uuid
 from contextlib import aclosing
-from functools import wraps
+from functools import cached_property, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -68,6 +69,7 @@ class ProviderManager:
     def __init__(self, db: DatabaseService, kira_config: KiraConfig):
         if not hasattr(self, "_initialized"):
             self._initialized = True
+            self._providers = {}
 
             # Load providers from src directory using Registry logic
             src_dir = os.path.join(os.path.dirname(__file__), "src")
@@ -156,14 +158,73 @@ class ProviderManager:
         """Remove runtime instances while preserving their stored configuration."""
         removed = 0
         configs = self.kira_config.get("providers", {}) or {}
-        for provider_id in list(self._providers):
+        for provider_id in list(configs):
             if (
                 isinstance(configs.get(provider_id), dict)
                 and configs[provider_id].get("format") == provider_format
             ):
-                self._providers.pop(provider_id, None)
-                removed += 1
+                removed += int(self._providers.pop(provider_id, None) is not None)
+                self.reload_model_clients(provider_id, remove=True)
         return removed
+
+    @cached_property
+    def _model_clients(self) -> dict[tuple[str, ModelType, str], BaseModelClient]:
+        return {}
+
+    @cached_property
+    def _closing_clients(self) -> set[asyncio.Task]:
+        return set()
+
+    def reload_model_clients(self, provider_id: str, *, remove: bool = False):
+        """Publish new settings synchronously and serialize shutdown with first use."""
+        provider = self.get_provider(provider_id)
+        for key, client in list(self._model_clients.items()):
+            if key[0] != provider_id:
+                continue
+            info = None if remove else self.get_model_info(provider_id, key[2], key[1])
+            if info is None or (
+                provider and provider.models.get(key[1]) is not type(client)
+            ):
+                del self._model_clients[key]
+            else:
+                changed = client.reload(copy.deepcopy(info))
+                if provider and not changed:
+                    continue
+            if not client._initialized and not client._lifecycle_lock.locked():
+                continue
+            if client._closing and not client._closing.done():
+                continue
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                asyncio.run(self._close_client(client))
+            else:
+                task = loop.create_task(self._close_client(client))
+                client._closing = task
+                self._closing_clients.add(task)
+                task.add_done_callback(self._closing_clients.discard)
+
+    async def _close_client(self, client: BaseModelClient):
+        async with client._lifecycle_lock:
+            if not client._initialized:
+                return
+            client._initialized = False
+            try:
+                await client.terminate()
+            except Exception:
+                logger.exception(
+                    "Failed to release model client %s", client.model.model_id
+                )
+
+    async def wait_for_client_cleanup(self):
+        if self._closing_clients:
+            await asyncio.gather(*map(asyncio.shield, self._closing_clients))
+
+    async def terminate(self):
+        self._providers.clear()
+        for provider_id in {key[0] for key in self._model_clients}:
+            self.reload_model_clients(provider_id, remove=True)
+        await self.wait_for_client_cleanup()
 
     def get_model_client(
         self,
@@ -181,14 +242,26 @@ class ProviderManager:
             raise ValueError(f"Unsupported model type {model_type_enum.value}")
 
         model_cls = provider.models[model_type_enum]
-        model_client = model_cls(model_info)
+        key = provider_id, model_type_enum, model_info.model_id
+        if key in self._model_clients:
+            return self._model_clients[key]
+        model_client = model_cls(copy.deepcopy(model_info))
         # Recheck at invocation time for clients retained by plugins or agent loops.
         for name, method in inspect.getmembers(model_client, callable):
-            if not name.startswith("_") and (
-                inspect.iscoroutinefunction(method)
-                or inspect.isasyncgenfunction(method)
+            if (
+                name not in {"initialize", "terminate", "reload"}
+                and not name.startswith("_")
+                and (
+                    inspect.iscoroutinefunction(method)
+                    or inspect.isasyncgenfunction(method)
+                )
             ):
-                setattr(model_client, name, self._guard_model_call(provider_id, method))
+                setattr(
+                    model_client,
+                    name,
+                    self._guard_model_call(key, model_client, method),
+                )
+        self._model_clients[key] = model_client
         return model_client
 
     def _require_provider_available(self, provider_id: str) -> BaseProvider:
@@ -200,12 +273,37 @@ class ProviderManager:
             raise ValueError(f"Provider {provider_id} is not available")
         return provider
 
-    def _guard_model_call(self, provider_id: str, method):
+    def _guard_model_call(self, key, client: BaseModelClient, method):
+        async def ensure_ready():
+            while True:
+                async with client._lifecycle_lock:
+                    if self._model_clients.get(key) is not client:
+                        raise ProviderAPIError("Model client is no longer available")
+                    self._require_provider_available(key[0])
+                    closing = client._closing
+                    if not closing or closing.done():
+                        if client._initialized:
+                            return
+                        try:
+                            await client.initialize()
+                        except BaseException:
+                            try:
+                                await client.terminate()
+                            except Exception:
+                                logger.exception(
+                                    "Failed to clean up incomplete client initialization"
+                                )
+                            raise
+                        client._initialized = True
+                        # Availability may have changed while initialization was pending.
+                        continue
+                await asyncio.shield(closing)
+
         if inspect.isasyncgenfunction(method):
 
             @wraps(method)
             async def guarded_stream(*args, **kwargs):
-                self._require_provider_available(provider_id)
+                await ensure_ready()
                 async with aclosing(method(*args, **kwargs)) as stream:
                     async for chunk in stream:
                         yield chunk
@@ -214,7 +312,7 @@ class ProviderManager:
 
         @wraps(method)
         async def guarded_call(*args, **kwargs):
-            self._require_provider_available(provider_id)
+            await ensure_ready()
             return await method(*args, **kwargs)
 
         return guarded_call
@@ -418,6 +516,7 @@ class ProviderManager:
         except Exception:
             self.kira_config["providers"][provider_id] = original
             raise
+        self.reload_model_clients(provider_id)
 
     def _model_defaults(self, provider_config: dict, model_type: str) -> dict:
         fields = (self.get_schema(provider_config.get("format")) or {}).get(
@@ -902,6 +1001,7 @@ class ProviderManager:
     def set_provider(self, provider_id: str, provider: dict):
         if provider.get("status", "active") != "active":
             self._providers.pop(provider_id, None)
+            self.reload_model_clients(provider_id)
             return
         provider.get("type")
         provider_format = provider.get("format")
@@ -926,6 +1026,9 @@ class ProviderManager:
 
         if provider_inst:
             self._providers[provider_id] = provider_inst
+        else:
+            self._providers.pop(provider_id, None)
+        self.reload_model_clients(provider_id)
 
     def get_provider(self, provider_id: str) -> BaseProvider | None:
         """获取指定的 provider"""

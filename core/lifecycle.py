@@ -490,6 +490,9 @@ class KiraLifecycle:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
 
+        if self.provider_manager:
+            await self.provider_manager.terminate()
+
         # dispose database manager
         if self.db_manager:
             await self.db_manager.dispose()

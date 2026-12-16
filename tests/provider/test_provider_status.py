@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -618,3 +619,205 @@ def test_manual_lookup_falls_back_for_unlisted_model(api, monkeypatch):
     result = api.get("/api/providers/provider/model-metadata",
                      params={"model_type": "llm", "model_name": "custom/model"})
     assert result.json() == {"capabilities": {"reasoning": True}}
+
+
+@pytest.mark.anyio
+async def test_lazy_client_concurrent_use_and_reload(manager, monkeypatch):
+    events = []
+
+    async def initialize(self):
+        events.append("init")
+        await asyncio.sleep(0)
+
+    async def terminate(self):
+        events.append("close")
+
+    cls = StubProvider.models[ModelType.LLM]
+    monkeypatch.setattr(cls, "initialize", initialize)
+    monkeypatch.setattr(cls, "terminate", terminate)
+    client = manager.get_model_client("provider", "model", "llm")
+    model_id = client.model.model_id
+    assert manager.get_model_client("provider", model_id) is client
+    stream = client.chat_stream()
+    assert events == []
+    assert await asyncio.gather(client.chat(), anext(stream)) == ["result", "chunk"]
+    await stream.aclose()
+    assert events == ["init"]
+
+    metadata = ModelMetadata(limits=ModelLimits(context=4096))
+    manager.update_model("provider", "llm", model_id, metadata=metadata)
+    assert client.model.metadata == metadata
+    await client.chat()
+    assert events == ["init"]
+
+    manager.update_model("provider", "llm", model_id, config={"reasoning_effort": "high"})
+    assert client.model.model_config["reasoning_effort"] == "high"
+    await manager.wait_for_client_cleanup()
+    assert events == ["init", "close"]
+    assert manager.get_model_client("provider", model_id) is client
+    await client.chat()
+    assert events == ["init", "close", "init"]
+    disable(manager)
+    await manager.wait_for_client_cleanup()
+    assert events[-1] == "close"
+    config = manager.kira_config["providers"]["provider"]
+    config["status"] = "active"
+    manager.set_provider("provider", config)
+    assert manager.get_model_client("provider", model_id) is client
+    await client.chat()
+    await manager.terminate()
+    assert events == ["init", "close"] * 3
+    with pytest.raises(ProviderAPIError):
+        await client.chat()
+
+
+@pytest.mark.anyio
+async def test_managed_openai_reuses_transport_and_refreshes_key(manager, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from core.provider import LLMRequest
+    from core.provider.openai_compatible import OpenAICompatibleLLMClient
+
+    transports = []
+
+    def build(self):
+        sdk = MagicMock()
+        sdk.close = AsyncMock()
+        sdk.chat.completions.create = AsyncMock(return_value=SimpleNamespace(choices=[]))
+        transports.append((self.model.provider_config.get("api_key"), sdk))
+        return sdk
+
+    monkeypatch.setitem(StubProvider.models, ModelType.LLM, OpenAICompatibleLLMClient)
+    monkeypatch.setattr(OpenAICompatibleLLMClient, "_build_client", build)
+    client = manager.get_model_client("provider", "model", "llm")
+    assert not transports
+    for _ in range(2):
+        await client.chat(LLMRequest())
+    assert len(transports) == 1
+    response = MagicMock()
+    response.close = AsyncMock()
+    response.__aexit__.side_effect = response.close
+    transports[0][1].chat.completions.create.return_value = response
+    assert [chunk async for chunk in client.chat_stream(LLMRequest())] == []
+    response.__aexit__.assert_awaited_once()
+    transports[0][1].close.assert_not_awaited()
+    config = manager.kira_config["providers"]["provider"]
+    config["provider_config"]["api_key"] = "new"
+    manager.set_provider("provider", config)
+    await client.chat(LLMRequest())
+    assert [key for key, _ in transports] == [None, "new"]
+    transports[0][1].close.assert_awaited_once()
+    manager.delete_model("provider", "llm", client.model.model_id)
+    await manager.wait_for_client_cleanup()
+    transports[1][1].close.assert_awaited_once()
+    with pytest.raises(ProviderAPIError, match="no longer available"):
+        await client.chat(LLMRequest())
+
+
+@pytest.mark.anyio
+async def test_unload_plugin_invalidates_even_disabled_clients(manager):
+    client = manager.get_model_client("provider", "model", "llm")
+    await client.chat()
+    disable(manager)
+    manager.remove_provider_instances_by_format("stub")
+    config = manager.kira_config["providers"]["provider"]
+    config["status"] = "active"
+    manager.set_provider("provider", config)
+    assert manager.get_model_client("provider", "model", "llm") is not client
+    with pytest.raises(ProviderAPIError, match="no longer available"):
+        await client.chat()
+    await manager.terminate()
+
+
+@pytest.mark.anyio
+async def test_failed_model_save_keeps_cached_client(manager, monkeypatch):
+    client = manager.get_model_client("provider", "model", "llm")
+    await client.chat()
+    original = client.model
+
+    def fail_save(self, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(KiraConfig, "save_config", fail_save)
+    with pytest.raises(OSError, match="disk full"):
+        manager.update_model("provider", "llm", original.model_id, model_name="changed")
+    assert client.model is original
+    assert await client.chat() == "result"
+    await manager.terminate()
+
+
+@pytest.mark.anyio
+async def test_sync_removal_during_initialization_cannot_revive_client(manager, monkeypatch):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def initialize(self):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(StubProvider.models[ModelType.LLM], "initialize", initialize)
+    client = manager.get_model_client("provider", "model", "llm")
+    pending = asyncio.create_task(client.chat())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    manager.sync_models("provider", "llm", [], ["model"])
+    release.set()
+    with pytest.raises(ProviderAPIError, match="no longer available"):
+        await pending
+    await manager.wait_for_client_cleanup()
+    assert not hasattr(client, "calls")
+    assert not client._initialized
+
+
+@pytest.mark.anyio
+async def test_client_initialization_failure_can_retry(manager, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    initialize = AsyncMock(side_effect=[RuntimeError("failed"), None])
+    terminate = AsyncMock()
+    cls = StubProvider.models[ModelType.LLM]
+    monkeypatch.setattr(cls, "initialize", initialize)
+    monkeypatch.setattr(cls, "terminate", terminate)
+    client = manager.get_model_client("provider", "model", "llm")
+    with pytest.raises(RuntimeError, match="failed"):
+        await client.chat()
+    terminate.assert_awaited_once()
+    assert await client.chat() == "result"
+    await manager.terminate()
+    assert terminate.await_count == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "module, name, kind",
+    [
+        ("openai", "OpenAIImageClient", ModelType.IMAGE),
+        ("anthropic", "AnthropicCompatibleLLMClient", ModelType.LLM),
+        ("deepseek", "DeepSeekSTTClient", ModelType.STT),
+        ("gptsovits", "GptSovitsTTSClient", ModelType.TTS),
+        ("volcengine", "VolcengineVideoClient", ModelType.VIDEO),
+        ("modelscope", "ModelScopeEmbeddingClient", ModelType.EMBEDDING),
+        ("aliyun_bailian", "BailianRerankClient", ModelType.RERANK),
+        ("typesafe", "TypeSafeDecisionClient", ModelType.DECISION),
+    ],
+)
+async def test_concrete_client_releases_transport(manager, monkeypatch, module, name, kind):
+    from importlib import import_module
+
+    cls = getattr(import_module(f"core.provider.src.{module}.model_clients"), name)
+    monkeypatch.setitem(StubProvider.models, kind, cls)
+    monkeypatch.setattr(cls, "health_check", record_call)
+    config = manager.kira_config["providers"]["provider"]
+    config["provider_config"].update(api_key="test", base_url="https://example.invalid/v1")
+    client = manager.get_model_client("provider", "model", kind)
+    assert {"client", "_initialized", "_closing"} <= vars(client).keys()
+    assert client.client is None
+    await client.health_check()
+    transport = client.client
+    assert transport is not None
+    await client.health_check()
+    assert client.client is transport
+    await manager.terminate()
+    assert client.client is None
+    if module == "gptsovits":
+        assert transport.closed
+    else:
+        closed = transport.is_closed
+        assert closed() if callable(closed) else closed

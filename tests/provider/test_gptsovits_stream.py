@@ -40,9 +40,9 @@ def transport(monkeypatch):
                 response.request_info, (), status=status
             )
         session = AsyncMock()
-        session.__aenter__.return_value = session
         session.post = Mock(return_value=response)
         factory = Mock(return_value=session)
+        monkeypatch.setattr(aiohttp, "TCPConnector", Mock())
         monkeypatch.setattr(aiohttp, "ClientSession", factory)
         return factory, session, response
 
@@ -50,7 +50,7 @@ def transport(monkeypatch):
 
 
 async def test_first_nonempty_fragment_precedes_eof_and_full_record_matches(
-    client, transport
+    start_client, client, transport
 ):
     release = asyncio.Event()
 
@@ -63,6 +63,7 @@ async def test_first_nonempty_fragment_precedes_eof_and_full_record_matches(
         yield b"\x80"
 
     transport(fragments)
+    await start_client(client)
     async with aclosing(client.text_to_speech_stream("hello")) as stream:
         first = await asyncio.wait_for(anext(stream), 2)
         assert first == b"RIFF\x00"
@@ -75,11 +76,12 @@ async def test_first_nonempty_fragment_precedes_eof_and_full_record_matches(
     assert base64.b64decode(await record.to_base64()) == b"".join(chunks)
 
 
-async def test_empty_success_yields_no_chunks_and_full_raises(client, transport):
+async def test_empty_success_yields_no_chunks_and_full_raises(start_client, client, transport):
     async def fragments():
         yield b""
 
     transport(fragments)
+    await start_client(client)
 
     assert [chunk async for chunk in client.text_to_speech_stream("hello")] == []
     with pytest.raises(ValueError, match="^Speech synthesis returned no audio$"):
@@ -88,7 +90,7 @@ async def test_empty_success_yields_no_chunks_and_full_raises(client, transport)
 
 @pytest.mark.parametrize("configured", [False, True], ids=["default", "configured"])
 async def test_request_payload_and_timeout_match_for_stream_and_full(
-    client, transport, configured
+    start_client, client, transport, configured
 ):
     async def fragments():
         yield b"audio"
@@ -130,12 +132,12 @@ async def test_request_payload_and_timeout_match_for_stream_and_full(
     else:
         url, timeout = "http://127.0.0.1:9880/tts", 60
 
+    await start_client(client)
     assert [chunk async for chunk in client.text_to_speech_stream("hello")] == [
         b"audio"
     ]
     assert isinstance(await client.text_to_speech("hello"), Record)
     assert [call.kwargs["timeout"].total for call in factory.call_args_list] == [
-        timeout,
         timeout,
     ]
     assert len(session.post.call_args_list) == 2
@@ -146,7 +148,7 @@ async def test_request_payload_and_timeout_match_for_stream_and_full(
 
 
 @pytest.mark.parametrize("cancel", [False, True], ids=["close", "cancel"])
-async def test_stream_releases_response_and_session(client, transport, cancel):
+async def test_stream_releases_response_and_session(start_client, client, transport, cancel):
     waiting = asyncio.Event()
 
     async def fragments():
@@ -155,10 +157,11 @@ async def test_stream_releases_response_and_session(client, transport, cancel):
         await asyncio.Event().wait()
 
     _, session, response = transport(fragments)
+    await start_client(client)
     async with aclosing(client.text_to_speech_stream("hello")) as stream:
         assert await asyncio.wait_for(anext(stream), 2) == b"first"
         response.__aexit__.assert_not_awaited()
-        session.__aexit__.assert_not_awaited()
+        session.close.assert_not_awaited()
         if cancel:
             task = asyncio.create_task(anext(stream))
             try:
@@ -174,27 +177,29 @@ async def test_stream_releases_response_and_session(client, transport, cancel):
             await stream.aclose()
             assert not waiting.is_set()
         response.__aexit__.assert_awaited_once()
-        session.__aexit__.assert_awaited_once()
+        session.close.assert_not_awaited()
 
 
-async def test_http_failure_raises_on_stream_but_full_returns_none(client, transport):
+async def test_http_failure_raises_on_stream_but_full_returns_none(start_client, client, transport):
     async def fragments():
         yield b"not audio"
 
     _, session, response = transport(fragments, status=503)
+    await start_client(client)
     async with aclosing(client.text_to_speech_stream("hello")) as stream:
         with pytest.raises((RuntimeError, aiohttp.ClientResponseError), match="503"):
             await anext(stream)
     assert await client.text_to_speech("hello") is None
     assert response.__aexit__.await_count == 2
-    assert session.__aexit__.await_count == 2
+    session.close.assert_not_awaited()
 
 
-async def test_health_check_raises_on_http_failure(client, transport):
+async def test_health_check_raises_on_http_failure(start_client, client, transport):
     async def fragments():
         yield b"not audio"
 
     transport(fragments, status=503)
+    await start_client(client)
 
     with pytest.raises(ProviderAPIError, match="^Speech synthesis returned no audio$"):
         await client.health_check()
@@ -206,17 +211,18 @@ async def test_health_check_raises_on_http_failure(client, transport):
     ids=["io", "timeout"],
 )
 async def test_midstream_failure_is_not_a_truncated_success(
-    client, transport, error_type
+    start_client, client, transport, error_type
 ):
     async def fragments():
         yield b"partial audio"
         raise error_type("broken stream")
 
     _, session, response = transport(fragments)
+    await start_client(client)
     async with aclosing(client.text_to_speech_stream("hello")) as stream:
         assert await anext(stream) == b"partial audio"
         with pytest.raises(error_type, match="broken stream"):
             await anext(stream)
     assert await client.text_to_speech("hello") is None
     assert response.__aexit__.await_count == 2
-    assert session.__aexit__.await_count == 2
+    session.close.assert_not_awaited()

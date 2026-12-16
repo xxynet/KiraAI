@@ -55,7 +55,7 @@ def mock_http(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("use_ogg", [False, True])
-async def test_deepseek_asr_uploads_audio_without_model_or_language(mock_http, use_ogg):
+async def test_deepseek_asr_uploads_audio_without_model_or_language(start_client, mock_http, use_ogg):
     audio = b"OggS" + bytes(22) + b"\x01\x13OpusHead" + bytes(11) if use_ogg else wav_audio()
     extension = b"ogg" if use_ogg else b"wav"
 
@@ -73,12 +73,13 @@ async def test_deepseek_asr_uploads_audio_without_model_or_language(mock_http, u
 
     mock_http(handle)
     client = make_client(ModelType.STT, {"section_advanced": {"headers": {"Content-Type": "application/json"}}})
+    await start_client(client)
     record = Record(record=base64.b64encode(audio).decode("ascii"), name="voice.bin")
     assert await client.speech_to_text(record) == "转写结果"
 
 
 @pytest.mark.asyncio
-async def test_deepseek_tts_uses_configured_endpoint_and_returns_wav_record(mock_http):
+async def test_deepseek_tts_uses_configured_endpoint_and_returns_wav_record(start_client, mock_http):
     audio = wav_audio()
 
     def handle(request):
@@ -104,6 +105,7 @@ async def test_deepseek_tts_uses_configured_endpoint_and_returns_wav_record(mock
         },
         model_config={"voice_id": "tide", "filter_markdown": False, "timeout": 15},
     )
+    await start_client(client)
     record = await client.text_to_speech("**你好**")
     assert record.mime == "audio/wav"
     assert record.guess_name() == "speech.wav"
@@ -111,12 +113,13 @@ async def test_deepseek_tts_uses_configured_endpoint_and_returns_wav_record(mock
 
 
 @pytest.mark.asyncio
-async def test_deepseek_asr_rejects_unsupported_and_oversized_audio(mock_http, tmp_path):
+async def test_deepseek_asr_rejects_unsupported_and_oversized_audio(start_client, mock_http, tmp_path):
     def handle(request):
         pytest.fail("Unsupported audio reached DeepSeek")
 
     mock_http(handle)
     client = make_client(ModelType.STT)
+    await start_client(client)
     with pytest.raises(ValueError, match="16-bit PCM WAV or Ogg Opus"):
         await client.speech_to_text(Record(record="base64://SUQzAA=="))
 
@@ -129,7 +132,7 @@ async def test_deepseek_asr_rejects_unsupported_and_oversized_audio(mock_http, t
 
 
 @pytest.mark.asyncio
-async def test_deepseek_tts_surfaces_api_errors_and_rejects_non_audio(mock_http):
+async def test_deepseek_tts_surfaces_api_errors_and_rejects_non_audio(start_client, mock_http):
     def handle(request):
         return next(responses)
 
@@ -139,6 +142,7 @@ async def test_deepseek_tts_surfaces_api_errors_and_rejects_non_audio(mock_http)
     ])
     mock_http(handle)
     client = make_client(ModelType.TTS)
+    await start_client(client)
     with pytest.raises(ProviderAPIError, match="HTTP 400.*Content Exists Risk"):
         await client.text_to_speech("blocked text")
     with pytest.raises(ProviderAPIError, match="did not contain WAV audio"):

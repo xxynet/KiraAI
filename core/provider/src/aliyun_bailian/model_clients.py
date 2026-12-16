@@ -235,37 +235,48 @@ class BailianLLMClient(OpenAICompatibleLLMClient):
 
 
 class BailianEmbeddingClient(EmbeddingModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
+    def _build_client(self) -> AsyncOpenAI:
+        timeout_sec = (self.model.model_config or {}).get("timeout", 60)
+        return AsyncOpenAI(
+            api_key=self.model.provider_config.get("api_key", ""),
+            base_url=resolve_compatible_base_url(self.model.provider_config),
+            timeout=timeout_sec,
+        )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
 
         mc = self.model.model_config or {}
-        timeout_sec = mc.get("timeout", 60)
         slow_threshold = mc.get("slow_request_threshold", 5.0)
         dimensions = mc.get("dimensions")
 
         try:
-            async with AsyncOpenAI(
-                api_key=self.model.provider_config.get("api_key", ""),
-                base_url=resolve_compatible_base_url(self.model.provider_config),
-                timeout=timeout_sec,
-            ) as client:
-                start_time = time.perf_counter()
-                kwargs = {
-                    "model": self.model.model_name,
-                    "input": texts,
-                }
-                # dimensions only for built-in text-embedding-v3 / v4
-                # (v2 rejects it; avoid matching custom ids like company-v3-embedding)
-                mid = (self.model.model_name or "").lower().strip()
-                if dimensions and mid in {"text-embedding-v3", "text-embedding-v4"}:
-                    kwargs["dimensions"] = int(dimensions)
-                    kwargs["encoding_format"] = "float"
+            start_time = time.perf_counter()
+            kwargs = {
+                "model": self.model.model_name,
+                "input": texts,
+            }
+            # dimensions only for built-in text-embedding-v3 / v4
+            # (v2 rejects it; avoid matching custom ids like company-v3-embedding)
+            mid = (self.model.model_name or "").lower().strip()
+            if dimensions and mid in {"text-embedding-v3", "text-embedding-v4"}:
+                kwargs["dimensions"] = int(dimensions)
+                kwargs["encoding_format"] = "float"
 
-                response = await client.embeddings.create(**kwargs)
+            response = await self.client.embeddings.create(**kwargs)
             elapsed = round(time.perf_counter() - start_time, 2)
             if elapsed > float(slow_threshold or 0):
                 logger.warning(
@@ -289,8 +300,19 @@ class BailianEmbeddingClient(EmbeddingModelClient):
 
 
 class BailianRerankClient(RerankModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(
+            timeout=int((self.model.model_config or {}).get("timeout", 30) or 30)
+        )
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
 
     async def rerank(
         self,
@@ -310,7 +332,6 @@ class BailianRerankClient(RerankModelClient):
             return []
 
         model_id = self.model.model_name
-        timeout = int(mc.get("timeout", 30) or 30)
         instruct = (mc.get("instruct") or kwargs.get("instruct") or "").strip()
         return_documents = mc.get("return_documents", True)
         if "return_documents" in kwargs:
@@ -365,10 +386,9 @@ class BailianRerankClient(RerankModelClient):
             # gte-rerank-v2 does not support instruct; only qwen3-rerank does
 
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.post(url, json=payload, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
+            resp = await self.client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
         except Exception as e:
             logger.error(f"Bailian Rerank failed: {e}")
             return []
@@ -1018,8 +1038,17 @@ def _resolve_image_size(
 class BailianImageClient(ImageModelClient):
     """Wanxiang text-to-image via DashScope async task API."""
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(timeout=30)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
 
     def _create_url(self, http_base: str, model_id: str) -> str:
         """Pick async create endpoint by model generation.
@@ -1177,7 +1206,6 @@ class BailianImageClient(ImageModelClient):
 
     async def _poll_image_task(
         self,
-        client: httpx.AsyncClient,
         *,
         http_base: str,
         api_key: str,
@@ -1197,7 +1225,7 @@ class BailianImageClient(ImageModelClient):
                 break
             # Bound each poll HTTP request to the remaining overall deadline so a
             # short configured timeout cannot be exceeded by the client default.
-            tr = await client.get(
+            tr = await self.client.get(
                 task_url,
                 headers=poll_headers,
                 timeout=max(0.1, remaining),
@@ -1390,32 +1418,30 @@ class BailianImageClient(ImageModelClient):
             f"(model={model_id})"
         )
 
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(create_url, json=payload, headers=headers)
-            if resp.status_code >= 400:
-                try:
-                    err_body = resp.text
-                except Exception:
-                    err_body = ""
-                logger.error(f"Bailian Image HTTP {resp.status_code}: {err_body[:800]}")
-                resp.raise_for_status()
-            data = resp.json()
+        resp = await self.client.post(create_url, json=payload, headers=headers)
+        if resp.status_code >= 400:
+            try:
+                err_body = resp.text
+            except Exception:
+                err_body = ""
+            logger.error(f"Bailian Image HTTP {resp.status_code}: {err_body[:800]}")
+            resp.raise_for_status()
+        data = resp.json()
 
-            task_id = None
-            if isinstance(data, dict):
-                output = data.get("output") or {}
-                task_id = output.get("task_id") or data.get("task_id")
-            if not task_id:
-                raise RuntimeError(f"Bailian Image: no task_id in response: {data}")
+        task_id = None
+        if isinstance(data, dict):
+            output = data.get("output") or {}
+            task_id = output.get("task_id") or data.get("task_id")
+        if not task_id:
+            raise RuntimeError(f"Bailian Image: no task_id in response: {data}")
 
-            return await self._poll_image_task(
-                client,
-                http_base=http_base,
-                api_key=api_key,
-                task_id=task_id,
-                timeout=timeout,
-                label="Image",
-            )
+        return await self._poll_image_task(
+            http_base=http_base,
+            api_key=api_key,
+            task_id=task_id,
+            timeout=timeout,
+            label="Image",
+        )
 
     async def image_to_image(self, prompt: str, image: Image | list[Image]) -> Image:
         """Image-to-image / edit with reference image(s).
@@ -1531,30 +1557,28 @@ class BailianImageClient(ImageModelClient):
                 f"Bailian Image2Image (messages): model={model_id}, refs={len(ref_uris)}, size={size!r}"
             )
 
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.post(create_url, json=payload, headers=headers)
-                if resp.status_code >= 400:
-                    try:
-                        err_body = resp.text
-                    except Exception:
-                        err_body = ""
-                    logger.error(
-                        f"Bailian Image2Image HTTP {resp.status_code}: {err_body[:800]}"
-                    )
-                    resp.raise_for_status()
-                data = resp.json()
-                output = data.get("output") or {}
-                task_id = output.get("task_id") or data.get("task_id")
-                if not task_id:
-                    raise RuntimeError(f"Bailian Image2Image: no task_id: {data}")
-                return await self._poll_image_task(
-                    client,
-                    http_base=http_base,
-                    api_key=api_key,
-                    task_id=task_id,
-                    timeout=timeout,
-                    label="Image2Image",
+            resp = await self.client.post(create_url, json=payload, headers=headers)
+            if resp.status_code >= 400:
+                try:
+                    err_body = resp.text
+                except Exception:
+                    err_body = ""
+                logger.error(
+                    f"Bailian Image2Image HTTP {resp.status_code}: {err_body[:800]}"
                 )
+                resp.raise_for_status()
+            data = resp.json()
+            output = data.get("output") or {}
+            task_id = output.get("task_id") or data.get("task_id")
+            if not task_id:
+                raise RuntimeError(f"Bailian Image2Image: no task_id: {data}")
+            return await self._poll_image_task(
+                http_base=http_base,
+                api_key=api_key,
+                task_id=task_id,
+                timeout=timeout,
+                label="Image2Image",
+            )
 
         # ── Path B: legacy wanx-v1 style ref_img only ──
         if self._supports_legacy_ref_img(model_id):
@@ -1584,30 +1608,28 @@ class BailianImageClient(ImageModelClient):
             logger.info(
                 f"Bailian Image2Image (legacy ref_img): model={model_id}, size={size!r}"
             )
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.post(create_url, json=payload, headers=headers)
-                if resp.status_code >= 400:
-                    try:
-                        err_body = resp.text
-                    except Exception:
-                        err_body = ""
-                    logger.error(
-                        f"Bailian Image2Image HTTP {resp.status_code}: {err_body[:800]}"
-                    )
-                    resp.raise_for_status()
-                data = resp.json()
-                output = data.get("output") or {}
-                task_id = output.get("task_id") or data.get("task_id")
-                if not task_id:
-                    raise RuntimeError(f"Bailian Image2Image: no task_id: {data}")
-                return await self._poll_image_task(
-                    client,
-                    http_base=http_base,
-                    api_key=api_key,
-                    task_id=task_id,
-                    timeout=timeout,
-                    label="Image2Image",
+            resp = await self.client.post(create_url, json=payload, headers=headers)
+            if resp.status_code >= 400:
+                try:
+                    err_body = resp.text
+                except Exception:
+                    err_body = ""
+                logger.error(
+                    f"Bailian Image2Image HTTP {resp.status_code}: {err_body[:800]}"
                 )
+                resp.raise_for_status()
+            data = resp.json()
+            output = data.get("output") or {}
+            task_id = output.get("task_id") or data.get("task_id")
+            if not task_id:
+                raise RuntimeError(f"Bailian Image2Image: no task_id: {data}")
+            return await self._poll_image_task(
+                http_base=http_base,
+                api_key=api_key,
+                task_id=task_id,
+                timeout=timeout,
+                label="Image2Image",
+            )
 
         # Should be unreachable: unsupported models raise earlier
         raise RuntimeError(

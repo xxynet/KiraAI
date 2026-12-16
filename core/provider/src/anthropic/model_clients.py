@@ -54,8 +54,17 @@ def build_anthropic_client(
 class AnthropicCompatibleLLMClient(LLMModelClient):
     """LLM client for Anthropic-compatible Messages API endpoints."""
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncAnthropic | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     @staticmethod
     def _text_block(text: object) -> dict:
@@ -301,8 +310,7 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
         body = self._build_request_body(request, resolved_messages=messages, **kwargs)
         start_time = time.perf_counter()
         try:
-            async with self._build_client() as client:
-                response = await client.messages.create(**body)
+            response = await self.client.messages.create(**body)
         except AnthropicError as e:
             raise ProviderAPIError(str(e)) from e
         elapsed = round(time.perf_counter() - start_time, 2)
@@ -350,8 +358,8 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
         tool_indices: dict[int, int] = {}
 
         try:
-            async with self._build_client() as client:
-                stream = await client.messages.create(**body)
+            stream = await self.client.messages.create(**body)
+            async with stream:
                 async for sdk_event in stream:
                     event = sdk_event.to_dict()
                     event_type = event.get("type")

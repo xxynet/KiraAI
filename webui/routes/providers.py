@@ -407,6 +407,7 @@ class ProvidersRoutes(Routes):
             self.lifecycle.provider_manager.set_provider(
                 provider_id, config_for_instantiation
             )
+            await self.lifecycle.provider_manager.wait_for_client_cleanup()
             provider_info = self.lifecycle.provider_manager.get_provider_info(
                 provider_id
             )
@@ -443,6 +444,7 @@ class ProvidersRoutes(Routes):
                     status_code=500, detail="Failed to save provider status"
                 ) from e
             self.lifecycle.provider_manager.set_provider(provider_id, config)
+            await self.lifecycle.provider_manager.wait_for_client_cleanup()
             return await self.get_provider(provider_id)
         provider = self._providers.get(provider_id)
         if not provider:
@@ -451,9 +453,11 @@ class ProvidersRoutes(Routes):
         self._providers[provider_id] = updated
         return updated
 
-    def _change_model(self, operation, **kwargs):
+    async def _change_model(self, operation, **kwargs):
         try:
-            return operation(**kwargs)
+            result = operation(**kwargs)
+            await self.lifecycle.provider_manager.wait_for_client_cleanup()
+            return result
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         except (ConfigError, OSError) as e:
@@ -472,7 +476,7 @@ class ProvidersRoutes(Routes):
             raise HTTPException(
                 status_code=400, detail="model_type and model_name are required"
             )
-        model_id = self._change_model(
+        model_id = await self._change_model(
             self.lifecycle.provider_manager.register_model,
             provider_id=provider_id,
             model_type=model_type,
@@ -503,7 +507,7 @@ class ProvidersRoutes(Routes):
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
-        success = self._change_model(
+        success = await self._change_model(
             self.lifecycle.provider_manager.update_model,
             provider_id=provider_id,
             model_type=model_type,
@@ -521,7 +525,7 @@ class ProvidersRoutes(Routes):
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
-        success = self._change_model(
+        success = await self._change_model(
             self.lifecycle.provider_manager.delete_model,
             provider_id=provider_id,
             model_type=model_type,
@@ -543,6 +547,10 @@ class ProvidersRoutes(Routes):
                 found = True
             if not found:
                 raise HTTPException(status_code=404, detail="Provider not found")
+            self.lifecycle.provider_manager.reload_model_clients(
+                provider_id, remove=True
+            )
+            await self.lifecycle.provider_manager.wait_for_client_cleanup()
             return
         if provider_id not in self._providers:
             raise HTTPException(status_code=404, detail="Provider not found")
@@ -557,7 +565,7 @@ class ProvidersRoutes(Routes):
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
-        result = self._change_model(
+        result = await self._change_model(
             self.lifecycle.provider_manager.sync_models,
             provider_id=provider_id,
             model_type=model_type,
