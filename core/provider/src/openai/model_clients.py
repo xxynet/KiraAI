@@ -50,8 +50,17 @@ class OpenAIImageClient(ImageModelClient):
         "image/webp": ".webp",
     }
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     def _build_client(self) -> AsyncOpenAI:
         """Build the AsyncOpenAI client (shared by both modes)."""
@@ -133,39 +142,37 @@ class OpenAIImageClient(ImageModelClient):
     # ──────── Mode A: /v1/images/generations ────────
 
     async def _text_to_image_via_generations(self, prompt: str) -> Image:
-        async with self._build_client() as client:
-            image_size = self.model.model_config.get("size", None)
-            try:
-                images_response = await client.images.generate(
-                    model=self.model.model_name,
-                    prompt=prompt,
-                    size=image_size if image_size else None,
-                )
-                return self._image_from_response(images_response, "Image generation")
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image generation API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image generation error: {e}")
-                raise
+        image_size = self.model.model_config.get("size", None)
+        try:
+            images_response = await self.client.images.generate(
+                model=self.model.model_name,
+                prompt=prompt,
+                size=image_size if image_size else None,
+            )
+            return self._image_from_response(images_response, "Image generation")
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image generation API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image generation error: {e}")
+            raise
 
     # ──────── Mode B: /v1/chat/completions (non-stream) ────────
 
     async def _text_to_image_via_chat(self, prompt: str) -> Image:
-        async with self._build_client() as client:
-            messages = [{"role": "user", "content": prompt}]
+        messages = [{"role": "user", "content": prompt}]
 
-            try:
-                response = await client.chat.completions.create(
-                    model=self.model.model_name,
-                    messages=messages,
-                )
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image generation (chat) API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image generation (chat) error: {e}")
-                raise
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model.model_name,
+                messages=messages,
+            )
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image generation (chat) API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image generation (chat) error: {e}")
+            raise
 
         if not isinstance(getattr(response, "choices", None), list):
             raise ProviderAPIError(
@@ -309,53 +316,49 @@ class OpenAIImageClient(ImageModelClient):
     async def _image_to_image_via_edits(
         self, prompt: str, images: list[Image]
     ) -> Image:
-        async with self._build_client() as client:
-            image_size = self.model.model_config.get("size", None)
-            try:
-                image_files = [
-                    self._image_file_from_data_url(await image.to_data_url(), index)
-                    for index, image in enumerate(images)
-                ]
-                if not image_files:
-                    raise ValueError("Image edit requires at least one input image")
-                image_input = image_files[0] if len(image_files) == 1 else image_files
+        image_size = self.model.model_config.get("size", None)
+        try:
+            image_files = [
+                self._image_file_from_data_url(await image.to_data_url(), index)
+                for index, image in enumerate(images)
+            ]
+            if not image_files:
+                raise ValueError("Image edit requires at least one input image")
+            image_input = image_files[0] if len(image_files) == 1 else image_files
 
-                images_response = await client.images.edit(
-                    model=self.model.model_name,
-                    prompt=prompt,
-                    image=image_input,
-                    size=image_size if image_size else None,
-                )
-                return self._image_from_response(images_response, "Image edit")
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image edit API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image edit error: {e}")
-                raise
+            images_response = await self.client.images.edit(
+                model=self.model.model_name,
+                prompt=prompt,
+                image=image_input,
+                size=image_size if image_size else None,
+            )
+            return self._image_from_response(images_response, "Image edit")
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image edit API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image edit error: {e}")
+            raise
 
     # ──────── image-to-image Mode B: /v1/chat/completions ────────
 
     async def _image_to_image_via_chat(self, prompt: str, images: list[Image]) -> Image:
-        async with self._build_client() as client:
-            content = [{"type": "text", "text": prompt}]
-            for img in images:
-                image_data_url = await img.to_data_url()
-                content.append(
-                    {"type": "image_url", "image_url": {"url": image_data_url}}
-                )
-            messages = [{"role": "user", "content": content}]
-            try:
-                response = await client.chat.completions.create(
-                    model=self.model.model_name,
-                    messages=messages,
-                )
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image-to-image (chat) API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image-to-image (chat) error: {e}")
-                raise
+        content = [{"type": "text", "text": prompt}]
+        for img in images:
+            image_data_url = await img.to_data_url()
+            content.append({"type": "image_url", "image_url": {"url": image_data_url}})
+        messages = [{"role": "user", "content": content}]
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model.model_name,
+                messages=messages,
+            )
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image-to-image (chat) API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image-to-image (chat) error: {e}")
+            raise
         if not isinstance(getattr(response, "choices", None), list):
             raise ProviderAPIError(
                 f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
@@ -373,24 +376,20 @@ class OpenAIImageClient(ImageModelClient):
 
 
 class OpenAIEmbeddingClient(EmbeddingModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
+    async def initialize(self) -> None:
+        self.client = self._build_client()
 
-        timeout_sec = (
-            self.model.model_config.get("timeout", 60)
-            if self.model.model_config
-            else 60
-        )
-        slow_threshold = (
-            self.model.model_config.get("slow_request_threshold", 5.0)
-            if self.model.model_config
-            else 5.0
-        )
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
+    def _build_client(self) -> AsyncOpenAI:
+        timeout_sec = (self.model.model_config or {}).get("timeout", 60)
         section_advanced = self.model.provider_config.get("section_advanced")
         default_headers = (
             section_advanced.get("headers", {})
@@ -400,30 +399,41 @@ class OpenAIEmbeddingClient(EmbeddingModelClient):
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
 
-        async with AsyncOpenAI(
+        return AsyncOpenAI(
             api_key=self.model.provider_config.get("api_key", ""),
             base_url=(self.model.provider_config.get("base_url") or "").strip() or None,
             timeout=timeout_sec,
             default_headers=default_headers,
-        ) as client:
-            try:
-                start_time = time.perf_counter()
-                response = await client.embeddings.create(
-                    model=self.model.model_name, input=texts
+        )
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+
+        slow_threshold = (
+            self.model.model_config.get("slow_request_threshold", 5.0)
+            if self.model.model_config
+            else 5.0
+        )
+
+        try:
+            start_time = time.perf_counter()
+            response = await self.client.embeddings.create(
+                model=self.model.model_name, input=texts
+            )
+            elapsed = round(time.perf_counter() - start_time, 2)
+            if elapsed > slow_threshold:
+                logger.warning(
+                    f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
                 )
-                elapsed = round(time.perf_counter() - start_time, 2)
-                if elapsed > slow_threshold:
-                    logger.warning(
-                        f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
-                    )
-                if not isinstance(getattr(response, "data", None), list):
-                    raise ProviderAPIError(
-                        f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
-                    )
-                return [item.embedding for item in response.data]
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Embedding API error: {e}")
-                return []
-            except Exception as e:
-                logger.error(f"Embedding error: {e}")
-                return []
+            if not isinstance(getattr(response, "data", None), list):
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+                )
+            return [item.embedding for item in response.data]
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Embedding API error: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"Embedding error: {e}")
+            return []

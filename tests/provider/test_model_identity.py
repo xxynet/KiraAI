@@ -197,8 +197,7 @@ def test_rename_keeps_internal_id_default_selection_and_legacy_alias(api, model_
     entry = reloaded["providers"]["provider"]["model_config"]["llm"][model_id]
     assert entry["model_name"] == "new-upstream-name"
     assert entry["legacy_ids"] == [NAME]
-    llm = object.__new__(OpenAICompatibleLLMClient)
-    llm.model = info
+    llm = OpenAICompatibleLLMClient(info)
     assert llm._build_request_kwargs(LLMRequest(messages=[]))["model"] == "new-upstream-name"
 
 

@@ -98,7 +98,7 @@ async def test_tts_strips_whitespace_without_changing_slashes(monkeypatch, clien
     monkeypatch.setattr(module, "AsyncOpenAI", fake_openai)
     client = client_cls(_model_info(ModelType.TTS, "  https://proxy.example/v1/  "))
     with pytest.raises(ClientCreated):
-        await client.text_to_speech("hello")
+        await client.initialize()
     assert captured["base_url"] == "https://proxy.example/v1/"
 
 
@@ -150,7 +150,7 @@ async def test_specific_clients_use_default_when_blank(
     ],
 )
 async def test_embedding_clients_pass_normalized_base_url(
-    monkeypatch, module_path, client_cls, raw_base_url, expected_base_url
+    start_client, monkeypatch, module_path, client_cls, raw_base_url, expected_base_url
 ):
     module = importlib.import_module(module_path)
     captured: dict = {}
@@ -158,8 +158,7 @@ async def test_embedding_clients_pass_normalized_base_url(
     sdk.embeddings.create = AsyncMock(
         return_value=SimpleNamespace(data=[SimpleNamespace(embedding=[0.1, 0.2])])
     )
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
+    sdk.close = AsyncMock()
 
     def fake_openai(**kwargs):
         captured.update(kwargs)
@@ -168,6 +167,7 @@ async def test_embedding_clients_pass_normalized_base_url(
     monkeypatch.setattr(module, "AsyncOpenAI", fake_openai)
     client = client_cls(_model_info(ModelType.EMBEDDING, raw_base_url))
 
+    await start_client(client)
     result = await client.embed(["hello"])
 
     assert result == [[0.1, 0.2]]
@@ -185,7 +185,7 @@ async def test_embedding_clients_pass_normalized_base_url(
     ],
 )
 async def test_volcengine_image_client_passes_normalized_base_url(
-    monkeypatch, editing, raw_base_url, expected_base_url
+    start_client, monkeypatch, editing, raw_base_url, expected_base_url
 ):
     module = importlib.import_module("core.provider.src.volcengine.model_clients")
     captured: dict = {}
@@ -195,8 +195,7 @@ async def test_volcengine_image_client_passes_normalized_base_url(
             data=[SimpleNamespace(url="https://img.example/a.png")]
         )
     )
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
+    sdk.close = AsyncMock()
 
     def fake_openai(**kwargs):
         captured.update(kwargs)
@@ -205,6 +204,7 @@ async def test_volcengine_image_client_passes_normalized_base_url(
     monkeypatch.setattr(module, "AsyncOpenAI", fake_openai)
     client = VolcengineImageClient(_model_info(ModelType.IMAGE, raw_base_url))
 
+    await start_client(client)
     if editing:
         await client.image_to_image("draw", [])
     else:
@@ -326,51 +326,40 @@ async def test_provider_get_model_list_strips_base_url_and_handles_blank(
 
 
 @pytest.mark.asyncio
-async def test_deepseek_audio_and_typesafe_strip_base_url(monkeypatch):
-    deepseek_module = importlib.import_module(
-        "core.provider.src.deepseek.model_clients"
-    )
-    typesafe_module = importlib.import_module(
-        "core.provider.src.typesafe.model_clients"
-    )
+async def test_deepseek_audio_and_typesafe_strip_base_url():
     requested_urls: list[str] = []
-    real_async_client = httpx.AsyncClient
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested_urls.append(str(request.url))
         return httpx.Response(200, json={"ok": True})
 
-    for mod in (deepseek_module, typesafe_module):
-        monkeypatch.setattr(
-            mod.httpx,
-            "AsyncClient",
-            lambda **kwargs: real_async_client(
-                transport=httpx.MockTransport(handler), **kwargs
-            ),
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        await _post_audio_tool(
+            _model_info(ModelType.TTS, "  https://proxy.example/deepseek/v1/  "),
+            "tts",
+            http_client=http_client,
+            json={"text": "hi"},
         )
-
-    await _post_audio_tool(
-        _model_info(ModelType.TTS, "  https://proxy.example/deepseek/v1/  "),
-        "tts",
-        json={"text": "hi"},
-    )
-    await _post_audio_tool(
-        _model_info(ModelType.TTS, "   "),
-        "tts",
-        json={"text": "hi"},
-    )
-    await request_json(
-        {"api_key": "k", "base_url": "  https://proxy.example/typesafe/v1/  "},
-        "GET",
-        "models",
-        timeout=5,
-    )
-    await request_json(
-        {"api_key": "k", "base_url": "   "},
-        "GET",
-        "models",
-        timeout=5,
-    )
+        await _post_audio_tool(
+            _model_info(ModelType.TTS, "   "),
+            "tts",
+            http_client=http_client,
+            json={"text": "hi"},
+        )
+        await request_json(
+            {"api_key": "k", "base_url": "  https://proxy.example/typesafe/v1/  "},
+            "GET",
+            "models",
+            http_client=http_client,
+            timeout=5,
+        )
+        await request_json(
+            {"api_key": "k", "base_url": "   "},
+            "GET",
+            "models",
+            http_client=http_client,
+            timeout=5,
+        )
 
     assert requested_urls == [
         "https://proxy.example/deepseek/v1/tools/tts",
@@ -381,7 +370,7 @@ async def test_deepseek_audio_and_typesafe_strip_base_url(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_gptsovits_strips_base_url_and_uses_default_when_blank(monkeypatch):
+async def test_gptsovits_strips_base_url_and_uses_default_when_blank(start_client, monkeypatch):
     gptsovits_module = importlib.import_module(
         "core.provider.src.gptsovits.model_clients"
     )
@@ -405,16 +394,14 @@ async def test_gptsovits_strips_base_url_and_uses_default_when_blank(monkeypatch
         def __init__(self, **kwargs):
             pass
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
+        async def close(self):
+            pass
 
         def post(self, url, **kwargs):
             requested_urls.append(url)
             return FakeResponse()
 
+    monkeypatch.setattr(gptsovits_module.aiohttp, "TCPConnector", MagicMock())
     monkeypatch.setattr(gptsovits_module.aiohttp, "ClientSession", FakeSession)
 
     custom_client = GptSovitsTTSClient(
@@ -422,6 +409,8 @@ async def test_gptsovits_strips_base_url_and_uses_default_when_blank(monkeypatch
     )
     blank_client = GptSovitsTTSClient(_model_info(ModelType.TTS, "   "))
 
+    await start_client(custom_client)
+    await start_client(blank_client)
     await custom_client.text_to_speech("hello")
     await blank_client.text_to_speech("hello")
 

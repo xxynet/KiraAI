@@ -14,6 +14,7 @@ from core.provider import (
     DecisionContent,
     DecisionModelClient,
     DecisionResponse,
+    ModelInfo,
     NoulResponse,
     ProviderAPIError,
     ScoreResponse,
@@ -23,7 +24,13 @@ DEFAULT_BASE_URL = "https://api.typesafe.ai/v1"
 
 
 async def request_json(
-    config: dict, method: str, path: str, *, timeout: float, body=None
+    config: dict,
+    method: str,
+    path: str,
+    *,
+    timeout: float,
+    body=None,
+    http_client: httpx.AsyncClient,
 ):
     """Send one bounded request without exposing credentials or content in errors."""
     api_key = config.get("api_key")
@@ -52,15 +59,14 @@ async def request_json(
             ) from None
         headers["Content-Type"] = "application/json"
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await asyncio.wait_for(
-                client.request(
-                    method, f"{base_url}/{path}", headers=headers, content=content
-                ),
-                timeout=timeout,
-            )
-            response.raise_for_status()
-            return response.json()
+        response = await asyncio.wait_for(
+            http_client.request(
+                method, f"{base_url}/{path}", headers=headers, content=content
+            ),
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        return response.json()
     except httpx.HTTPStatusError as exc:
         raise ProviderAPIError(
             f"TypeSafe API returned HTTP {exc.response.status_code}"
@@ -78,6 +84,20 @@ _validate_call = validate_call(config=ConfigDict(hide_input_in_errors=True))
 
 
 class TypeSafeDecisionClient(DecisionModelClient):
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(
+            timeout=float(self.model.model_config.get("timeout", 30))
+        )
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
+
     @_validate_call
     async def noul(
         self,
@@ -176,6 +196,7 @@ class TypeSafeDecisionClient(DecisionModelClient):
             "systemone",
             timeout=float(self.model.model_config.get("timeout", 30)),
             body=body,
+            http_client=self.client,
         )
         try:
             if (

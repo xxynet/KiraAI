@@ -43,12 +43,10 @@ async def test_openai_compatible_stt_sends_audio_path_and_optional_settings(tmp_
         audio=SimpleNamespace(transcriptions=transcriptions)
     )
 
-    sdk_client.__aenter__.return_value = sdk_client
-    client._build_client = lambda: sdk_client
+    client.client = sdk_client
 
     text = await client.speech_to_text(_FakeRecord(str(audio_path)))
 
-    sdk_client.__aexit__.assert_awaited_once()
     assert text == "transcribed text"
     assert transcriptions.kwargs == {
         "model": "transcription-model",

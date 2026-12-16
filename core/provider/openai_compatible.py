@@ -54,8 +54,17 @@ def build_llm_default_headers(provider_config: dict | None) -> dict[str, str]:
 
 
 class OpenAICompatibleLLMClient(LLMModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     def _build_client(self) -> AsyncOpenAI:
         """Create an AsyncOpenAI client from provider config."""
@@ -96,22 +105,21 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         return kwargs
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
-        async with self._build_client() as client:
-            messages = await resolve_media_references(request.messages)
-            request_kwargs = self._build_request_kwargs(
-                request, messages=messages, **kwargs
+        messages = await resolve_media_references(request.messages)
+        request_kwargs = self._build_request_kwargs(
+            request, messages=messages, **kwargs
+        )
+        start_time = time.perf_counter()
+        # APIStatusError: HTTP errors, e.g. unsupported function calling,
+        # invalid API keys (401), or missing permissions (403).
+        # APITimeoutError: the request timed out.
+        # APIConnectionError: connection failure, e.g. an unreachable base_url.
+        response = await self.client.chat.completions.create(**request_kwargs)
+        if not isinstance(getattr(response, "choices", None), list):
+            raise ProviderAPIError(
+                f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
             )
-            start_time = time.perf_counter()
-            # APIStatusError: HTTP errors, e.g. unsupported function calling,
-            # invalid API keys (401), or missing permissions (403).
-            # APITimeoutError: the request timed out.
-            # APIConnectionError: connection failure, e.g. an unreachable base_url.
-            response = await client.chat.completions.create(**request_kwargs)
-            if not isinstance(getattr(response, "choices", None), list):
-                raise ProviderAPIError(
-                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
-                )
-            end_time = time.perf_counter()
+        end_time = time.perf_counter()
         llm_resp = LLMResponse("")
         llm_resp.time_consumed = round(end_time - start_time, 2)
         if response.choices:
@@ -143,22 +151,22 @@ class OpenAICompatibleLLMClient(LLMModelClient):
     async def chat_stream(
         self, request: LLMRequest, **kwargs
     ) -> AsyncGenerator[LLMStreamChunk, None]:
-        async with self._build_client() as client:
-            messages = await resolve_media_references(request.messages)
-            request_kwargs = self._build_request_kwargs(
-                request, messages=messages, stream=True, **kwargs
-            )
-            request_kwargs.setdefault("stream_options", {"include_usage": True})
+        messages = await resolve_media_references(request.messages)
+        request_kwargs = self._build_request_kwargs(
+            request, messages=messages, stream=True, **kwargs
+        )
+        request_kwargs.setdefault("stream_options", {"include_usage": True})
 
-            # APIStatusError: HTTP errors, e.g. unsupported function calling,
-            # invalid API keys (401), or missing permissions (403).
-            # APITimeoutError: the request timed out.
-            # APIConnectionError: connection failure, e.g. an unreachable base_url.
-            stream = await client.chat.completions.create(**request_kwargs)
-            if not hasattr(stream, "__aiter__"):
-                raise ProviderAPIError(
-                    f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
-                )
+        # APIStatusError: HTTP errors, e.g. unsupported function calling,
+        # invalid API keys (401), or missing permissions (403).
+        # APITimeoutError: the request timed out.
+        # APIConnectionError: connection failure, e.g. an unreachable base_url.
+        stream = await self.client.chat.completions.create(**request_kwargs)
+        if not hasattr(stream, "__aiter__"):
+            raise ProviderAPIError(
+                f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
+            )
+        async with stream:
             usage = TokenUsage()
             emitted_usage = usage
             async for event in stream:
@@ -228,6 +236,18 @@ class OpenAICompatibleLLMClient(LLMModelClient):
 
 
 class OpenAICompatibleTTSClient(TTSModelClient):
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
     def _build_request_kwargs(
         self, text: str, streaming: bool = False, /, **overrides
     ) -> dict:
@@ -281,10 +301,9 @@ class OpenAICompatibleTTSClient(TTSModelClient):
 
     async def _iter_audio_bytes(self, request: dict) -> AsyncGenerator[bytes, None]:
         """Read raw audio bytes; SSE and JSON-framed responses are not supported."""
-        async with (
-            self._build_client() as client,
-            client.audio.speech.with_streaming_response.create(**request) as response,
-        ):
+        async with self.client.audio.speech.with_streaming_response.create(
+            **request
+        ) as response:
             headers = getattr(response, "headers", None) or {}
             content_type = headers.get("content-type", "")
             media_type = content_type.partition(";")[0].strip().lower()
@@ -333,8 +352,17 @@ class OpenAICompatibleTTSClient(TTSModelClient):
 class OpenAICompatibleSTTClient(STTModelClient):
     """Speech-to-text client for OpenAI-compatible transcription APIs."""
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     def _build_client(self) -> AsyncOpenAI:
         provider_config = self.model.provider_config or {}
@@ -376,10 +404,9 @@ class OpenAICompatibleSTTClient(STTModelClient):
         if not record_path:
             raise ValueError("Speech recognition received an empty audio record")
 
-        async with self._build_client() as client:
-            response = await client.audio.transcriptions.create(
-                **self._build_request_kwargs(record_path, **kwargs)
-            )
+        response = await self.client.audio.transcriptions.create(
+            **self._build_request_kwargs(record_path, **kwargs)
+        )
         if not hasattr(response, "text"):
             raise ProviderAPIError(
                 f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"

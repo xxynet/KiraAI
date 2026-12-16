@@ -213,7 +213,7 @@ def test_builds_anthropic_tool_request_and_parses_response():
 
 
 @pytest.mark.anyio
-async def test_chat_uses_official_async_sdk(monkeypatch):
+async def test_chat_uses_official_async_sdk(start_client, monkeypatch):
     client = build_client()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -249,6 +249,7 @@ async def test_chat_uses_official_async_sdk(monkeypatch):
         http_client=DefaultAsyncHttpxClient(transport=transport),
     )
     monkeypatch.setattr(client, "_build_client", lambda: sdk_client)
+    await start_client(client)
 
     response = await client.chat(
         LLMRequest(
@@ -262,7 +263,7 @@ async def test_chat_uses_official_async_sdk(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monkeypatch):
+async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(start_client, monkeypatch):
     client = build_client()
     event_payloads = [
         {
@@ -334,6 +335,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monke
         http_client=DefaultAsyncHttpxClient(transport=transport),
     )
     monkeypatch.setattr(client, "_build_client", lambda: sdk_client)
+    await start_client(client)
 
     chunks = [
         chunk
@@ -513,7 +515,7 @@ async def test_sdk_errors_are_wrapped_for_model_failover(monkeypatch):
         async def __aexit__(self, exc_type, exc, traceback):
             return None
 
-    monkeypatch.setattr(client, "_build_client", FakeClient)
+    client.client = FakeClient()
 
     with pytest.raises(ProviderAPIError, match="SDK request failed"):
         await client.chat(LLMRequest(messages=[{"role": "user", "content": "Hi"}]))

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
@@ -38,6 +39,25 @@ class BaseModelClient:
 
     def __init__(self, model: ModelInfo):
         self.model = model
+        self._initialized = False
+        self._closing: asyncio.Task | None = None
+        self._lifecycle_lock = asyncio.Lock()
+
+    async def initialize(self) -> None:
+        """Allocate optional resources on the first managed call."""
+
+    async def terminate(self) -> None:
+        """Release resources before reinitialization or removal."""
+
+    def reload(self, model: ModelInfo) -> bool:
+        """Publish the new settings and tell the manager whether to reset resources."""
+        previous = self.model
+        self.model = model
+        return (
+            previous.model_config != model.model_config
+            or previous.provider_config != model.provider_config
+            or previous.model_name != model.model_name
+        )
 
     async def health_check(self) -> None:
         """Probe model availability; raise when unsupported or unavailable."""

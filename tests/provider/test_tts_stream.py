@@ -112,9 +112,9 @@ def fake_speech(model, fragments, headers=None):
         response.__aenter__.return_value.headers = httpx.Headers(headers)
     sdk = AsyncMock()
     create = Mock(return_value=response)
-    sdk.__aenter__.return_value.audio.speech.with_streaming_response.create = create
+    sdk.audio.speech.with_streaming_response.create = create
     client = OpenAICompatibleTTSClient(model)
-    client._build_client = Mock(return_value=sdk)
+    client.client = sdk
     return client, sdk, response, create
 
 
@@ -167,7 +167,8 @@ async def test_speech_rejects_framed_response_before_reading(
         await client.text_to_speech("hi")
 
     fragments.assert_not_called()
-    assert response.__aexit__.await_count == sdk.__aexit__.await_count == 2
+    assert response.__aexit__.await_count == 2
+    sdk.close.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -197,7 +198,8 @@ async def test_empty_speech_response(model):
     assert "extra_body" not in create.call_args.kwargs
     with pytest.raises(ValueError, match="^Speech synthesis returned no audio$"):
         await client.text_to_speech("hi")
-    assert response.__aexit__.await_count == sdk.__aexit__.await_count == 2
+    assert response.__aexit__.await_count == 2
+    sdk.close.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -225,6 +227,7 @@ async def test_speech_http_error_propagates_and_closes_client(model, streaming):
         return_value=AsyncOpenAI(api_key="test", http_client=http_client)
     )
 
+    await client.initialize()
     with pytest.raises(APIStatusError, match="bad input") as exc:
         if streaming:
             await anext(client.text_to_speech_stream("hi"))
@@ -233,6 +236,8 @@ async def test_speech_http_error_propagates_and_closes_client(model, streaming):
 
     assert exc.value.status_code == 400
     assert body.closed
+    assert not http_client.is_closed
+    await client.terminate()
     assert http_client.is_closed
 
 
@@ -248,7 +253,7 @@ async def test_speech_http_error_propagates_and_closes_client(model, streaming):
     ids=["configured", "missing", "null", "empty"],
 )
 async def test_real_sdk_sends_expected_speech_json(
-    model, format_config, expected_format
+    start_client, model, format_config, expected_format
 ):
     requests = []
     request_headers = []
@@ -287,7 +292,7 @@ async def test_real_sdk_sends_expected_speech_json(
             "voice_name": "custom/provider-voice",
             **format_config,
         }
-        client = OpenAICompatibleTTSClient(model)
+        client = await start_client(OpenAICompatibleTTSClient(model))
         record = await client.text_to_speech("hi", timeout=2)
         assert base64.b64decode(await record.to_base64()) == audio
         stream = client.text_to_speech_stream(
@@ -376,4 +381,4 @@ async def test_stream_releases_response_and_client(model, exit_mode):
             await anext(stream)
     create.assert_called_once()
     response.__aexit__.assert_awaited_once()
-    sdk.__aexit__.assert_awaited_once()
+    sdk.close.assert_not_awaited()

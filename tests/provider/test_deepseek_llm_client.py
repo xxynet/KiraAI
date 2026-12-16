@@ -30,7 +30,7 @@ def test_deepseek_request_kwargs_forwards_configured_timeout():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_deepseek_chat_and_stream_apply_configured_timeout(monkeypatch, streaming):
+async def test_deepseek_chat_and_stream_apply_configured_timeout(start_client, monkeypatch, streaming):
     seen_timeouts: list[dict] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -64,6 +64,7 @@ async def test_deepseek_chat_and_stream_apply_configured_timeout(monkeypatch, st
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
         ),
     )
+    await start_client(client)
 
     for call_kwargs, expected in (({}, 45), ({"timeout": 15}, 15)):
         if streaming:

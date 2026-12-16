@@ -546,6 +546,7 @@ class PluginManager:
         removed = self.ctx.provider_mgr.unregister_provider_type(
             provider_format, metadata["class"]
         )
+        await self.ctx.provider_mgr.wait_for_client_cleanup()
         logger.info(
             f"Unregistered Provider format {provider_format} from plugin {plugin_id}"
         )

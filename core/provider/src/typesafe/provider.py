@@ -1,3 +1,5 @@
+import httpx
+
 from core.provider import BaseProvider, ModelType, ProviderAPIError, RemoteModelInfo
 
 from .model_clients import TypeSafeDecisionClient, request_json
@@ -9,7 +11,10 @@ class TypeSafeProvider(BaseProvider):
     async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
         if model_type not in self.models:
             return []
-        data = await request_json(self.provider_config, "GET", "models", timeout=10)
+        async with httpx.AsyncClient(timeout=10) as client:
+            data = await request_json(
+                self.provider_config, "GET", "models", timeout=10, http_client=client
+            )
         if not isinstance(data, dict) or not isinstance(data.get("models"), list):
             raise ProviderAPIError("TypeSafe API returned an invalid model list")
         models = []

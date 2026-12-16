@@ -26,23 +26,34 @@ class VolcengineLLMClient(OpenAICompatibleLLMClient):
 class VolcengineImageClient(ImageModelClient):
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
 
-    async def text_to_image(self, prompt) -> Image:
-        async with AsyncOpenAI(
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
+    def _build_client(self) -> AsyncOpenAI:
+        return AsyncOpenAI(
             base_url=(self.model.provider_config.get("base_url") or "").strip()
             or "https://ark.cn-beijing.volces.com/api/v3",
             api_key=self.model.provider_config.get("api_key", ""),
-        ) as client:
-            image_size = self.model.model_config.get("size", None)
-            images_response = await client.images.generate(
-                model=self.model.model_name,
-                prompt=prompt,
-                size=image_size if image_size else None,
-                response_format="url",
-                extra_body={
-                    "watermark": False,
-                },
-            )
+        )
+
+    async def text_to_image(self, prompt) -> Image:
+        image_size = self.model.model_config.get("size", None)
+        images_response = await self.client.images.generate(
+            model=self.model.model_name,
+            prompt=prompt,
+            size=image_size if image_size else None,
+            response_format="url",
+            extra_body={
+                "watermark": False,
+            },
+        )
 
         if not isinstance(getattr(images_response, "data", None), list):
             raise ProviderAPIError(
@@ -55,19 +66,14 @@ class VolcengineImageClient(ImageModelClient):
             image = [image]
         ref_imgs = [await img.to_data_url() for img in image]
 
-        async with AsyncOpenAI(
-            base_url=(self.model.provider_config.get("base_url") or "").strip()
-            or "https://ark.cn-beijing.volces.com/api/v3",
-            api_key=self.model.provider_config.get("api_key", ""),
-        ) as client:
-            image_size = self.model.model_config.get("size", None)
-            images_response = await client.images.generate(
-                model=self.model.model_name,
-                prompt=prompt,
-                size=image_size if image_size else None,
-                response_format="url",
-                extra_body={"image": ref_imgs, "watermark": False},
-            )
+        image_size = self.model.model_config.get("size", None)
+        images_response = await self.client.images.generate(
+            model=self.model.model_name,
+            prompt=prompt,
+            size=image_size if image_size else None,
+            response_format="url",
+            extra_body={"image": ref_imgs, "watermark": False},
+        )
         if not isinstance(getattr(images_response, "data", None), list):
             raise ProviderAPIError(
                 f"Invalid OpenAI-compatible API response ({type(images_response).__name__}): {images_response!r}"
@@ -80,8 +86,19 @@ class VolcengineVideoClient(VideoModelClient):
     REQUEST_TIMEOUT = 30.0
     POLL_INTERVAL = 2.0
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(
+            timeout=min(self.REQUEST_TIMEOUT, self._resolve_timeout())
+        )
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
 
     def _resolve_timeout(self, timeout_override: object = None) -> float:
         model_cfg = (
@@ -113,69 +130,65 @@ class VolcengineVideoClient(VideoModelClient):
         self, prompt: str, ref: list[Image] | None = None, duration: int = 5, **kwargs
     ) -> Video:
         poll_timeout = self._resolve_timeout(kwargs.get("timeout"))
-        # Use a context-managed client so the connection is always closed.
-        async with httpx.AsyncClient(
-            timeout=min(self.REQUEST_TIMEOUT, poll_timeout)
-        ) as client:
-            task_id = await self._create_task(
-                client=client, text=prompt, ref=ref, duration=duration
-            )
+        # A per-request timeout override must not change the shared transport.
+        timeout = min(self.REQUEST_TIMEOUT, poll_timeout)
+        task_id = await self._create_task(
+            timeout=timeout, text=prompt, ref=ref, duration=duration
+        )
 
-            start_ts = time.monotonic()
+        start_ts = time.monotonic()
 
-            data = None
+        data = None
 
-            while True:
-                remaining = poll_timeout - (time.monotonic() - start_ts)
-                if remaining <= 0:
-                    break
+        while True:
+            remaining = poll_timeout - (time.monotonic() - start_ts)
+            if remaining <= 0:
+                break
 
-                try:
-                    data = await asyncio.wait_for(
-                        self._get_task(client=client, task_id=task_id),
-                        timeout=remaining,
-                    )
-                except asyncio.TimeoutError:
-                    break
+            try:
+                data = await asyncio.wait_for(
+                    self._get_task(timeout=timeout, task_id=task_id),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError:
+                break
 
-                status = data.get("status")
+            status = data.get("status")
 
-                if status == "succeeded":
-                    url = data.get("content", {}).get("video_url")
-                    if not url:
-                        logger.error(
-                            f"Video generation succeeded but returned no video_url: {data}"
-                        )
-                        raise RuntimeError(
-                            "Volcengine video generation succeeded but returned no video_url"
-                        )
-                    logger.info(f"火山方舟视频生成耗时：{time.monotonic() - start_ts}")
-                    return Video(file=url)
-
-                # Break out early on terminal failure statuses instead of busy-spinning.
-                if status in ("failed", "canceled", "expired"):
+            if status == "succeeded":
+                url = data.get("content", {}).get("video_url")
+                if not url:
                     logger.error(
-                        f"Video generation failed with status '{status}': {data}"
+                        f"Video generation succeeded but returned no video_url: {data}"
                     )
                     raise RuntimeError(
-                        f"Volcengine video generation failed with status: {status}"
+                        "Volcengine video generation succeeded but returned no video_url"
                     )
+                logger.info(f"火山方舟视频生成耗时：{time.monotonic() - start_ts}")
+                return Video(file=url)
 
-                remaining = poll_timeout - (time.monotonic() - start_ts)
-                if remaining <= 0:
-                    break
+            # Break out early on terminal failure statuses instead of busy-spinning.
+            if status in ("failed", "canceled", "expired"):
+                logger.error(f"Video generation failed with status '{status}': {data}")
+                raise RuntimeError(
+                    f"Volcengine video generation failed with status: {status}"
+                )
 
-                # Avoid busy-spinning: wait before polling the task status again.
-                await asyncio.sleep(min(self.POLL_INTERVAL, remaining))
+            remaining = poll_timeout - (time.monotonic() - start_ts)
+            if remaining <= 0:
+                break
 
-            logger.error(f"Timeout while generating video: {data}")
-            raise TimeoutError(
-                f"Volcengine video generation timed out after {poll_timeout}s"
-            )
+            # Avoid busy-spinning: wait before polling the task status again.
+            await asyncio.sleep(min(self.POLL_INTERVAL, remaining))
+
+        logger.error(f"Timeout while generating video: {data}")
+        raise TimeoutError(
+            f"Volcengine video generation timed out after {poll_timeout}s"
+        )
 
     async def _create_task(
         self,
-        client: httpx.AsyncClient,
+        timeout: float,
         text: str,
         ref: list[Image] | None = None,
         duration: int = 5,
@@ -193,7 +206,9 @@ class VolcengineVideoClient(VideoModelClient):
             "watermark": False,
         }
 
-        resp = await client.post(url, headers=headers, json=json_data)
+        resp = await self.client.post(
+            url, headers=headers, json=json_data, timeout=timeout
+        )
         resp.raise_for_status()
 
         data = resp.json()
@@ -201,14 +216,14 @@ class VolcengineVideoClient(VideoModelClient):
         task_id = data.get("id")
         return task_id
 
-    async def _get_task(self, client: httpx.AsyncClient, task_id: str):
+    async def _get_task(self, timeout: float, task_id: str):
         url = f"https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/{task_id}"
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.model.provider_config.get('api_key', '')}",
         }
 
-        resp = await client.get(url, headers=headers)
+        resp = await self.client.get(url, headers=headers, timeout=timeout)
         resp.raise_for_status()
 
         data = resp.json()
@@ -217,18 +232,21 @@ class VolcengineVideoClient(VideoModelClient):
 
 
 class VolcengineEmbeddingClient(EmbeddingModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
+    async def initialize(self) -> None:
+        self.client = self._build_client()
 
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
+    def _build_client(self) -> AsyncOpenAI:
         model_cfg = self.model.model_config or {}
-        embedding_cfg = (
-            model_cfg.get("embedding", {}) if isinstance(model_cfg, dict) else {}
-        )
-
+        embedding_cfg = model_cfg.get("embedding", {})
         timeout_raw = embedding_cfg.get(
             "timeout",
             model_cfg.get("timeout", 60) if isinstance(model_cfg, dict) else 60,
@@ -244,6 +262,22 @@ class VolcengineEmbeddingClient(EmbeddingModelClient):
             logger.warning(f"Invalid embedding timeout '{timeout_raw}', fallback to 60")
             validated_timeout = 60.0
 
+        return AsyncOpenAI(
+            api_key=self.model.provider_config.get("api_key", ""),
+            base_url=(self.model.provider_config.get("base_url") or "").strip()
+            or "https://ark.cn-beijing.volces.com/api/v3",
+            timeout=validated_timeout,
+        )
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+
+        model_cfg = self.model.model_config or {}
+        embedding_cfg = (
+            model_cfg.get("embedding", {}) if isinstance(model_cfg, dict) else {}
+        )
+
         slow_threshold_raw = embedding_cfg.get(
             "slow_request_threshold",
             model_cfg.get("slow_request_threshold", 5.0)
@@ -257,30 +291,24 @@ class VolcengineEmbeddingClient(EmbeddingModelClient):
         except (TypeError, ValueError):
             slow_threshold = None
 
-        async with AsyncOpenAI(
-            api_key=self.model.provider_config.get("api_key", ""),
-            base_url=(self.model.provider_config.get("base_url") or "").strip()
-            or "https://ark.cn-beijing.volces.com/api/v3",
-            timeout=validated_timeout,
-        ) as client:
-            try:
-                start_time = time.perf_counter()
-                response = await client.embeddings.create(
-                    model=self.model.model_name, input=texts
+        try:
+            start_time = time.perf_counter()
+            response = await self.client.embeddings.create(
+                model=self.model.model_name, input=texts
+            )
+            elapsed = round(time.perf_counter() - start_time, 2)
+            if slow_threshold is not None and elapsed > slow_threshold:
+                logger.warning(
+                    f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
                 )
-                elapsed = round(time.perf_counter() - start_time, 2)
-                if slow_threshold is not None and elapsed > slow_threshold:
-                    logger.warning(
-                        f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
-                    )
-                if not isinstance(getattr(response, "data", None), list):
-                    raise ProviderAPIError(
-                        f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
-                    )
-                return [item.embedding for item in response.data]
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Embedding API error: {e}")
-                return []
-            except Exception as e:
-                logger.error(f"Embedding error: {e}")
-                return []
+            if not isinstance(getattr(response, "data", None), list):
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+                )
+            return [item.embedding for item in response.data]
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Embedding API error: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"Embedding error: {e}")
+            return []
