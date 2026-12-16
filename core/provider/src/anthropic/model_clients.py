@@ -10,7 +10,6 @@ from core.provider import LLMModelClient, ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import build_llm_default_headers
 from core.provider.token_usage import TokenUsage, merge_usage_count
-from core.utils.media_refs import resolve_media_references
 
 DEFAULT_BASE_URL = "https://api.anthropic.com"
 DEFAULT_API_VERSION = "2023-06-01"
@@ -146,7 +145,6 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
     def _convert_messages(
         cls,
         request: LLMRequest,
-        raw_messages: list[dict] | None = None,
     ) -> tuple[str, list[dict]]:
         system_parts: list[str] = []
         messages: list[dict] = []
@@ -159,9 +157,7 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
             else:
                 messages.append({"role": role, "content": blocks})
 
-        for raw_message in (
-            raw_messages if raw_messages is not None else request.messages
-        ):
+        for raw_message in request.messages:
             message = (
                 raw_message if isinstance(raw_message, dict) else raw_message.to_dict()
             )
@@ -228,13 +224,11 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
     def _build_request_body(
         self,
         request: LLMRequest,
-        *,
-        resolved_messages: list[dict] | None = None,
         **overrides,
     ) -> dict:
         model_config = self.model.model_config or {}
         advanced = model_config.get("section_advanced") or {}
-        system, messages = self._convert_messages(request, resolved_messages)
+        system, messages = self._convert_messages(request)
 
         body = {
             "model": self.model.model_name,
@@ -306,8 +300,7 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
         return response
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
-        messages = await resolve_media_references(request.messages)
-        body = self._build_request_body(request, resolved_messages=messages, **kwargs)
+        body = self._build_request_body(request, **kwargs)
         start_time = time.perf_counter()
         try:
             response = await self.client.messages.create(**body)
@@ -343,10 +336,7 @@ class AnthropicCompatibleLLMClient(LLMModelClient):
     async def chat_stream(
         self, request: LLMRequest, **kwargs
     ) -> AsyncGenerator[LLMStreamChunk, None]:
-        messages = await resolve_media_references(request.messages)
-        body = self._build_request_body(
-            request, resolved_messages=messages, stream=True, **kwargs
-        )
+        body = self._build_request_body(request, stream=True, **kwargs)
         counts: dict[str, int | None] = {
             "input_tokens": None,
             "cache_creation_input_tokens": None,

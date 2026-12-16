@@ -855,3 +855,174 @@ async def test_plugin_provider_cannot_be_recreated_during_cleanup(manager, monke
     assert manager.get_provider_class("stub") is None
     with pytest.raises(ProviderAPIError, match="no longer available"):
         await client.chat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("keyword_request", [False, True])
+async def test_managed_llm_resolves_media_before_custom_client(
+    manager, monkeypatch, tmp_path, streaming, keyword_request,
+):
+    from copy import deepcopy
+
+    from core.chat.message_elements import Image
+    from core.provider import LLMRequest
+    from core.utils import media_refs
+    from tests.image_samples import PNG_DATA_URL
+
+    monkeypatch.setattr(media_refs, "get_data_path", lambda: tmp_path)
+    reference = await media_refs.store_session_media(Image(PNG_DATA_URL), "session", "message")
+    request = LLMRequest(messages=[{
+        "role": "user", "content": [reference], "_extra": {"internal": True},
+    }])
+    original = deepcopy(request)
+    received = []
+
+    async def chat(self, request, **kwargs):
+        received.append(request)
+        return "reply"
+
+    async def chat_stream(self, request, **kwargs):
+        received.append(request)
+        yield "reply"
+
+    client_type = StubProvider.models[ModelType.LLM]
+    monkeypatch.setattr(client_type, "chat", chat)
+    monkeypatch.setattr(client_type, "chat_stream", chat_stream)
+    client = manager.get_model_client("provider", "model", ModelType.LLM)
+    args = () if keyword_request else (request,)
+    kwargs = {"request": request} if keyword_request else {}
+    try:
+        if streaming:
+            assert [chunk async for chunk in client.chat_stream(*args, **kwargs)] == ["reply"]
+        else:
+            assert await client.chat(*args, **kwargs) == "reply"
+        prepared, = received
+        assert prepared is not request
+        assert prepared.messages[0].content == [{
+            "type": "image_url", "image_url": {"url": PNG_DATA_URL, "detail": "high"},
+        }]
+        assert prepared.messages[0].extra == {}
+        assert request.messages == original.messages
+        assert prepared.tool_set is request.tool_set
+    finally:
+        await manager.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("append_dictionary", [False, True])
+async def test_managed_openai_preserves_message_extensions(
+    manager, monkeypatch, streaming, append_dictionary,
+):
+    from copy import deepcopy
+    from unittest.mock import AsyncMock, MagicMock
+
+    from core.agent.message import OpenAIMessage
+    from core.provider import LLMRequest
+    from core.provider.openai_compatible import OpenAICompatibleLLMClient
+
+    message = {"role": "assistant", "content": "Answer:", "prefix": True,
+               "custom_options": {"enabled": False}, "_extra": {"private": True}}
+    request = LLMRequest(messages=[] if append_dictionary else [message])
+    if append_dictionary:
+        request.messages.append(message)
+    original = deepcopy(request.messages)
+    sdk = MagicMock()
+    stream = MagicMock()
+    stream.__aiter__.return_value = []
+    sdk.close = AsyncMock()
+    sdk.chat.completions.create = AsyncMock(
+        return_value=stream if streaming else SimpleNamespace(choices=[]),
+    )
+    monkeypatch.setitem(StubProvider.models, ModelType.LLM, OpenAICompatibleLLMClient)
+    monkeypatch.setattr(OpenAICompatibleLLMClient, "_build_client", lambda self: sdk)
+    client = manager.get_model_client("provider", "model", "llm")
+    try:
+        if streaming:
+            assert [chunk async for chunk in client.chat_stream(request)] == []
+        else:
+            await client.chat(request)
+        sent, = sdk.chat.completions.create.await_args.kwargs["messages"]
+        assert sent == {key: value for key, value in message.items() if key != "_extra"}
+        assert request.messages == original
+        if not append_dictionary:
+            assert isinstance(request.messages[0], OpenAIMessage)
+            stored = request.messages[0].to_memory_dict()
+            assert stored["prefix"] is True
+            assert stored["_extra"]["private"] is True
+    finally:
+        await manager.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("change", ["reload", "disable", "remove"])
+async def test_readiness_checked_after_media_resolution(manager, monkeypatch, streaming, change):
+    from core.provider import LLMRequest
+    import core.provider.provider_manager as module
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def resolve(messages):
+        started.set()
+        await release.wait()
+        return [{"role": "user", "content": "resolved"}]
+
+    async def initialize(self):
+        self.resource_available = True
+
+    async def terminate(self):
+        self.resource_available = False
+
+    async def chat(self, request=None):
+        assert self.resource_available
+        self.calls = getattr(self, "calls", 0) + 1
+        return "reply"
+
+    async def chat_stream(self, request):
+        assert self.resource_available
+        self.calls += 1
+        yield "reply"
+
+    cls = StubProvider.models[ModelType.LLM]
+    for name, method in {"initialize": initialize, "terminate": terminate,
+                         "chat": chat, "chat_stream": chat_stream}.items():
+        monkeypatch.setattr(cls, name, method)
+    monkeypatch.setattr(module, "resolve_media_references", resolve)
+    client = manager.get_model_client("provider", "model", "llm")
+    await client.chat()
+
+    async def invoke():
+        request = LLMRequest(messages=[{"role": "user", "content": "image"}])
+        if streaming:
+            return [chunk async for chunk in client.chat_stream(request)]
+        return await client.chat(request)
+
+    pending = asyncio.create_task(invoke())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        if change == "reload":
+            config = manager.kira_config["providers"]["provider"]
+            config["provider_config"]["api_key"] = "new"
+            manager.set_provider("provider", config)
+        elif change == "disable":
+            disable(manager)
+        else:
+            manager.delete_model("provider", "llm", client.model.model_id)
+        await manager.wait_for_client_cleanup()
+        assert not client.resource_available
+        release.set()
+        if change == "reload":
+            assert await asyncio.wait_for(pending, timeout=2) == (["reply"] if streaming else "reply")
+            assert client.calls == 2
+        else:
+            with pytest.raises(ProviderAPIError):
+                await asyncio.wait_for(pending, timeout=2)
+            assert client.calls == 1
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+        await manager.terminate()
