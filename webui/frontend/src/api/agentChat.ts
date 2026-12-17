@@ -20,6 +20,7 @@ export interface AgentInfo {
 }
 export interface AgentSnapshot extends AgentInfo {
   preset_id: string | null
+  context_usage: { used: number | null; limit: number | null } | null
   messages: {
     role: 'user' | 'assistant' | 'tool'
     content: string | Record<string, unknown>[] | null

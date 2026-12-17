@@ -605,12 +605,19 @@ class SubAgentManager:
             if step.assistant_message is not None and agent.partial is not None:
                 settle_partial(step.assistant_message)
             agent.step = step
+            response = step.llm_response
+            if response is not None and response.status == "success":
+                # Each step includes the preceding history, so never sum across steps.
+                usage = response.usage
+                agent.session.data["subagent"]["context_usage"] = {
+                    "used": usage.total_tokens if usage else None,
+                    "limit": step.model.metadata.limits.context,
+                }
             self._changed()
             if step.assistant_message is not None and step.assistant_message.content:
                 agent.result = step.assistant_message.content
             if step.err:
                 agent.error = step.err
-            response = step.llm_response
             if response is not None:
                 try:
                     await self.session_manager.db.add_telemetry_llm_usage(
@@ -927,10 +934,11 @@ class SubAgentManager:
             value = message.to_memory_dict()
             identity = value["_extra"]["llm_message_id"]
             visible[identity] = value
-        state = session.data.get("subagent", {})
+        state = (agent.session if agent else session).data.get("subagent", {})
         return {
             **self._info(session, agent),
             "preset_id": state.get("preset_id"),
+            "context_usage": state.get("context_usage"),
             "messages": list(visible.values()),
         }
 

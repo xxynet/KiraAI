@@ -7,21 +7,6 @@
         <button type="button" class="rounded-lg border border-control p-2 text-theme-subtle" :aria-label="t('agent_chat.delete_title')" @click="$emit('delete')"><Delete class="h-4 w-4" aria-hidden="true" /></button>
       </div>
     </header>
-    <div v-if="detailsOpen" class="mx-auto w-full max-w-[1280px] shrink-0 px-4 pt-4 sm:px-6">
-      <section id="agent-details" class="max-h-[40dvh] overflow-y-auto rounded-xl border border-divider p-4">
-        <h3 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.details') }}</h3>
-        <dl class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
-          <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
-          <div><dt class="text-theme-subtle">{{ t('agent_chat.model') }}</dt><dd class="mt-1 break-words text-theme-body">{{ presetModelLabel }}</dd></div>
-          <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
-          <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
-        </dl>
-        <p v-if="preset?.description" class="mt-4 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
-        <p class="mt-4 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
-        <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
-        <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
-      </section>
-    </div>
     <div ref="messageList" @scroll="onScroll" class="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
       <div class="mx-auto max-w-[1280px] space-y-6">
         <p v-if="store.storageError" role="alert" class="text-sm text-status-danger">{{ t('agent_chat.storage_error') }}</p>
@@ -91,7 +76,44 @@
       <p v-if="attachmentError" role="alert" class="mb-2 text-sm text-status-danger">{{ attachmentError }}</p>
       <input ref="imageInput" type="file" multiple accept="image/*" class="hidden" @change="selectAttachments($event, 'image')" />
       <input ref="fileInput" type="file" multiple class="hidden" @change="selectAttachments($event, 'file')" />
-      <div class="ui-textarea composer-input rounded-3xl px-3 pb-3 pt-4">
+      <section
+        v-if="detailsOpen"
+        id="agent-details"
+        class="mx-2 -mb-4 max-h-[38dvh] overflow-y-auto rounded-t-2xl border border-divider bg-[var(--color-chat-surface)] px-4 pb-7 pt-3 text-sm sm:mx-3"
+        aria-labelledby="agent-details-title"
+      >
+        <div class="flex items-center justify-between gap-3">
+          <h3 id="agent-details-title" class="font-semibold text-theme-strong">{{ t('agent_chat.details') }}</h3>
+          <button type="button" class="text-theme-subtle hover:underline" @click="detailsOpen = false">{{ t('common.close') }}</button>
+        </div>
+        <dl class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-theme-body">
+          <dt class="text-theme-subtle">{{ t('agent_chat.conversation_id') }}</dt>
+          <dd class="break-all font-mono">{{ conversation.id }}</dd>
+          <dt class="text-theme-subtle">{{ t('agent_chat.context_usage') }}</dt>
+          <dd class="tabular-nums" :title="t('agent_chat.context_hint')">
+            <div class="flex flex-wrap justify-between gap-x-2">
+              <span>{{ contextUsage?.used?.toLocaleString() ?? '—' }} / {{ contextUsage?.limit?.toLocaleString() ?? '—' }} Tokens</span>
+              <span>{{ contextPercent == null ? t('agent_chat.context_unknown') : t('agent_chat.context_percent', { percent: contextPercent }) }}</span>
+            </div>
+            <div v-if="contextPercent != null" class="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--color-hover)]" aria-hidden="true">
+              <div class="h-full rounded-full bg-current" :style="{ width: Math.min(contextPercent, 100) + '%' }"></div>
+            </div>
+          </dd>
+        </dl>
+        <details class="mt-3 text-theme-subtle" @toggle="scrollToLatest">
+          <summary class="cursor-pointer break-words">{{ t('agent_chat.model') }} · {{ presetModelLabel }}</summary>
+          <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-3">
+            <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
+            <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
+            <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
+          </dl>
+          <p v-if="preset?.description" class="mt-2 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
+          <p class="mt-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
+          <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
+          <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
+        </details>
+      </section>
+      <div class="ui-textarea composer-input relative rounded-3xl px-3 pb-3 pt-4">
         <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" @paste="pasteAttachments" />
         <div class="mt-3 flex items-center justify-between gap-3">
           <div class="flex items-center gap-2">
@@ -168,7 +190,14 @@ const presetModelLabel = computed(() => {
   if (!conversation.value?.presetId) return t('agent_chat.default_model')
   return t(props.loadingPresets ? 'agent_chat.loading_presets' : 'agent_chat.unavailable_model')
 })
+const contextUsage = computed(() => conversation.value?.contextUsage)
+const contextPercent = computed(() => {
+  const usage = contextUsage.value
+  if (usage?.used == null || usage.limit == null || usage.limit <= 0) return null
+  return Math.round(usage.used / usage.limit * 1000) / 10
+})
 const detailsOpen = ref(false)
+watch(detailsOpen, scrollToLatest, { flush: 'post' })
 const messageList = ref<HTMLElement>()
 const composerTextarea = ref<InstanceType<typeof UiTextarea>>()
 const imageInput = ref<HTMLInputElement>()
@@ -245,7 +274,7 @@ function resizeComposer() {
 watch(() => conversation.value?.draft, resizeComposer, { flush: 'post' })
 watch(() => conversation.value?.messages.map(message => [message.text, message.reasoning, message.status, message.tools, message.attachments]), scrollToLatest, { deep: true, flush: 'post' })
 watch(showThinking, scrollToLatest, { flush: 'post' })
-watch(() => conversation.value?.id, () => { attachmentError.value = ''; followLatest = true; void scrollToLatest(); void nextTick(resizeComposer) })
+watch(() => conversation.value?.id, () => { detailsOpen.value = false; attachmentError.value = ''; followLatest = true; void scrollToLatest(); void nextTick(resizeComposer) })
 onMounted(() => { resizeComposer(); void scrollToLatest() })
 </script>
 
