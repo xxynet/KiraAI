@@ -59,6 +59,10 @@ class DatabaseManager:
 
             @event.listens_for(self.engine.sync_engine, "connect")
             def configure_sqlite(dbapi_connection, _connection_record) -> None:
+                # SQLite lower() only handles ASCII without the ICU extension.
+                dbapi_connection.create_function(
+                    "casefold", 1, lambda value: value.casefold() if value else value
+                )
                 # Apply the lock timeout to every connection, including pool replacements.
                 cursor = dbapi_connection.cursor()
                 try:

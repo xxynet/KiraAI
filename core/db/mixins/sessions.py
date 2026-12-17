@@ -122,11 +122,35 @@ class ChatSessionMixin:
         *,
         include_content: bool = True,
         kind: str | None = None,
+        search: str = "",
+        recent_first: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[dict]:
         """Read session snapshots with optional filtering and message content."""
         query = self._chat_session_query(include_content=include_content)
         if kind is not None:
             query = query.where(ChatSessionRecord.kind == kind)
+        # Exclude malformed records before slicing so they cannot consume page slots.
+        if limit is not None or offset:
+            query = query.where(
+                ChatSessionRecord.session_key.like("%:%:%"),
+                func.json_type(ChatSessionRecord.data) == "object",
+            )
+        needle = search.strip().casefold()
+        if needle:
+            query = query.where(
+                (func.instr(func.casefold(ChatSessionRecord.session_key), needle) > 0)
+                | (func.instr(func.casefold(ChatSessionRecord.title), needle) > 0)
+            )
+        if recent_first:
+            query = query.order_by(
+                ChatSessionRecord.updated_at.desc(), ChatSessionRecord.session_key
+            )
+        if limit is not None:
+            query = query.limit(limit)
+        if offset:
+            query = query.offset(offset)
         async with self.db.get_session() as session:
             result = await session.execute(query)
             return [dict(row) for row in result.mappings()]

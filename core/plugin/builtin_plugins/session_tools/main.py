@@ -14,6 +14,14 @@ from core.utils.time_utils import format_timestamp
 from .handoff import HANDOFF_KEY, SessionHandoff
 from .tools import ReadMessagesTool, SearchMessagesTool, SessionViewTool
 
+RECENT_SESSION_LIMIT = 10
+
+SESSION_LIST_PROMPT = """
+### session_list 工具说明
+- 浏览全部会话或查找未列出的会话时调用。省略 query 分页列出全部，填写 query 按 SID 或标题搜索。
+- 结果按更新时间从新到旧排列。继续翻页时保持 query 不变，将 next_offset 传给 offset，直到 next_offset 为 null。
+"""
+
 SESSION_VIEW_PROMPT = """
 ### session_view 工具说明
 - 查看会话标题、描述、创建／更新时间、历史消息数量及上下文轮次数量，不返回聊天正文。
@@ -49,7 +57,7 @@ SESSION_SEND_PROMPT = """
 到达目标会话后仍可根据交流需要继续前往其他会话，也可回到来源会话；每次调用都应有具体目的，避免无意义地来回转发。
 程序会记录跨会话调用链，并限制每条链的调用总数和短时间内的重复传递。被拦截后请停止自动转发，等待用户的新消息。
 
-`target` 使用完整的会话标识（SID），可以来自「当前存在的会话」列表中逐字复制的完整会话标识、记忆中的记录或用户告知等来源。
+`target` 使用完整的会话标识（SID），可以来自最近活跃的会话列表或 session_list 结果中逐字复制的完整会话标识、记忆中的记录或用户告知等来源。
 只要能确定 SID 对应目标，即使目标未出现在会话列表中，也可直接调用 `session_send`。
 `adapter_name` 是用户配置的适配器实例名，可能是任意名称，和 QQ、Telegram 等
 平台名称没有必然关系；不得根据平台猜测。
@@ -557,19 +565,72 @@ class SessionPlugin(BasePlugin):
         except Exception as e:
             return f"failed to send: {e}"
 
+    @register.tool(
+        name="session_list",
+        description="按更新时间从新到旧分页列出会话标识和标题。可按 SID 或标题进行不区分大小写的子串搜索。",
+        params={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 200},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 20,
+                },
+            },
+            "required": [],
+        },
+    )
+    async def session_list(
+        self,
+        event: KiraMessageBatchEvent,
+        query: str = "",
+        offset: int = 0,
+        limit: int = 20,
+    ) -> str:
+        """Expose the same directory fields as the recent sessions prompt."""
+        if not isinstance(query, str) or len(query) > 200:
+            return "Error: query must be a string of at most 200 characters"
+        if type(offset) is not int or offset < 0:
+            return "Error: offset must be a non-negative integer"
+        if type(limit) is not int or not 1 <= limit <= 100:
+            return "Error: limit must be an integer between 1 and 100"
+        entries = await self.ctx.session_mgr.get_sessions(
+            include_content=False,
+            kind="im",
+            recent_first=True,
+            search=query,
+            offset=offset,
+            limit=limit + 1,
+        )
+        return json.dumps(
+            {
+                "sessions": [
+                    {"session_id": session.sid, "title": session.session_title}
+                    for session in entries[:limit]
+                ],
+                "next_offset": offset + limit if len(entries) > limit else None,
+            },
+            ensure_ascii=False,
+        )
+
     async def get_session_list_prompt(self) -> str:
-        """List stored IM sessions for the cross-session tools."""
+        """List the most recently updated IM sessions for the cross-session tools."""
         sessions = await self.ctx.session_mgr.get_sessions(
-            include_content=False, kind="im"
+            include_content=False,
+            kind="im",
+            recent_first=True,
+            limit=RECENT_SESSION_LIMIT,
         )
         session_list = "\n".join(
-            f"{session.sid}(title: {session.session_title})"
-            for session in sessions
-            if isinstance(session.data, dict)
+            f"{session.sid}(title: {session.session_title})" for session in sessions
         )
         return (
-            "以下列出已记录会话的完整标识。session_send 也可使用记忆中的记录或用户提供的信息。"
-            "跨会话读取时须从列表中逐字复制标识，并单独通过读取授权。"
+            f"最多显示最近更新的 {RECENT_SESSION_LIMIT} 个会话。浏览全部或搜索会话请调用 session_list。"
+            "session_send 也可使用记忆中的记录或用户提供的信息。"
+            "跨会话读取时须从下方列表或 session_list 结果中逐字复制标识，并单独通过读取授权。"
             "adapter_name 是配置实例名，不代表平台类型，不能自行替换或猜测。\n"
             f"{session_list}"
         )
@@ -577,7 +638,7 @@ class SessionPlugin(BasePlugin):
     @on.llm_request(priority=Priority.LOW)
     async def inject_session_prompt(self, _event, req: LLMRequest, *_):
         """Expose enabled read tools and their instructions on each request."""
-        prompts = [SESSION_SEND_PROMPT]
+        prompts = [SESSION_LIST_PROMPT, SESSION_SEND_PROMPT]
         for tool_type, prompt in (
             (SessionViewTool, SESSION_VIEW_PROMPT),
             (SearchMessagesTool, MESSAGE_SEARCH_PROMPT),
