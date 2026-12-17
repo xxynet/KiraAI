@@ -126,6 +126,7 @@ class RemoteModelInfo:
     description: str | None = None
     model_type: ModelType | None = None
     metadata: ModelMetadata = field(default_factory=ModelMetadata)
+    owned_by: str | None = None
 
     def to_public_dict(self) -> dict[str, object]:
         """Return the public catalog fields, omitting unknown values."""

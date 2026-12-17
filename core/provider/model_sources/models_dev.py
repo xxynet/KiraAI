@@ -200,8 +200,12 @@ def _providers_by_url(
     return [p for p in catalog.values() if _endpoint(p.api) == endpoint]
 
 
-def _shared_capabilities(
-    model_id: str, candidates: list[RemoteModelInfo], *, catalog: _Catalog | None = None
+def _candidate_metadata(
+    model: RemoteModelInfo,
+    candidates: list[RemoteModelInfo],
+    *,
+    catalog: _Catalog | None,
+    known_endpoint: bool,
 ) -> RemoteModelInfo | None:
     identities = {
         m.metadata.canonical_model_id
@@ -213,6 +217,8 @@ def _shared_capabilities(
 
     # Prefer the original model only for global matches, never for a known endpoint.
     preferred = ModelCapabilities()
+    context = None
+    efforts = None
     if catalog is not None and identities:
         canonical_id = next(iter(identities))
         provider_id, _, upstream_id = canonical_id.partition("/")
@@ -221,7 +227,19 @@ def _shared_capabilities(
         if original and original.metadata.canonical_model_id in (None, canonical_id):
             preferred = original.metadata.capabilities
 
-    # Only transfer capabilities. Pricing and limits depend on the serving endpoint.
+            # Only a verified owner can supply proxy context and effort levels.
+            if (
+                not known_endpoint
+                and model.owned_by == provider_id
+                and model.id == upstream_id
+                and original.metadata.canonical_model_id == canonical_id
+            ):
+                limit = original.metadata.limits.context
+                if limit and limit > 0:
+                    context = limit
+                if original.metadata.reasoning_options:
+                    efforts = original.metadata.reasoning_options.efforts
+
     agreed = {}
     for field in fields(ModelCapabilities):
         value = getattr(preferred, field.name)
@@ -230,8 +248,9 @@ def _shared_capabilities(
             continue
         values = {
             value
-            for model in candidates
-            if (value := getattr(model.metadata.capabilities, field.name)) is not None
+            for candidate in candidates
+            if (value := getattr(candidate.metadata.capabilities, field.name))
+            is not None
         }
         if len(values) == 1:
             agreed[field.name] = values.pop()
@@ -245,13 +264,19 @@ def _shared_capabilities(
         if len(options) == 1 and agreed.get("reasoning") is not False
         else None
     )
-    if not agreed and reasoning_options is None:
+    reasoning = model.metadata.capabilities.reasoning
+    if reasoning is None:
+        reasoning = agreed.get("reasoning")
+    if efforts and reasoning is not False and not reasoning_options:
+        reasoning_options = ReasoningOptions(efforts=efforts)
+    if not agreed and reasoning_options is None and context is None:
         return None
     return RemoteModelInfo(
-        id=model_id,
+        id=model.id,
         metadata=ModelMetadata(
             capabilities=ModelCapabilities(**agreed),
             reasoning_options=reasoning_options,
+            limits=ModelLimits(context=context),
         ),
     )
 
@@ -369,15 +394,18 @@ class ModelsDevClient:
                         provider.models[model_id]
                     )
 
-        for model_id, entries in candidates.items():
-            if extra := _shared_capabilities(
-                model_id, entries, catalog=catalog if model_id in missing else None
-            ):
-                matches[model_id] = extra
-        return [
-            _fill_missing(model, matches[model.id]) if model.id in matches else model
-            for model in models
-        ]
+        results = []
+        for model in models:
+            extra = matches.get(model.id)
+            if model.id in candidates:
+                extra = _candidate_metadata(
+                    model,
+                    candidates[model.id],
+                    catalog=catalog if model.id in missing else None,
+                    known_endpoint=bool(providers),
+                )
+            results.append(_fill_missing(model, extra) if extra else model)
+        return results
 
     async def enrich_models(
         self,

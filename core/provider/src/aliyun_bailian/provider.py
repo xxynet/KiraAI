@@ -1,7 +1,8 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType, RemoteModelInfo
+from core.provider import BaseProvider, ModelMetadata, ModelType, RemoteModelInfo
 from core.provider.model_sources import models_dev_client
+from core.provider.model_sources.openai_compatible import parse_model_limits
 
 from .model_clients import (
     BailianCosyVoiceTTSClient,
@@ -77,7 +78,12 @@ def _infer_type(model_id: str) -> str:
 
 
 def _annotate(
-    model_id: str, name: str, description: str = "", forced_type: str | None = None
+    model_id: str,
+    name: str,
+    description: str = "",
+    forced_type: str | None = None,
+    *,
+    metadata: ModelMetadata | None = None,
 ) -> RemoteModelInfo:
     model_type = forced_type or _infer_type(model_id)
     return RemoteModelInfo(
@@ -85,6 +91,7 @@ def _annotate(
         name=name,
         description=_tag(model_type, description),
         model_type=ModelType(model_type),
+        metadata=metadata or ModelMetadata(),
     )
 
 
@@ -341,7 +348,14 @@ class BailianProvider(BaseProvider):
                 description = item.get("owned_by")
             if not isinstance(description, str):
                 description = ""
-            models.append(_annotate(model_id, name, description))
+            models.append(
+                _annotate(
+                    model_id,
+                    name,
+                    description,
+                    metadata=ModelMetadata(limits=parse_model_limits(item)),
+                )
+            )
 
         # Remote succeeded: fill multimodal IDs that OpenAI-compatible /models omits.
         models = _merge_native_catalog(models)
