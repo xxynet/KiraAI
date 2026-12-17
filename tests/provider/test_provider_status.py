@@ -527,6 +527,24 @@ def test_sync_persists_discovered_metadata_for_runtime(api, manager, monkeypatch
     assert "metadata" not in client.model.model_config
 
 
+def test_audio_prices_follow_configured_modalities(manager):
+    pricing = {"input_audio": 0, "output_audio": 2}
+    metadata = ModelMetadata.from_dict(
+        {"capabilities": {"input_modalities": ["audio"]}, "pricing": pricing}
+    )
+    remote = RemoteModelInfo(id="audio", metadata=metadata)
+    assert remote.to_public_dict()["metadata"]["pricing"] == {"input_audio": 0}
+    assert metadata.pricing.output_audio == 2
+
+    model_id = manager.register_model("provider", "llm", "audio", metadata=metadata)
+    entry = manager.get_models("provider")["llm"][model_id]
+    assert entry["metadata"]["pricing"] == {"input_audio": 0}
+
+    metadata = ModelMetadata.from_dict({"pricing": pricing})
+    manager.update_model("provider", "llm", model_id, metadata=metadata)
+    assert "metadata" not in manager.get_models("provider")["llm"][model_id]
+
+
 def test_sync_rejects_invalid_metadata_before_deleting_models(api, manager):
     result = api.post("/api/providers/provider/models/sync/llm", json={
         "add_models": [{"id": "new", "metadata": {"capabilities": {"input_modalities": ["bad"]}}}],

@@ -104,7 +104,12 @@ class ModelMetadata:
 
     def to_dict(self) -> dict:
         data = _METADATA.dump_python(self, mode="json", exclude_none=True)
-        for key in ("capabilities", "limits"):
+        if pricing := data.get("pricing"):
+            if ModelModality.AUDIO not in (self.capabilities.input_modalities or ()):
+                pricing.pop("input_audio", None)
+            if ModelModality.AUDIO not in (self.capabilities.output_modalities or ()):
+                pricing.pop("output_audio", None)
+        for key in ("capabilities", "limits", "pricing"):
             if not data.get(key):
                 data.pop(key, None)
         return data

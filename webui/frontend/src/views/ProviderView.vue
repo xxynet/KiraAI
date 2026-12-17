@@ -819,13 +819,17 @@ async function handleAddModel() {
     const form = modelForm.value
     await loadModelMetadata()
     if (!modelDialogVisible.value || form !== modelForm.value || selectedId.value !== providerId) return
-    const prices = Object.values(form.metadata.pricing ?? {}).filter(n => n !== undefined)
+    const pricing = { ...form.metadata.pricing }
+    if (!form.metadata.capabilities?.input_modalities?.includes('audio')) delete pricing.input_audio
+    if (!form.metadata.capabilities?.output_modalities?.includes('audio')) delete pricing.output_audio
+    const prices = Object.values(pricing).filter(n => n !== undefined)
     if (prices.some(n => !Number.isFinite(n) || n < 0)) {
       notify(t('provider.settings.pricing.invalid'), 'error')
       return
     }
     const metadata = deepClone(form.metadata)
-    if (!prices.length) delete metadata.pricing
+    if (prices.length) metadata.pricing = pricing
+    else delete metadata.pricing
     if (Object.values(metadata.limits ?? {}).some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) {
       notify(t('provider.settings.invalid'), 'error')
       return

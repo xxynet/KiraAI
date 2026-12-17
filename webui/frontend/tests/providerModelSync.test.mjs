@@ -116,8 +116,13 @@ test('manual add waits for exact lookup, ignores stale responses and preserves e
     assert.deepEqual(notifications.at(-1), ['provider.settings.pricing.invalid', 'error'])
     assert.equal(saved.length, 1)
   }
-  ctx.modelForm.value.metadata.pricing = { input: undefined }
+  ctx.modelForm.value.metadata.pricing = { input: undefined, input_audio: -1 }
   await ctx.handleAddModel()
   assert.equal(saved.length, 2)
   assert.equal(saved[1].metadata.pricing, undefined)
+
+  ctx.editModel('llm', 'id', saved[1])
+  ctx.modelForm.value.metadata.pricing = { input_audio: 1, output_audio: 0 }
+  await ctx.handleAddModel()
+  assert.deepEqual(saved[2].metadata.pricing, { output_audio: 0 })
 })
