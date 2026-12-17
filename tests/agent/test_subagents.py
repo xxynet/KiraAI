@@ -773,6 +773,29 @@ async def test_context_usage_survives_interrupt_during_tool(agents):
 
 
 @pytest.mark.anyio
+async def test_context_usage_uses_the_model_that_answered_after_failover(agents):
+    from httpx import Request
+    from openai import APIConnectionError
+
+    manager, _, parent, primary = agents
+    primary.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    primary.chat.side_effect = APIConnectionError(request=Request("POST", "https://example.test"))
+    fallback = SimpleNamespace(
+        model=SimpleNamespace(
+            provider_id="fallback", provider_name="fallback", model_id="backup",
+            model_name="Backup", metadata=ModelMetadata(limits=ModelLimits(context=8000)),
+        ),
+        chat=AsyncMock(return_value=LLMResponse("done", input_tokens=900, output_tokens=100)),
+    )
+    info = await manager.spawn(
+        "task", parent_id=parent.internal_id, model_group=[primary, fallback]
+    )
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    assert snapshot["context_usage"] == {"used": 1000, "limit": 8000}
+
+
+@pytest.mark.anyio
 async def test_context_usage_tracks_last_call(agents):
     manager, sessions, parent, model = agents
     model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))

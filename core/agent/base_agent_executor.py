@@ -51,6 +51,9 @@ class BaseAgentExecutionContext:
 
     messages: list[OpenAIMessage] = field(default_factory=list)
     new_messages: list[OpenAIMessage] = field(default_factory=list)
+    current_model: ModelInfo | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         self.messages[:] = [
@@ -116,7 +119,6 @@ class BaseAgentExecutor(Generic[ContextT]):
         tool_executor: ToolExecutor | None = None,
         config: AgentExecutionConfig | None = None,
         on_result: Callable[[AgentStepResult], Awaitable[None]] | None = None,
-        on_response: Callable[[ModelInfo, LLMResponse], None] | None = None,
     ) -> None:
         self.model_group = model_group.copy()
         self.context = context
@@ -124,7 +126,6 @@ class BaseAgentExecutor(Generic[ContextT]):
         self.hooks = hooks if hooks is not None else AgentExecutionHooks()
         self.config = config if config is not None else AgentExecutionConfig()
         self.on_result = on_result
-        self.on_response = on_response
         self.tool_executor = (
             tool_executor if tool_executor is not None else ToolExecutor()
         )
@@ -590,6 +591,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                 if run_state.abort_requested.is_set():
                     return
                 run_state.model = model.model
+                ctx.current_model = model.model
                 provider_name = model.model.provider_name
                 model_name = model.model.model_name
                 try:
@@ -708,9 +710,6 @@ class BaseAgentExecutor(Generic[ContextT]):
                             comp_id=model.model.provider_name,
                         )
 
-            # A tool interruption can end the run before it yields a step result.
-            if self.on_response is not None and llm_resp.status == "success":
-                self.on_response(model.model, llm_resp)
             if run_state.abort_requested.is_set():
                 return
             if llm_resp.status == "error":

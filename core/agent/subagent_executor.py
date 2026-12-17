@@ -160,6 +160,18 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
         ]
         return manager.build_skills_prompt(skills).to_string() if skills else None
 
+    async def on_llm_response(
+        self, ctx: SubAgentExecutionContext, response: LLMResponse
+    ) -> bool:
+        if response.status == "success" and ctx.current_model is not None:
+            # Record the latest call before an interrupted tool can skip the step result.
+            usage = response.usage
+            ctx.event.agent_session.data["subagent"]["context_usage"] = {
+                "used": usage.total_tokens if usage else None,
+                "limit": ctx.current_model.metadata.limits.context,
+            }
+        return False
+
     async def on_tool_call(self, ctx: ToolCallContext) -> None:
         for handler in event_handler_reg.get_handlers(EventType.ON_TOOL_CALL):
             await handler.exec_handler(ctx)
