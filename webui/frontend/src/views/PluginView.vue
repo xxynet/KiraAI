@@ -879,7 +879,7 @@
               </div>
             </div>
             <UiButton
-              v-if="detailsStoreItem?.installed && pluginUpdates.has(detailsStoreItem.id)"
+              v-if="detailsStoreItem?.installed && selectedInstalledPlugin?.repo && pluginUpdates.has(detailsStoreItem.id)"
               class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
               variant="success"
               :disabled="enqueueingUpdates || updatingPlugins.has(detailsStoreItem.id)"
@@ -968,7 +968,7 @@
             </div>
             <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="pt-4">
               <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
-              <p v-else class="text-sm text-theme-subtle">{{ $t(selectedPluginInstalled ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
+              <p v-else class="text-sm text-theme-subtle">{{ $t(selectedInstalledPlugin ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
             </div>
             <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="pt-4">
               <PluginComments :key="selectedPlugin.id" :plugin-id="selectedPlugin.id" />
@@ -979,7 +979,7 @@
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
                 <button type="button" class="text-status-info hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
               </div>
-              <p v-else-if="!selectedPluginInstalled" class="text-sm text-theme-subtle">{{ $t('plugin.components_not_installed') }}</p>
+              <p v-else-if="!selectedInstalledPlugin" class="text-sm text-theme-subtle">{{ $t('plugin.components_not_installed') }}</p>
               <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
             </div>
           </div>
@@ -1253,7 +1253,7 @@ const pluginDetailsTab = ref<typeof pluginDetailsTabs[number]>('readme')
 const pluginComponents = ref<PluginComponent[]>([])
 const pluginComponentsLoading = ref(false)
 const pluginComponentsError = ref(false)
-const selectedPluginInstalled = computed(() => plugins.value.some(item => item.id === selectedPlugin.value?.id))
+const selectedInstalledPlugin = computed(() => plugins.value.find(item => item.id === selectedPlugin.value?.id))
 const pluginDetailsVisible = ref(false)
 const selectedPlugin = ref<PluginItem | PluginStoreItem | null>(null)
 const pluginReadme = ref<string | null>(null)
@@ -1412,17 +1412,23 @@ function openConfirm(title: string, message: string, buttonText: string, action:
   confirmModalRef.value?.open()
 }
 
-async function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: typeof pluginDetailsTabs[number] = 'readme') {
-  const request = ++pluginDetailsRequest
+function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: typeof pluginDetailsTabs[number] = 'readme') {
   pluginDetailsTab.value = tab
-  pluginComponents.value = []
-  pluginComponentsError.value = false
-  pluginComponentsLoading.value = false
   pluginIconFailed.value = false
   selectedPlugin.value = plugin
   pluginDetailsVisible.value = true
+  void loadPluginDetailsContent()
+}
+
+async function loadPluginDetailsContent() {
+  const plugin = selectedPlugin.value
+  if (!plugin) return
+  const request = ++pluginDetailsRequest
+  pluginComponents.value = []
+  pluginComponentsError.value = false
+  pluginComponentsLoading.value = false
   pluginReadme.value = null
-  const installedPlugin = plugins.value.find(item => item.id === plugin.id)
+  const installedPlugin = selectedInstalledPlugin.value
   const readmeRef = installedPlugin ? 'HEAD' : getStoreReadmeRef('commit_sha' in plugin ? plugin.commit_sha : null)
   pluginReadmeRef.value = readmeRef
 
@@ -1696,8 +1702,16 @@ async function refreshPluginTasks() {
     pluginTasks.value = response.data
     taskQueueLoadError.value = false
     taskPollFailures = 0
-    if (lostTasks || response.data.some(task => ['completed', 'failed'].includes(task.status) && previous.has(task.task_id) && previous.get(task.task_id) !== task.status)) {
+    const finishedTasks = response.data.filter(task =>
+      ['completed', 'failed'].includes(task.status) && previous.has(task.task_id) && previous.get(task.task_id) !== task.status,
+    )
+    if (lostTasks || finishedTasks.length) {
       await loadPlugins()
+      const selected = selectedPlugin.value
+      if (taskQueueMounted && pluginDetailsVisible.value && selected && selectedInstalledPlugin.value
+        && finishedTasks.some(task => task.operation === 'update' && task.status === 'completed' && task.plugin_id === selected.id)) {
+        void loadPluginDetailsContent()
+      }
       for (const task of response.data.filter(task => task.status === 'completed')) {
         if (task.operation === 'update' && task.plugin_id && pluginUpdates.value.get(task.plugin_id)?.commit_sha === task.commit_sha) {
           pluginUpdates.value.delete(task.plugin_id)
