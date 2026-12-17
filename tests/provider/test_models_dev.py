@@ -229,35 +229,50 @@ async def test_global_match_prefers_original_capabilities(tmp_path, download):
     assert limited.metadata.capabilities.attachment is False
 
 
-async def test_proxy_context_requires_matching_owner_and_canonical_id(tmp_path, download):
+async def test_proxy_context_and_pricing_require_matching_owner_and_id(
+    tmp_path, download
+):
     data = json.loads(download.return_value)
     data["lab"]["models"]["a"]["canonical_model_id"] = "lab/a"
     data["other"]["models"]["a"].update(
-        canonical_model_id="lab/a", limit={"context": 500}
+        canonical_model_id="lab/a", limit={"context": 500}, cost={"input": 7}
     )
     download.return_value = json.dumps(data).encode()
     client = ModelsDevClient(cache_dir=tmp_path)
     proxy = RemoteModelInfo(id="a", owned_by="lab")
     explicit = RemoteModelInfo(
-        id="a", owned_by="lab", metadata=ModelMetadata(limits=ModelLimits(context=400))
+        id="a",
+        owned_by="lab",
+        metadata=ModelMetadata(
+            limits=ModelLimits(context=400), pricing=ModelPricing(input=0)
+        ),
     )
     inferred, direct, unknown, wrong = await client.enrich_models(
-        [proxy, explicit, RemoteModelInfo(id="a"), RemoteModelInfo(id="a", owned_by="other")],
+        [
+            proxy,
+            explicit,
+            RemoteModelInfo(id="a"),
+            RemoteModelInfo(id="a", owned_by="other"),
+        ],
         base_url="https://proxy.example/v1",
     )
     assert inferred.metadata.limits == ModelLimits(context=1000)
-    assert inferred.metadata.pricing is None
+    assert inferred.metadata.pricing == ModelPricing(input=1, output=2, cache_read=0)
+    assert direct.metadata.pricing == ModelPricing(input=0, output=2, cache_read=0)
+    assert unknown.metadata.pricing is wrong.metadata.pricing is None
     assert "owned_by" not in inferred.to_public_dict()
     assert direct.metadata.limits.context == 400
     assert unknown.metadata.limits.context is wrong.metadata.limits.context is None
     (matched,) = await client.enrich_models([proxy], provider_id="other")
     assert matched.metadata.limits.context == 500
+    assert matched.metadata.pricing == ModelPricing(input=7)
 
     data["other"]["models"]["a"]["canonical_model_id"] = "other/a"
     download.return_value = json.dumps(data).encode()
     conflict = ModelsDevClient(cache_dir=tmp_path / "conflict")
     (result,) = await conflict.enrich_models([proxy])
     assert result.metadata.limits.context is None
+    assert result.metadata.pricing is None
 
 
 async def test_proxy_efforts_with_existing_context_and_conflicting_levels(tmp_path, download):

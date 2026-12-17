@@ -218,6 +218,7 @@ def _candidate_metadata(
     # Prefer the original model only for global matches, never for a known endpoint.
     preferred = ModelCapabilities()
     context = None
+    pricing = None
     efforts = None
     if catalog is not None and identities:
         canonical_id = next(iter(identities))
@@ -227,13 +228,14 @@ def _candidate_metadata(
         if original and original.metadata.canonical_model_id in (None, canonical_id):
             preferred = original.metadata.capabilities
 
-            # Only a verified owner can supply proxy context and effort levels.
+            # Use upstream reference rates only for an exact, owner-matched proxy model.
             if (
                 not known_endpoint
                 and model.owned_by == provider_id
                 and model.id == upstream_id
                 and original.metadata.canonical_model_id == canonical_id
             ):
+                pricing = original.metadata.pricing
                 limit = original.metadata.limits.context
                 if limit and limit > 0:
                     context = limit
@@ -269,7 +271,7 @@ def _candidate_metadata(
         reasoning = agreed.get("reasoning")
     if efforts and reasoning is not False and not reasoning_options:
         reasoning_options = ReasoningOptions(efforts=efforts)
-    if not agreed and reasoning_options is None and context is None:
+    if not agreed and reasoning_options is None and context is None and pricing is None:
         return None
     return RemoteModelInfo(
         id=model.id,
@@ -277,6 +279,7 @@ def _candidate_metadata(
             capabilities=ModelCapabilities(**agreed),
             reasoning_options=reasoning_options,
             limits=ModelLimits(context=context),
+            pricing=pricing,
         ),
     )
 
