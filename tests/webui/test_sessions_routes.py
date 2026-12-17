@@ -209,23 +209,15 @@ async def test_list_sessions_skips_malformed_history_ids():
 @pytest.mark.parametrize("record", [42, None, "malformed"])
 @pytest.mark.parametrize("include_history", [False, True])
 async def test_session_reads_skip_malformed_records_without_changing_storage(
-    tmp_path, monkeypatch, record, include_history, session_db,
+    record, include_history, session_db,
 ):
-    import json
     from unittest.mock import Mock
 
-    import core.chat.session_manager as session_manager_module
+    from core.chat.session_manager import SessionManager
 
-    path = tmp_path / "chat_memory.json"
-    path.write_text(json.dumps({
-        "adapter:dm:bad": record,
-        "adapter:dm:good": {"title": "Good", "memory": []},
-    }), encoding="utf-8")
-    monkeypatch.setattr(session_manager_module, "CHAT_MEMORY_PATH", str(path))
-    monkeypatch.setattr(session_manager_module, "logger", Mock())
-    manager = session_manager_module.SessionManager(session_db, Mock())
-    await manager.initialize()
-    saved = path.read_bytes()
+    await session_db.save_chat_session("adapter:dm:bad", data=record)
+    await session_db.save_chat_session("adapter:dm:good", title="Good")
+    manager = SessionManager(session_db, Mock())
     history = SimpleNamespace(list_sessions=AsyncMock(return_value=[MessageHistorySession(**item) for item in [
         {"session_id": "adapter:dm:bad", "message_count": 2},
         {"session_id": "adapter:dm:good", "message_count": 3},
@@ -256,7 +248,6 @@ async def test_session_reads_skip_malformed_records_without_changing_storage(
     assert malformed.status_code == 404
     assert healthy.status_code == 200
     assert (await session_db.get_chat_session("adapter:dm:bad"))["data"] == record
-    assert path.read_bytes() == saved
 
 
 def _history_app(message):

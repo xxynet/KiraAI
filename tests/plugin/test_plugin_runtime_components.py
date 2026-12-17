@@ -95,8 +95,7 @@ def test_register_tool_instance_and_class(runtime):
 def test_agent_reinitialization_replaces_only_enabled_tools(runtime, monkeypatch):
     from core.plugin.builtin_plugins.agent import main as agent_main
 
-    ctx, manager, _, tmp_path = runtime
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path)
+    ctx, manager, _, _ = runtime
     monkeypatch.setitem(registry._module_to_plugin, agent_main.__name__, "agent")
     monkeypatch.setitem(registry._plugin_classes, "agent", agent_main.AgentPlugin)
     monkeypatch.setattr(registry, "_plugin_schemas", {})

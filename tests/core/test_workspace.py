@@ -20,7 +20,6 @@ SID = "test:dm:1"
 async def workspace_plugin(tmp_path, monkeypatch):
     data = tmp_path / "data"
     monkeypatch.setattr(agent_main, "get_data_path", lambda: data)
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     monkeypatch.setattr(workspace, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_config_path", lambda: tmp_path / "config")

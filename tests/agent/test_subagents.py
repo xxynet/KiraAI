@@ -101,7 +101,6 @@ async def test_workspace_inheritance_survives_followup_and_restoration(agents, t
     manager, sessions, parent, model = agents
     monkeypatch.setattr(workspace, "get_data_path", lambda: tmp_path / "data")
     monkeypatch.setattr(agent_main, "get_data_path", lambda: tmp_path / "data")
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     plugin = agent_main.AgentPlugin(Mock(), {"file_access": {"session_list": [parent.sid]}})
     await plugin.initialize()
     await plugin.write_file(SimpleNamespace(sid=parent.sid), "shared.txt", "from parent")
@@ -1210,7 +1209,7 @@ async def test_custom_preset_skips_unavailable_tools_and_restores_them_when_regi
 
 
 @pytest.mark.anyio
-async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path, monkeypatch):
+async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path):
     from core.agent.func_tool_manager import FuncToolManager
     from core.agent.subagent_presets import SubAgentPreset, SubAgentPresetStore
     from core.config import KiraConfig
@@ -1218,7 +1217,6 @@ async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path,
     from core.plugin.builtin_plugins.subagents.main import SubAgentsPlugin
     from core.provider import LLMRequest
 
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path)
     manager, sessions, parent, model = agents
     registry = FuncToolManager()
     agent_names = ("exec", "manage_background_exec", "read_file")

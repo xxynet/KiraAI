@@ -965,7 +965,7 @@ async def test_build_request_selects_llm_for_session(processor, selection):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("state", ["existing", "untitled", "missing"])
-async def test_build_request_loads_current_session(processor, session_db, tmp_path, monkeypatch, state):
+async def test_build_request_loads_current_session(processor, session_db, monkeypatch, state):
     from core.chat.session_manager import SessionManager
     from core.workflow.src.im.context import IMBatchContext
     from core.workflow.src.im.stages.request import BuildRequestStage
@@ -973,8 +973,6 @@ async def test_build_request_loads_current_session(processor, session_db, tmp_pa
     instance, _ = processor
     services = instance.im_workflow.ctx
     manager = SessionManager(session_db, {})
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await manager.initialize()
     event = batch()
     event.session.session_title = "Incoming title"
     event.session.session_description = "Plugin description"
@@ -1003,7 +1001,7 @@ async def test_build_request_loads_current_session(processor, session_db, tmp_pa
 @pytest.mark.parametrize("buffered", [False, True])
 @pytest.mark.parametrize("delete_before_build", [False, True])
 async def test_event_session_identity_through_receive_batch_and_request(
-    processor, session_db, tmp_path, buffered, delete_before_build,
+    processor, session_db, buffered, delete_before_build,
 ):
     from core.chat.message_utils import KiraMessageEvent
     from core.chat.session_manager import SessionManager
@@ -1015,8 +1013,6 @@ async def test_event_session_identity_through_receive_batch_and_request(
     instance, _ = processor
     services = instance.im_workflow.ctx
     manager = SessionManager(session_db, {})
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await manager.initialize()
     services.session_manager = manager
     incoming = batch()
     event = KiraMessageEvent(
@@ -1051,7 +1047,7 @@ async def test_event_session_identity_through_receive_batch_and_request(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("stored_title", ["Saved title", ""])
-async def test_receive_keeps_event_lightweight_before_plugins(processor, session_db, tmp_path, monkeypatch, stored_title):
+async def test_receive_keeps_event_lightweight_before_plugins(processor, session_db, monkeypatch, stored_title):
     from core.chat.message_utils import KiraMessageEvent
     from core.chat.session_manager import SessionManager
     from core.workflow.src.im.context import IMEventContext
@@ -1060,8 +1056,6 @@ async def test_receive_keeps_event_lightweight_before_plugins(processor, session
     instance, _ = processor
     services = instance.im_workflow.ctx
     manager = SessionManager(session_db, {})
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await manager.initialize()
     incoming = batch()
     incoming.messages[0].sender.nickname = "Platform nickname"
     event = KiraMessageEvent(
@@ -1244,7 +1238,7 @@ async def test_provider_error_stays_internal(processor, monkeypatch, error_type,
 
 
 @pytest.mark.anyio
-async def test_provider_error_is_persisted_and_loaded_into_next_turn(processor, session_db, tmp_path):
+async def test_provider_error_is_persisted_and_loaded_into_next_turn(processor, session_db):
     from core.chat.session_manager import SessionManager
     from core.provider import ProviderAPIError
 
@@ -1252,8 +1246,6 @@ async def test_provider_error_is_persisted_and_loaded_into_next_turn(processor, 
     services = instance.im_workflow.ctx
     config = {"bot_config": {"bot": {"max_memory_length": 10}}}
     manager = SessionManager(session_db, config)
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await manager.initialize()
     services.session_manager = manager
     error = ProviderAPIError("<html>413 Request Entity Too Large</html>")
     expected = f"[ProviderError] All models in the group failed to respond. ProviderAPIError: {error}"
@@ -1276,8 +1268,6 @@ async def test_provider_error_is_persisted_and_loaded_into_next_turn(processor, 
     assert saved[-1]["content"] == expected
 
     reloaded_manager = SessionManager(session_db, config)
-    reloaded_manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await reloaded_manager.initialize()
     services.session_manager = reloaded_manager
     await instance.im_workflow.handle_batch_event(batch())
 
@@ -1590,15 +1580,13 @@ async def test_same_session_turns_wait_and_release_after_exit(
 
 @pytest.mark.anyio
 async def test_queued_turn_reads_history_after_previous_save(
-    processor, session_db, tmp_path
+    processor, session_db
 ):
     instance, model = processor
     workflow = instance.im_workflow
     manager = SessionManager(
         session_db, {"bot_config": {"bot": {"max_memory_length": 10}}}
     )
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await manager.initialize()
     workflow.ctx.session_manager = manager
     saving, resume_save = asyncio.Event(), asyncio.Event()
     save_memory = manager.update_memory

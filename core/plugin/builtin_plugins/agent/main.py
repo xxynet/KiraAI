@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import json
 import os
 import posixpath
 import re
@@ -27,7 +26,7 @@ from core.provider import LLMRequest
 from core.utils.common_utils import desc_img, speech_to_text
 from core.utils.image_compression import compress_image_file
 from core.utils.media_refs import store_session_media
-from core.utils.path_utils import get_config_path, get_data_path
+from core.utils.path_utils import get_data_path
 
 from .file_access import (
     get_full_access_sessions,
@@ -37,27 +36,9 @@ from .file_access import (
 from .tools import AGENT_TOOLS
 from .windows_shell import run_windows_shell_command
 
-PLUGIN_ID = "agent"
-# Plugin id used before this plugin was renamed from "file" to "agent"
-LEGACY_PLUGIN_ID = "file"
-
 # Session permission modes, mirroring the chat adapters
 ALLOW_LIST = "allow_list"
 DENY_LIST = "deny_list"
-
-# Flat pre-section config keys mapped to their (section, key) location. Only keys
-# the plugin ever read are listed; "extra_paths" held a nested object instead, so
-# it is reshaped separately.
-LEGACY_KEY_LOCATIONS = {
-    "enabled_tools": ("tools", "enabled_tools"),
-    "allowed_sessions": ("file_access", "session_list"),
-    "allowed_exec_sessions": ("exec_access", "session_list"),
-    "exec_deny_list": ("exec_access", "command_deny_list"),
-    "exec_timeout": ("exec_access", "timeout"),
-    "background_exec_timeout": ("exec_access", "background_timeout"),
-    "background_exec_wait_seconds": ("exec_access", "background_wait_seconds"),
-}
-LEGACY_EXTRA_PATH_KEYS = ("extra_read_paths", "extra_write_paths")
 
 restricted_paths = [
     "~/.ssh/",
@@ -183,8 +164,6 @@ class AgentPlugin(BasePlugin):
         self._background_notice_tasks: set[asyncio.Task] = set()
 
     async def initialize(self) -> None:
-        self._migrate_legacy_config()
-
         file_access = self._config_section("file_access")
         exec_access = self._config_section("exec_access")
 
@@ -220,14 +199,6 @@ class AgentPlugin(BasePlugin):
         if not isinstance(section, dict):
             logger.warning(f"Invalid {key} section in plugin config; using defaults")
             return {}
-        return section
-
-    def _config_section_for_write(self, key: str) -> dict:
-        """Return a config section to write into, creating it when needed."""
-        section = self.plugin_cfg.get(key)
-        if not isinstance(section, dict):
-            section = {}
-            self.plugin_cfg[key] = section
         return section
 
     def _permission_mode(self, section: dict, label: str) -> str:
@@ -298,119 +269,6 @@ class AgentPlugin(BasePlugin):
         return self._session_allowed(
             session_id, self.exec_permission_mode, self.exec_sessions
         )
-
-    def _migrate_legacy_config(self) -> bool:
-        """Inherit and reshape plugin config that was written in an older layout.
-
-        Two older layouts can be on disk. ``file.json`` was written while this
-        plugin was still called ``file``, and it holds flat keys. An intermediate
-        build of the rename could also have written those flat keys into
-        ``agent.json``. Both are folded into the current sectioned layout: the
-        legacy file's values win over the freshly generated schema defaults, the
-        legacy file is deleted once, and only once, the migrated config is safely
-        on disk, which keeps later WebUI edits authoritative.
-        """
-        changed = False
-        legacy_path = get_config_path() / "plugins" / f"{LEGACY_PLUGIN_ID}.json"
-        legacy_cfg = self._read_legacy_config(legacy_path)
-        if legacy_cfg is not None:
-            self.plugin_cfg.update(legacy_cfg)
-            changed = True
-
-        if self._reshape_flat_config():
-            changed = True
-
-        if not changed:
-            return False
-
-        if not self._persist_config():
-            # Keep the legacy file so the settings are never lost on a failed write
-            if legacy_cfg is not None:
-                logger.error(
-                    f"Kept {legacy_path.name}: migrated settings could not be persisted "
-                    f"to the {PLUGIN_ID} plugin config"
-                )
-            else:
-                logger.error(f"Failed to write the reshaped {PLUGIN_ID} plugin config")
-            return False
-
-        if legacy_cfg is not None:
-            try:
-                legacy_path.unlink()
-            except OSError as e:
-                logger.warning(
-                    f"Failed to remove migrated legacy config {legacy_path}: {e}"
-                )
-            logger.info(
-                f"Migrated {len(legacy_cfg)} setting(s) from {legacy_path.name} "
-                f"into the {PLUGIN_ID} plugin config"
-            )
-        return True
-
-    @staticmethod
-    def _read_legacy_config(legacy_path: Path) -> dict | None:
-        """Read a legacy config file, or return None when there is nothing usable."""
-        if not legacy_path.exists():
-            return None
-
-        try:
-            with legacy_path.open("r", encoding="utf-8") as f:
-                legacy_cfg = json.load(f)
-        except Exception as e:
-            logger.error(f"Failed to read legacy plugin config {legacy_path}: {e}")
-            return None
-
-        if not isinstance(legacy_cfg, dict):
-            logger.warning(
-                f"Ignoring legacy plugin config {legacy_path}: not a JSON object"
-            )
-            return None
-
-        return legacy_cfg
-
-    def _reshape_flat_config(self) -> bool:
-        """Move flat pre-section keys into their config section, in place.
-
-        Returns True when something moved. The flat keys are dropped from the top
-        level and the result is persisted right away, so the reshape happens once
-        and a stale flat key can never shadow a later WebUI edit.
-        """
-        moved = False
-        for legacy_key, (section_key, field_key) in LEGACY_KEY_LOCATIONS.items():
-            if legacy_key not in self.plugin_cfg:
-                continue
-            value = self.plugin_cfg.pop(legacy_key)
-            self._config_section_for_write(section_key)[field_key] = value
-            moved = True
-
-        extra_paths = self.plugin_cfg.get("extra_paths")
-        if isinstance(extra_paths, dict):
-            target = self._config_section_for_write("file_access")
-            for key in LEGACY_EXTRA_PATH_KEYS:
-                if key in extra_paths:
-                    target[key] = extra_paths[key]
-            del self.plugin_cfg["extra_paths"]
-            moved = True
-        elif extra_paths is not None:
-            logger.warning("Ignoring extra_paths in plugin config: not a JSON object")
-
-        return moved
-
-    def _persist_config(self) -> bool:
-        """Write the in-memory plugin config back to the plugin config file.
-
-        ``self.plugin_cfg`` is the same dict the plugin registry keeps in memory,
-        so the WebUI reads the migrated state without a reload.
-        """
-        config_path = get_config_path() / "plugins" / f"{PLUGIN_ID}.json"
-        try:
-            config_path.parent.mkdir(parents=True, exist_ok=True)
-            with config_path.open("w", encoding="utf-8") as f:
-                json.dump(self.plugin_cfg, f, indent=4, ensure_ascii=False)
-        except Exception as e:
-            logger.error(f"Failed to persist migrated {PLUGIN_ID} plugin config: {e}")
-            return False
-        return True
 
     def _get_positive_int_config(self, key: str, default: int) -> int:
         """Read a positive int from the plugin config.
