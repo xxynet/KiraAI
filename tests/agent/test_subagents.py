@@ -28,6 +28,7 @@ from core.chat.session_manager import SessionManager
 from core.chat.subagent_route import SubAgentRoute
 from core.persona.persona_manager import PersonaManager
 from core.provider import LLMResponse
+from core.provider.model_info import ModelLimits, ModelMetadata
 from core.utils.tool_utils import BaseTool
 
 
@@ -54,7 +55,7 @@ async def agents(session_db, request):
     sessions = SessionManager(session_db, {"bot_config": {"bot": {"max_memory_length": 100}}})
     parent = await sessions.get_session("platform:dm:parent", ensure_session=True)
     model = SimpleNamespace(
-        model=SimpleNamespace(provider_id="test", provider_name="test", model_id="test", model_name="Test"),
+        model=SimpleNamespace(provider_id="test", provider_name="test", model_id="test", model_name="Test", metadata=ModelMetadata()),
         chat=AsyncMock(return_value=LLMResponse("result")),
     )
     manager = SubAgentManager(
@@ -734,6 +735,83 @@ async def test_deleting_an_active_agent_does_not_recreate_its_session(agents):
     manager.event_bus.publish.assert_not_awaited()
     with pytest.raises(ValueError, match="not found"):
         await manager.followup(info["id"], "cannot resurrect")
+
+
+@pytest.mark.anyio
+async def test_context_usage_survives_interrupt_during_tool(agents):
+    manager, sessions, parent, model = agents
+    started = asyncio.Event()
+
+    class BlockingTool(RecordingTool):
+        async def execute(self, event):
+            started.set()
+            await asyncio.Event().wait()
+
+    model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    model.chat.side_effect = [
+        LLMResponse("first", input_tokens=500, output_tokens=50),
+        LLMResponse(
+            "",
+            input_tokens=900,
+            output_tokens=100,
+            tool_calls=[{"id": "call", "function": {"name": "record", "arguments": "{}"}}],
+        ),
+    ]
+    info = await manager.spawn(
+        "first", parent_id=parent.internal_id, parent_tools=ToolSet([BlockingTool()])
+    )
+    await manager.wait(info["id"], timeout=2)
+    await manager.followup(info["id"], "next", caller_id=parent.internal_id)
+    await asyncio.wait_for(started.wait(), 2)
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    await manager.interrupt(info["id"])
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "stopped"
+    saved = await sessions.resolve_session(info["id"])
+    expected = {"used": 1000, "limit": 4000}
+    assert snapshot["context_usage"] == expected
+    assert saved.data["subagent"]["context_usage"] == expected
+
+
+@pytest.mark.anyio
+async def test_context_usage_uses_the_model_that_answered_after_failover(agents):
+    from httpx import Request
+    from openai import APIConnectionError
+
+    manager, _, parent, primary = agents
+    primary.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    primary.chat.side_effect = APIConnectionError(request=Request("POST", "https://example.test"))
+    fallback = SimpleNamespace(
+        model=SimpleNamespace(
+            provider_id="fallback", provider_name="fallback", model_id="backup",
+            model_name="Backup", metadata=ModelMetadata(limits=ModelLimits(context=8000)),
+        ),
+        chat=AsyncMock(return_value=LLMResponse("done", input_tokens=900, output_tokens=100)),
+    )
+    info = await manager.spawn(
+        "task", parent_id=parent.internal_id, model_group=[primary, fallback]
+    )
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    assert snapshot["context_usage"] == {"used": 1000, "limit": 8000}
+
+
+@pytest.mark.anyio
+async def test_context_usage_tracks_last_call(agents):
+    manager, sessions, parent, model = agents
+    model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    model.chat.side_effect = [
+        LLMResponse("first", input_tokens=500, output_tokens=50),
+        LLMResponse("second", input_tokens=900, output_tokens=100, cached_tokens=400),
+    ]
+    info = await manager.spawn("first", parent_id=parent.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    await manager.followup(info["id"], "next", caller_id=parent.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    expected = {"used": 1000, "limit": 4000}
+    assert snapshot["context_usage"] == expected
+    saved = await sessions.resolve_session(info["id"])
+    assert saved.data["subagent"]["context_usage"] == expected
 
 
 @pytest.mark.anyio

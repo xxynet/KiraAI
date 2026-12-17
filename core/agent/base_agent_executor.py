@@ -51,6 +51,9 @@ class BaseAgentExecutionContext:
 
     messages: list[OpenAIMessage] = field(default_factory=list)
     new_messages: list[OpenAIMessage] = field(default_factory=list)
+    current_model: ModelInfo | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         self.messages[:] = [
@@ -588,6 +591,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                 if run_state.abort_requested.is_set():
                     return
                 run_state.model = model.model
+                ctx.current_model = model.model
                 provider_name = model.model.provider_name
                 model_name = model.model.model_name
                 try:

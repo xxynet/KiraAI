@@ -64,6 +64,8 @@ export default {
     status_interrupted: "Interrupted",
 
     conversations: "Conversations",
+    search: "Search conversations",
+    no_matches: "No matching conversations",
     new: "New Agent conversation",
     im_title: "Instant messaging",
     im_hint: "Chat with the main session",
@@ -78,7 +80,12 @@ export default {
     create: "Create conversation",
     delete_title: "Delete Agent conversation",
     delete_hint: "This conversation and its message history will be deleted.",
-    details: "Conversation configuration",
+    details: "Conversation status",
+    conversation_id: "Conversation ID",
+    context_usage: "Context usage",
+    context_percent: "{percent}% used",
+    context_unknown: "Unavailable",
+    context_hint: "Based on input and output tokens from the last successful request",
     storage_error: "Unable to save input drafts. Check browser storage and permissions.",
     unavailable_preset: "Preset unavailable",
     model: "Model",
@@ -111,6 +118,7 @@ export default {
     stop: "Stop generating",
   },
   common: {
+    clear_search: 'Clear search',
     code_plain_text: 'text',
     cancel: 'Cancel',
     close: 'Close',
@@ -1341,7 +1349,6 @@ export default {
     new_coming_soon: 'New Session — coming soon',
   },
   logs: {
-    clear_search: 'Clear search',
     filter: 'Filter',
     search_placeholder: 'Search logs…',
     no_matches: 'No matching logs',

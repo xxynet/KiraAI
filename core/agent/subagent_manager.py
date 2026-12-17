@@ -927,10 +927,11 @@ class SubAgentManager:
             value = message.to_memory_dict()
             identity = value["_extra"]["llm_message_id"]
             visible[identity] = value
-        state = session.data.get("subagent", {})
+        state = (agent.session if agent else session).data.get("subagent", {})
         return {
             **self._info(session, agent),
             "preset_id": state.get("preset_id"),
+            "context_usage": state.get("context_usage"),
             "messages": list(visible.values()),
         }
 

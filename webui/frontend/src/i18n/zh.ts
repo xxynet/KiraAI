@@ -64,6 +64,8 @@ export default {
     status_interrupted: "执行已中断",
 
     conversations: "会话",
+    search: "搜索会话",
+    no_matches: "未找到匹配的会话",
     new: "新建 Agent 会话",
     im_title: "即时通讯",
     im_hint: "与主会话聊天",
@@ -78,7 +80,12 @@ export default {
     create: "创建会话",
     delete_title: "删除 Agent 会话",
     delete_hint: "此会话及其消息记录将被删除。",
-    details: "会话配置",
+    details: "会话状态",
+    conversation_id: "会话 ID",
+    context_usage: "上下文用量",
+    context_percent: "已用 {percent}%",
+    context_unknown: "暂无数据",
+    context_hint: "按最近一次成功请求的输入和输出 Token 计算",
     storage_error: "无法保存输入草稿，请检查浏览器存储空间与权限。",
     unavailable_preset: "预设已不可用",
     model: "模型",
@@ -111,6 +118,7 @@ export default {
     stop: "停止生成",
   },
   common: {
+    clear_search: '清除搜索',
     code_plain_text: '纯文本',
     cancel: '取消',
     close: '关闭',
@@ -1341,7 +1349,6 @@ export default {
     new_coming_soon: '新建会话——即将推出',
   },
   logs: {
-    clear_search: '清除搜索',
     filter: '筛选',
     search_placeholder: '搜索日志…',
     no_matches: '没有匹配的日志',

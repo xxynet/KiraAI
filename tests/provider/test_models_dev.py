@@ -229,6 +229,64 @@ async def test_global_match_prefers_original_capabilities(tmp_path, download):
     assert limited.metadata.capabilities.attachment is False
 
 
+async def test_proxy_context_requires_matching_owner_and_canonical_id(tmp_path, download):
+    data = json.loads(download.return_value)
+    data["lab"]["models"]["a"]["canonical_model_id"] = "lab/a"
+    data["other"]["models"]["a"].update(
+        canonical_model_id="lab/a", limit={"context": 500}
+    )
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    proxy = RemoteModelInfo(id="a", owned_by="lab")
+    explicit = RemoteModelInfo(
+        id="a", owned_by="lab", metadata=ModelMetadata(limits=ModelLimits(context=400))
+    )
+    inferred, direct, unknown, wrong = await client.enrich_models(
+        [proxy, explicit, RemoteModelInfo(id="a"), RemoteModelInfo(id="a", owned_by="other")],
+        base_url="https://proxy.example/v1",
+    )
+    assert inferred.metadata.limits == ModelLimits(context=1000)
+    assert inferred.metadata.pricing is None
+    assert "owned_by" not in inferred.to_public_dict()
+    assert direct.metadata.limits.context == 400
+    assert unknown.metadata.limits.context is wrong.metadata.limits.context is None
+    (matched,) = await client.enrich_models([proxy], provider_id="other")
+    assert matched.metadata.limits.context == 500
+
+    data["other"]["models"]["a"]["canonical_model_id"] = "other/a"
+    download.return_value = json.dumps(data).encode()
+    conflict = ModelsDevClient(cache_dir=tmp_path / "conflict")
+    (result,) = await conflict.enrich_models([proxy])
+    assert result.metadata.limits.context is None
+
+
+async def test_proxy_efforts_with_existing_context_and_conflicting_levels(tmp_path, download):
+    data = json.loads(download.return_value)
+    for provider, levels in (("lab", ["low", "high"]), ("other", ["low"])):
+        data[provider]["models"]["a"].update(
+            canonical_model_id="lab/a",
+            reasoning_options=[{"type": "effort", "values": levels}],
+        )
+    download.return_value = json.dumps(data).encode()
+    client = ModelsDevClient(cache_dir=tmp_path)
+    models = [
+        RemoteModelInfo(id="a", owned_by="lab", metadata=metadata)
+        for metadata in (
+            ModelMetadata(limits=ModelLimits(context=400)),
+            ModelMetadata(reasoning_options=ReasoningOptions(efforts=(ReasoningEffort.HIGH,))),
+            ModelMetadata(capabilities=ModelCapabilities(reasoning=False)),
+        )
+    ]
+    inferred, explicit, disabled, unknown = await client.enrich_models(
+        [*models, RemoteModelInfo(id="a")]
+    )
+    assert inferred.metadata.limits.context == 400
+    assert inferred.metadata.reasoning_options.efforts == (ReasoningEffort.LOW, ReasoningEffort.HIGH)
+    assert explicit.metadata.reasoning_options.efforts == (ReasoningEffort.HIGH,)
+    assert disabled.metadata.reasoning_options is None
+    assert unknown.metadata.reasoning_options is None
+
+
 async def test_global_alias_resolves_original_with_nested_id(tmp_path, download):
     data = json.loads(download.return_value)
     data["lab"]["models"]["base/v1"] = {"id": "base/v1", "tool_call": True}

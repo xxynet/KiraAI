@@ -37,12 +37,12 @@ async def test_mixed_catalog_keeps_unknown_type(get, provider_cls, url, model_ca
             "data": [
                 None,
                 {"id": " "},
-                {"id": "a", "name": "A", "description": "Model"},
+                {"id": "a", "name": "A", "description": "Model", "owned_by": " OpenAI "},
             ]
         },
     )
     assert await provider.get_model_list(ModelType.IMAGE) == [
-        RemoteModelInfo(id="a", name="A", description="Model")
+        RemoteModelInfo(id="a", name="A", description="Model", owned_by="openai")
     ]
     get.assert_awaited_once_with(url, headers={"Authorization": "Bearer key"})
 
@@ -74,6 +74,26 @@ async def test_bailian_merges_native_models_only_after_success(get, model_catalo
     )
     assert len({model.id for model in models}) == len(models)
     assert any(model.model_type is ModelType.STT for model in models)
+
+
+@pytest.mark.parametrize("provider_cls", [ModelScopeProvider, BailianProvider])
+async def test_remote_context_limits(get, model_catalog, provider_cls):
+    get.return_value = httpx.Response(
+        200,
+        request=httpx.Request("GET", "https://example.org/models"),
+        json={"data": [
+            {"id": "a", "context_length": 8192},
+            {"id": "b", "context_window": "4096"},
+            {"id": "c", "max_model_len": 32768},
+            {"id": "d", "limits": {"context": 2048}},
+            {"id": "e", "context_length": True, "max_tokens": 512, "limit": "bad"},
+            {"id": "f", "context_length": -1, "limit": {"context": 1024}},
+        ]},
+    )
+    models = await provider_cls("p", "Test", {}).get_model_list(ModelType.LLM)
+    assert [m.metadata.limits.context for m in models[:6]] == [
+        8192, 4096, 32768, 2048, None, 1024
+    ]
 
 
 async def test_metadata_failure_keeps_remote_models(get, model_catalog, monkeypatch):

@@ -30,6 +30,19 @@ function setup(presets = []) {
   return { state, store, added, sent }
 }
 
+test('context usage is attached to the composer and distinguishes missing data from zero', () => {
+  const { state, store } = setup()
+  assert.equal(state.contextPercent.value, null)
+  store.active.contextUsage = { used: 0, limit: 4000 }
+  assert.equal(state.contextPercent.value, 0)
+  store.active.contextUsage = { used: 1000, limit: 4000 }
+  assert.equal(state.contextPercent.value, 25)
+  store.active.contextUsage = { used: 1000, limit: null }
+  assert.equal(state.contextPercent.value, null)
+  const form = source.slice(source.indexOf('<form'), source.indexOf('</form>'))
+  assert.match(form, /id="agent-details"[^]*<\/section>\s*<div class="ui-textarea composer-input/)
+})
+
 test('agent settings show a model name or a localized fallback without exposing the model ID', () => {
   const { state, store } = setup([
     { id: 'resolved', model: 'provider:stable-id', model_name: 'gpt-test' },
