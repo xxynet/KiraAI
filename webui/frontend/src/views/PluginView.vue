@@ -848,7 +848,7 @@
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="updateDialogVisible = false">{{ $t('plugin.cancel') }}</UiButton>
-        <UiButton variant="success" class="ml-2" :disabled="enqueueingUpdates || !selectedUpdateItems.length" @click="confirmUpdate">{{ $t('plugin.update') }}</UiButton>
+        <UiButton variant="success" class="ml-2" :disabled="enqueueingUpdates || !selectedUpdateItems.length" @click="submitUpdates(selectedUpdateItems)">{{ $t('plugin.update') }}</UiButton>
       </template>
     </Modal>
 
@@ -879,7 +879,20 @@
               </div>
             </div>
             <UiButton
-              v-if="detailsStoreItem && pluginDetailsRepo"
+              v-if="detailsStoreItem?.installed && pluginUpdates.has(detailsStoreItem.id)"
+              class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
+              variant="success"
+              :disabled="enqueueingUpdates || updatingPlugins.has(detailsStoreItem.id)"
+              @click="handleStoreUpdate(detailsStoreItem, false)"
+            >
+              <template v-if="updatingPlugins.has(detailsStoreItem.id)">
+                <IconSpinner class="h-4 w-4 animate-spin" aria-hidden="true" />
+                {{ queuedPlugins.has(detailsStoreItem.id) ? $t('plugin.update_stage_queued') : $t('plugin.updating') }}
+              </template>
+              <template v-else>{{ $t('plugin.update') }}</template>
+            </UiButton>
+            <UiButton
+              v-else-if="detailsStoreItem && pluginDetailsRepo"
               class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
               :variant="detailsStoreItem.installed ? 'secondary' : 'primary'"
               :disabled="detailsStoreItem.installed || installing || detailsInstalling"
@@ -1551,12 +1564,15 @@ function openUpdateDialog(items: PluginUpdateQueueItem[]) {
   updateDialogVisible.value = items.length > 0
 }
 
-async function handleUpdatePlugin(plugin: PluginItem, commitSha?: string | null) {
+function handleUpdatePlugin(
+  plugin: PluginItem,
+  commitSha = pluginUpdates.value.get(plugin.id)?.commit_sha ?? null,
+  requireConfirmation = true,
+) {
   if (updatingPlugins.value.has(plugin.id)) return
-  openUpdateDialog([{
-    plugin_id: plugin.id,
-    commit_sha: commitSha === undefined ? pluginUpdates.value.get(plugin.id)?.commit_sha ?? null : commitSha,
-  }])
+  const targets = [{ plugin_id: plugin.id, commit_sha: commitSha }]
+  if (requireConfirmation) openUpdateDialog(targets)
+  else void submitUpdates(targets)
 }
 
 function openBatchUpdate() {
@@ -1603,9 +1619,9 @@ function resolveGhProxy(): string | undefined {
   return undefined
 }
 
-async function confirmUpdate() {
-  if (enqueueingUpdates.value || !selectedUpdateItems.value.length) return
-  const items = selectedUpdateItems.value.map(item => ({ ...item, gh_proxy: resolveGhProxy() }))
+async function submitUpdates(targets: PluginUpdateQueueItem[]) {
+  if (enqueueingUpdates.value || !targets.length) return
+  const items = targets.map(item => ({ ...item, gh_proxy: resolveGhProxy() }))
   enqueueingUpdates.value = true
   submittingUpdateIds.value = new Set(items.map(item => item.plugin_id))
   try {
@@ -2617,10 +2633,10 @@ async function startStoreInstall(item: PluginStoreItem | null, trackInModal = tr
   }
 }
 
-async function handleStoreUpdate(item: PluginStoreItem) {
+function handleStoreUpdate(item: PluginStoreItem, requireConfirmation = true) {
   const plugin = plugins.value.find(p => p.id === item.id)
   if (!plugin) return
-  await handleUpdatePlugin(plugin, item.commit_sha)
+  handleUpdatePlugin(plugin, item.commit_sha, requireConfirmation)
 }
 
 onMounted(async () => {
