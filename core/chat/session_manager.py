@@ -96,11 +96,19 @@ class SessionManager:
         *,
         include_content: bool = True,
         kind: str | None = None,
+        search: str = "",
+        recent_first: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[Session]:
         """Query session snapshots, optionally filtering by kind or omitting content."""
         rows = await self.db.list_chat_sessions(
             include_content=include_content,
             kind=kind,
+            search=search,
+            recent_first=recent_first,
+            limit=limit,
+            offset=offset,
         )
         return [
             Session.from_record(row)
