@@ -185,7 +185,7 @@
       <div class="px-6 py-4 flex-1 overflow-y-auto">
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.name') }}</label>
-          <UiInput v-model="createForm.name" type="text" class="w-full rounded-lg px-3 py-2" :placeholder="$t('provider.name_placeholder') || 'Enter provider name...'" />
+          <UiInput :model-value="createForm.name" @update:modelValue="onCreateNameInput" type="text" class="w-full rounded-lg px-3 py-2" :placeholder="$t('provider.name_placeholder') || 'Enter provider name...'" />
         </div>
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.type') }}</label>
@@ -430,7 +430,7 @@ let createTypeChangeId = 0
 
 // Create provider
 const createDialogVisible = ref(false)
-const createForm = ref({ name: '', type: '', config: {} as Record<string, any> })
+const createForm = ref({ name: '', nameEdited: false, type: '', config: {} as Record<string, any> })
 const createSchema = ref<any>(null)
 const creating = ref(false)
 
@@ -604,7 +604,7 @@ async function selectProvider(id: string) {
 
 function openCreateDialog() {
   ++createTypeChangeId
-  createForm.value = { name: '', type: '', config: {} }
+  createForm.value = { name: '', nameEdited: false, type: '', config: {} }
   createSchema.value = null
   createDialogVisible.value = true
   if (providerTypes.value.length === 0) {
@@ -614,12 +614,20 @@ function openCreateDialog() {
   }
 }
 
+function onCreateNameInput(value: string | number) {
+  createForm.value.name = String(value)
+  createForm.value.nameEdited = !!createForm.value.name.trim()
+}
+
 async function onCreateTypeChange(type: string) {
-  if (type !== createForm.value.type) {
-    const providerType = providerTypes.value.find(item => item.id === type)
-    const baseName = localize(providerType, 'display_name', type).trim() || type
-    createForm.value.type = type
-    createForm.value.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
+  const form = createForm.value
+  if (type !== form.type) {
+    form.type = type
+    if (!form.nameEdited) {
+      const providerType = providerTypes.value.find(item => item.id === type)
+      const baseName = localize(providerType, 'display_name', type).trim() || type
+      form.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
+    }
   }
   if (!type) { ++createTypeChangeId; createSchema.value = null; createForm.value.config = {}; return }
   createSchema.value = null
