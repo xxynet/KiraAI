@@ -6,7 +6,6 @@ from typing import Literal
 from tavily import TavilyClient
 
 from core.plugin import BasePlugin, logger, register
-from core.utils.path_utils import get_config_path
 
 from .anysearch import AnySearchClient
 from .utils import (
@@ -35,56 +34,24 @@ class SearchPlugin(BasePlugin):
         self.anysearch_available = True
 
     async def initialize(self) -> None:
-        """加载配置：Tavily Key / 搜索模式 / AnySearch 参数（section 优先，扁平兜底兼容旧配置）"""
-        if self._migrate_legacy_tavily_key():
-            self._persist_config()
         src = self.plugin_cfg.get("section_source", {}) or {}
         common = self.plugin_cfg.get("section_common", {}) or {}
-
-        # Tavily Key：section -> 扁平兜底
-        self._tavily_key = src.get("tavily_key") or self.plugin_cfg.get("tavily_key")
-        # 搜索模式
-        self._provider = (
-            str(
-                src.get("search_provider")
-                or self.plugin_cfg.get("search_provider", "hybrid")
-                or "hybrid"
-            )
-            .strip()
-            .lower()
-        )
-        if self._provider == "auto":
-            # auto 已并入 hybrid（任一源可用即自动兜底），保留旧配置兼容
-            self._provider = "hybrid"
+        self._tavily_key = src.get("tavily_key")
+        self._provider = str(src.get("search_provider") or "hybrid").strip().lower()
         if self._provider not in ("tavily", "anysearch", "hybrid"):
             self._provider = "hybrid"
-        # AnySearch
-        anysearch_key = str(
-            src.get("anysearch_key") or self.plugin_cfg.get("anysearch_key", "") or ""
-        ).strip()
-        base = (
-            str(
-                src.get("anysearch_base_url")
-                or self.plugin_cfg.get("anysearch_base_url", "")
-                or ""
-            )
-            .strip()
-            .rstrip("/")
-        )
+        anysearch_key = str(src.get("anysearch_key") or "").strip()
+        base = str(src.get("anysearch_base_url") or "").strip().rstrip("/")
         anysearch_base = base or "https://api.anysearch.com"
         try:
-            mr = common.get("max_results")
-            if mr is None:
-                mr = self.plugin_cfg.get("max_results", 5)
+            mr = common.get("max_results", 5)
             self._max_results = max(1, min(int(mr), 10))
         except Exception:
             self._max_results = 5
         # AnySearch 超时跟随框架全局工具调用超时（bot_config.agent.tool_call_timeout），
         # 不设独立配置项，与 1.0 版本行为对齐（由框架 wait_for 兜底）
         try:
-            w = common.get("hybrid_score_weight")
-            if w is None:
-                w = self.plugin_cfg.get("hybrid_score_weight", 0.4)
+            w = common.get("hybrid_score_weight", 0.4)
             self._hybrid_weight = max(0.0, min(float(w), 1.0))
         except Exception:
             self._hybrid_weight = 0.4
@@ -116,41 +83,6 @@ class SearchPlugin(BasePlugin):
             return t if t > 0 else 60.0
         except Exception:
             return 60.0
-
-    def _migrate_legacy_tavily_key(self) -> bool:
-        """Move a legacy top-level ``tavily_key`` into ``section_source``.
-
-        Pre-section configs stored the Tavily key at the top level. If a top-level
-        key exists and the section slot is empty, move it in; otherwise drop the
-        stale top-level key. Idempotent, safe on every startup.
-        """
-        if "tavily_key" not in self.plugin_cfg:
-            return False
-        flat_val = self.plugin_cfg.get("tavily_key")
-        section = self.plugin_cfg.get("section_source")
-        if not isinstance(section, dict):
-            return False
-        if flat_val and not section.get("tavily_key"):
-            section["tavily_key"] = flat_val
-        del self.plugin_cfg["tavily_key"]
-        return True
-
-    def _persist_config(self) -> None:
-        """Write the in-memory plugin config back to the config file.
-
-        ``self.plugin_cfg`` is the same dict the registry keeps in memory, so
-        WebUI reads the migrated state without a reload.
-        """
-        try:
-            config_path = get_config_path() / "plugins" / "search.json"
-            config_path.parent.mkdir(parents=True, exist_ok=True)
-            with config_path.open("w", encoding="utf-8") as f:
-                json.dump(self.plugin_cfg, f, indent=4, ensure_ascii=False)
-            logger.info(
-                "Migrated legacy top-level tavily_key into section_source for search plugin"
-            )
-        except Exception as e:
-            logger.error(f"Failed to persist migrated search plugin config: {e}")
 
     async def terminate(self) -> None:
         if self._any_client:

@@ -150,13 +150,3 @@ class ChatSessionRecord(Base):
             "updated_at": self.updated_at,
             "data": deepcopy(self.data),
         }
-
-
-class DatabaseMigration(Base):
-    """Completed data imports, committed atomically with their imported rows."""
-
-    __tablename__ = "database_migrations"
-
-    name = Column(String, primary_key=True, nullable=False)
-    app_version = Column(String, nullable=False)
-    executed_at = Column(BigInteger, nullable=False)

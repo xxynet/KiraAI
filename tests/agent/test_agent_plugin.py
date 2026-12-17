@@ -20,12 +20,8 @@ from tests.im_workflow_helpers import make_session_manager
 
 
 @pytest.fixture(autouse=True)
-def isolated_plugin_config_dir(tmp_path, monkeypatch):
-    """Keep plugin config reads/writes away from the real data directory."""
-    config_root = tmp_path / "config"
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: config_root)
+def isolated_plugin_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_main, "get_data_path", lambda: tmp_path / "data")
-    return config_root
 
 
 class FakeBackgroundProcess:

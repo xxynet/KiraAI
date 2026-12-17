@@ -1014,11 +1014,10 @@ async def test_startup_preserves_configured_adapter_and_disables_conflicting_web
     ("deny_list", [WebChatAdapter.SID], False),
 ])
 async def test_webchat_tool_permissions_use_adapter_config_only_for_builtin(
-    tmp_path, monkeypatch, adapter_kind, mode, sessions, listed_allowed,
+    adapter_kind, mode, sessions, listed_allowed,
 ):
     from core.plugin.builtin_plugins.agent import main as agent_main
 
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     adapter = {
         "builtin": make_adapter(None),
         "configured": SimpleNamespace(name="webchat"),
@@ -1052,7 +1051,6 @@ async def test_webchat_default_file_tools_keep_path_restrictions(tmp_path, monke
     from core.utils import path_utils
 
     monkeypatch.setattr(path_utils, "_data_dir", tmp_path / "data")
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     adapter = make_adapter(None)
     plugin = agent_main.AgentPlugin(SimpleNamespace(
         register_tool=Mock(),
@@ -1070,10 +1068,9 @@ async def test_webchat_default_file_tools_keep_path_restrictions(tmp_path, monke
     assert (await plugin.exec(event, "echo blocked")).startswith("Permission denied")
 
 @pytest.mark.anyio
-async def test_webchat_permission_switches_persist_and_take_effect_without_plugin_reload(store, tmp_path, monkeypatch):
+async def test_webchat_permission_switches_persist_and_take_effect_without_plugin_reload(store):
     from core.plugin.builtin_plugins.agent import main as agent_main
 
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     adapter = make_adapter(store)
     service = WebChatService(adapter, Sessions())
     await service.initialize()
@@ -1458,7 +1455,6 @@ async def test_webchat_disable_blocks_even_full_file_access(tmp_path, monkeypatc
     from core.utils import path_utils
 
     monkeypatch.setattr(path_utils, "_data_dir", tmp_path / "data")
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     adapter = make_adapter(None)
     plugin = agent_main.AgentPlugin(SimpleNamespace(
         register_tool=Mock(),

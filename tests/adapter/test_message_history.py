@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException
 
 from core.agent.message import OpenAIMessage
 from core.chat.memory_metadata import normalize_memory
+from core.chat.session_manager import SessionManager
 from core.chat.message_elements import (
     At,
     Emoji,
@@ -61,7 +62,7 @@ async def history(tmp_path, monkeypatch):
     await database.init()
     db = DatabaseService(database)
     await db.init_tables()
-    memories = await build_session_manager(tmp_path, [], db=db)
+    memories = await build_session_manager([], db=db)
     memories.event_bus = None
     service = MessageHistoryService(db, memories)
     yield service
@@ -389,11 +390,11 @@ async def test_stopped_or_discarded_incoming_is_recorded_before_plugin_changes(h
 
 
 @pytest.mark.anyio
-async def test_existing_llm_message_ids_survive_reload_and_new_roles_get_new_ids(tmp_path, session_db):
-    manager = await build_session_manager(tmp_path, [[{"role": "user", "content": "legacy"}]], db=session_db)
+async def test_existing_llm_message_ids_survive_reload_and_new_roles_get_new_ids(session_db):
+    manager = await build_session_manager([[{"role": "user", "content": "legacy"}]], db=session_db)
     snapshot = (await manager.get_session(SID)).content
     identity = snapshot[0][0]["_extra"]["llm_message_id"]
-    await manager.initialize()
+    manager = SessionManager(session_db, manager.kira_config)
     assert (await manager.get_session(SID)).content[0][0]["_extra"]["llm_message_id"] == identity
     edited = copy.deepcopy(snapshot)
     edited[0][0]["role"] = "assistant"

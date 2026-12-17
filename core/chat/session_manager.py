@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 from uuid import uuid4
 
 from core.config import KiraConfig
 from core.db.service import DatabaseService
 from core.logging_manager import get_logger
-from core.utils.path_utils import get_data_path
 
 from .memory_metadata import normalize_memory
 from .session import Session
@@ -20,8 +17,6 @@ if TYPE_CHECKING:
     from core.event_bus import EventBus
 
 logger = get_logger("session", "green")
-CHAT_MEMORY_PATH: str = f"{get_data_path()}/memory/chat_memory.json"
-CORE_MEMORY_PATH: str = f"{get_data_path()}/memory/core.txt"
 _FIELD_UNSET = object()
 
 
@@ -37,59 +32,8 @@ class SessionManager:
         self.db = db
         self.kira_config = kira_config
         self.event_bus = event_bus
-        self.chat_memory_path = CHAT_MEMORY_PATH
         self._write_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task] = set()
-
-    async def initialize(self) -> None:
-        """Import once, preserving the legacy file; later starts use only the database."""
-        async with self._write_lock:
-            if not await self.db.is_chat_memory_imported():
-                records = await asyncio.to_thread(
-                    self._load_legacy_memory, self.chat_memory_path
-                )
-                await self.db.import_chat_sessions(records)
-
-    @staticmethod
-    def _load_legacy_memory(path: str) -> dict:
-        """Normalize valid messages without dropping malformed records or rewriting the file."""
-        try:
-            content = Path(path).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return {}
-        try:
-            records = json.loads(content) if content.strip() else {}
-        except (ValueError, TypeError):
-            raise ValueError(
-                "Unable to import legacy chat memory: invalid JSON"
-            ) from None
-        if not isinstance(records, dict):
-            raise ValueError(
-                "Unable to import legacy chat memory: expected a session object"
-            )
-        for index, (key, data) in enumerate(records.items(), start=1):
-            if isinstance(data, list):
-                data = {
-                    "title": "",
-                    "description": "",
-                    "timestamp": None,
-                    "memory": data,
-                }
-                records[key] = data
-            if not isinstance(data, dict):
-                logger.warning(
-                    "Skipping malformed session entry %d; preserving raw data", index
-                )
-                continue
-            try:
-                data["memory"] = normalize_memory(data.get("memory", []))
-            except (ValueError, TypeError) as exc:
-                logger.warning(
-                    "Unable to normalize memory for session entry %d (%s); preserving raw memory",
-                    index,
-                    type(exc).__name__,
-                )
-        return records
 
     async def get_sessions(
         self,

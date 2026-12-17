@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import core.chat.session_manager as session_manager_module
 from core.chat.session_manager import SessionManager
 from core.chat.session_media_manager import SessionMediaManager
 from tests.image_samples import PNG_BYTES, PNG_DATA_URL
@@ -22,39 +21,33 @@ class RecordingEventBus:
 
 
 async def build_session_manager(
-    tmp_path, memory, max_memory_length=10, memory_overflow_discard_count=1, *, db,
+    memory, max_memory_length=10, memory_overflow_discard_count=1, *, db,
 ):
     config = {"bot_config": {"bot": {
         "max_memory_length": max_memory_length,
         "memory_overflow_discard_count": memory_overflow_discard_count,
     }}}
     manager = SessionManager(db, config)
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    await manager.initialize()
     await manager.update_session("adapter:dm:user", content=memory)
     manager.event_bus = RecordingEventBus()
     return manager
 
 
-def test_session_manager_receives_event_bus_through_constructor(tmp_path, monkeypatch):
+def test_session_manager_receives_event_bus_through_constructor():
     class Config:
         def __getitem__(self, key):
             assert key == "bot_config"
             return {"bot": {"max_memory_length": 10}}
 
     event_bus = RecordingEventBus()
-    monkeypatch.setattr(
-        session_manager_module, "CHAT_MEMORY_PATH", str(tmp_path / "chat_memory.json")
-    )
-
     manager = SessionManager(None, Config(), event_bus=event_bus)
 
     assert manager.event_bus is event_bus
 
 
 @pytest.mark.anyio
-async def test_update_session_allows_clearing_description(tmp_path, session_db):
-    manager = await build_session_manager(tmp_path, [], db=session_db)
+async def test_update_session_allows_clearing_description(session_db):
+    manager = await build_session_manager([], db=session_db)
     await manager.update_session("adapter:dm:user", title="Existing title", description="Existing description")
 
     await manager.update_session("adapter:dm:user", description="")
@@ -66,10 +59,10 @@ async def test_update_session_allows_clearing_description(tmp_path, session_db):
 
 
 @pytest.mark.anyio
-async def test_update_memory_discards_configured_count_when_memory_is_full(tmp_path, session_db):
+async def test_update_memory_discards_configured_count_when_memory_is_full(session_db):
     memory = [[{"role": "user", "content": str(index)}] for index in range(5)]
     manager = await build_session_manager(
-        tmp_path, memory, max_memory_length=5, memory_overflow_discard_count=2, db=session_db,
+        memory, max_memory_length=5, memory_overflow_discard_count=2, db=session_db,
     )
 
     await manager.update_memory("adapter:dm:user", [{"role": "user", "content": "5"}])
@@ -79,10 +72,10 @@ async def test_update_memory_discards_configured_count_when_memory_is_full(tmp_p
 
 
 @pytest.mark.anyio
-async def test_update_memory_discards_configured_count_after_existing_overflow(tmp_path, session_db):
+async def test_update_memory_discards_configured_count_after_existing_overflow(session_db):
     memory = [[{"role": "user", "content": str(index)}] for index in range(7)]
     manager = await build_session_manager(
-        tmp_path, memory, max_memory_length=5, memory_overflow_discard_count=2, db=session_db,
+        memory, max_memory_length=5, memory_overflow_discard_count=2, db=session_db,
     )
 
     await manager.update_memory("adapter:dm:user", [{"role": "user", "content": "7"}])
@@ -93,9 +86,9 @@ async def test_update_memory_discards_configured_count_after_existing_overflow(t
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("append", [False, True])
-async def test_update_memory_can_skip_truncation_for_chunks_and_metadata(tmp_path, session_db, append):
+async def test_update_memory_can_skip_truncation_for_chunks_and_metadata(session_db, append):
     memory = [[{"role": "user", "content": str(index)}] for index in range(3)]
-    manager = await build_session_manager(tmp_path, memory, max_memory_length=1, db=session_db)
+    manager = await build_session_manager(memory, max_memory_length=1, db=session_db)
     previous = (await manager.get_session("adapter:dm:user")).content
     new_chunk = [{"role": "user", "content": "new"}] if append else []
 
@@ -116,9 +109,9 @@ async def test_update_memory_can_skip_truncation_for_chunks_and_metadata(tmp_pat
 
 
 @pytest.mark.anyio
-async def test_update_memory_uses_limit_lowered_at_runtime(tmp_path, session_db):
+async def test_update_memory_uses_limit_lowered_at_runtime(session_db):
     memory = [[{"role": "user", "content": str(index)}] for index in range(5)]
-    manager = await build_session_manager(tmp_path, memory, max_memory_length=5, db=session_db)
+    manager = await build_session_manager(memory, max_memory_length=5, db=session_db)
     manager.kira_config["bot_config"]["bot"]["max_memory_length"] = 3
 
     await manager.update_memory("adapter:dm:user", [{"role": "user", "content": "5"}])
@@ -133,8 +126,8 @@ async def wait_for_event_tasks(manager):
 
 
 @pytest.mark.anyio
-async def test_update_memory_publishes_new_and_discarded_memory_after_persistence(tmp_path, session_db):
-    manager = await build_session_manager(tmp_path, [[{"role": "user", "content": "old"}]], db=session_db)
+async def test_update_memory_publishes_new_and_discarded_memory_after_persistence(session_db):
+    manager = await build_session_manager([[{"role": "user", "content": "old"}]], db=session_db)
     new_chunk = [{"role": "user", "content": "new"}]
 
     await manager.update_memory("adapter:dm:user", new_chunk)
@@ -151,10 +144,10 @@ async def test_update_memory_publishes_new_and_discarded_memory_after_persistenc
 
 
 @pytest.mark.anyio
-async def test_update_memory_publishes_truncated_memory_after_persistence(tmp_path, session_db):
+async def test_update_memory_publishes_truncated_memory_after_persistence(session_db):
     memory = [[{"role": "user", "content": str(index)}] for index in range(5)]
     manager = await build_session_manager(
-        tmp_path, memory, max_memory_length=5, memory_overflow_discard_count=2, db=session_db,
+        memory, max_memory_length=5, memory_overflow_discard_count=2, db=session_db,
     )
     memory = (await manager.get_session("adapter:dm:user")).content
     new_chunk = [{"role": "user", "content": "5"}]
@@ -170,10 +163,10 @@ async def test_update_memory_publishes_truncated_memory_after_persistence(tmp_pa
 
 
 @pytest.mark.anyio
-async def test_update_session_content_publishes_old_and_new_memory(tmp_path, session_db):
+async def test_update_session_content_publishes_old_and_new_memory(session_db):
     old_memory = [[{"role": "user", "content": "old"}]]
     new_memory = [[{"role": "user", "content": "new"}]]
-    manager = await build_session_manager(tmp_path, old_memory, db=session_db)
+    manager = await build_session_manager(old_memory, db=session_db)
 
     old_memory = (await manager.get_session("adapter:dm:user")).content
     await manager.update_session("adapter:dm:user", content=new_memory)
@@ -189,9 +182,9 @@ async def test_update_session_content_publishes_old_and_new_memory(tmp_path, ses
 
 
 @pytest.mark.anyio
-async def test_delete_session_publishes_old_memory(tmp_path, session_db):
+async def test_delete_session_publishes_old_memory(session_db):
     old_memory = [[{"role": "user", "content": "old"}]]
-    manager = await build_session_manager(tmp_path, old_memory, db=session_db)
+    manager = await build_session_manager(old_memory, db=session_db)
 
     old_memory = (await manager.get_session("adapter:dm:user")).content
     await manager.delete_session("adapter:dm:user")
@@ -269,9 +262,9 @@ async def test_session_media_cleanup_uses_latest_snapshot_and_serializes_per_ses
     assert maximum_active_count == 1
 
 @pytest.mark.anyio
-async def test_delete_session_allows_malformed_data(tmp_path, session_db):
+async def test_delete_session_allows_malformed_data(session_db):
     sid = "adapter:dm:user"
-    manager = await build_session_manager(tmp_path, [], db=session_db)
+    manager = await build_session_manager([], db=session_db)
     await session_db.save_chat_session(sid, data=42)
 
     await manager.delete_session(sid)
@@ -284,10 +277,10 @@ async def test_delete_session_allows_malformed_data(tmp_path, session_db):
 @pytest.mark.anyio
 @pytest.mark.parametrize("malformed", [False, True])
 async def test_session_media_cleanup_handles_missing_and_malformed_sessions(
-    tmp_path, session_db, monkeypatch, malformed,
+    session_db, monkeypatch, malformed,
 ):
     sid = "adapter:dm:user"
-    manager = await build_session_manager(tmp_path, [], db=session_db)
+    manager = await build_session_manager([], db=session_db)
     if malformed:
         await session_db.save_chat_session(sid, data=42)
     else:
@@ -322,7 +315,7 @@ async def test_previous_turn_cleanup_preserves_uncommitted_image(
     image = Image(PNG_DATA_URL)
     old = await media_refs.store_session_media(image, sid, "old")
     manager = await build_session_manager(
-        tmp_path, [[{"role": "user", "content": [old]}]],
+        [[{"role": "user", "content": [old]}]],
         max_memory_length=1, db=session_db,
     )
     media = SessionMediaManager(SubscriptionEventBus(), manager)
@@ -366,7 +359,7 @@ async def test_delayed_cleanup_preserves_reference_restored_to_current_memory(
         Image(PNG_DATA_URL), sid, "restored",
     )
     memory = [[{"role": "user", "content": [reference]}]]
-    manager = await build_session_manager(tmp_path, memory, db=session_db)
+    manager = await build_session_manager(memory, db=session_db)
     await manager.update_session(sid, content=[])
     await wait_for_event_tasks(manager)
     stale = manager.event_bus.events[-1]

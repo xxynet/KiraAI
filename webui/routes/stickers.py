@@ -1,7 +1,3 @@
-import json
-import re
-import uuid
-
 from fastapi import Depends, File, Form, HTTPException, UploadFile, status
 
 from core.logging_manager import get_logger
@@ -102,91 +98,21 @@ class StickersRoutes(Routes):
             )
         sticker_id = id.strip() if id else None
         desc = description.strip() if description else None
-        if self.lifecycle and getattr(self.lifecycle, "sticker_manager", None):
-            try:
-                result = await self.lifecycle.sticker_manager.add_sticker(
-                    file_bytes=file_bytes,
-                    original_filename=file.filename,
-                    sticker_id=sticker_id,
-                    desc=desc,
-                )
-            except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
-            except Exception as e:
-                logger.error(f"Error adding sticker: {e}")
-                raise HTTPException(status_code=500, detail="Failed to add sticker")
-            return StickerItem(
-                id=result["id"], desc=result["desc"], path=result["path"]
+        if not getattr(self.lifecycle, "sticker_manager", None):
+            raise HTTPException(status_code=404, detail="Sticker manager not available")
+        try:
+            result = await self.lifecycle.sticker_manager.add_sticker(
+                file_bytes=file_bytes,
+                original_filename=file.filename,
+                sticker_id=sticker_id,
+                desc=desc,
             )
-
-        sticker_config_path = get_data_path() / "config" / "sticker.json"
-        try:
-            if sticker_config_path.exists():
-                with open(sticker_config_path, encoding="utf-8") as f:
-                    content = f.read()
-                data = json.loads(content) if content.strip() else {}
-            else:
-                data = {}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
-            logger.error(f"Failed to load stickers from {sticker_config_path}: {e}")
-            raise HTTPException(status_code=500, detail="Failed to load stickers")
-        if not isinstance(data, dict):
-            data = {}
-        sid = None
-        if sticker_id:
-            if sticker_id in data:
-                raise HTTPException(status_code=400, detail="Sticker id already exists")
-            sid = sticker_id
-        else:
-            numeric_ids = []
-            for key in data:
-                if isinstance(key, str) and key.isdigit():
-                    try:
-                        numeric_ids.append(int(key))
-                    except Exception:
-                        continue
-            next_id = max(numeric_ids) + 1 if numeric_ids else 1
-            sid = str(next_id)
-        sticker_folder = get_data_path() / "sticker"
-        try:
-            sticker_folder.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            logger.error(f"Failed to create sticker folder {sticker_folder}: {e}")
-            raise HTTPException(
-                status_code=500, detail="Failed to prepare sticker folder"
-            )
-        from pathlib import Path as _Path
-
-        base_name = _Path(file.filename).name
-        name_only = _Path(base_name).stem
-        ext = _Path(base_name).suffix
-        if not ext:
-            ext = ".png"
-        # Sanitize the name to prevent path traversal (e.g. "../secret")
-        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name_only)
-        if not safe_name or safe_name in (".", ".."):
-            safe_name = "file"
-        filename = f"{safe_name}{ext}"
-        file_path = sticker_folder / filename
-        if file_path.exists():
-            filename = f"{safe_name}_{uuid.uuid4().hex}{ext}"
-            file_path = sticker_folder / filename
-        try:
-            with open(file_path, "wb") as f:
-                f.write(file_bytes)
-        except Exception as e:
-            logger.error(f"Failed to save sticker file {file_path}: {e}")
-            raise HTTPException(status_code=500, detail="Failed to save sticker file")
-        final_desc = desc or ""
-        data[sid] = {"desc": final_desc, "path": filename}
-        try:
-            sticker_config_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(sticker_config_path, "w", encoding="utf-8") as f:
-                f.write(json.dumps(data, indent=4, ensure_ascii=False))
-        except Exception as e:
-            logger.error(f"Failed to save stickers to {sticker_config_path}: {e}")
-            raise HTTPException(status_code=500, detail="Failed to save stickers")
-        return StickerItem(id=sid, desc=final_desc, path=filename)
+            logger.error(f"Error adding sticker: {e}")
+            raise HTTPException(status_code=500, detail="Failed to add sticker")
+        return StickerItem(id=result["id"], desc=result["desc"], path=result["path"])
 
     async def get_sticker(self, sticker_id: str):
         sid = str(sticker_id)
