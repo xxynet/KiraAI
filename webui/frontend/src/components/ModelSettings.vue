@@ -104,13 +104,18 @@ const effort = defineModel<ReasoningEffort>('effort')
 const { t } = useI18n()
 const collapsed = ref(true)
 const limits = ['context', 'input', 'output'] as const
-const priceKeys = ['input', 'output', 'cache_read', 'cache_write', 'input_audio', 'output_audio', 'reasoning'] as const
+const allPriceKeys = ['input', 'output', 'cache_read', 'cache_write', 'input_audio', 'output_audio', 'reasoning'] as const
 const directions = ['input_modalities', 'output_modalities'] as const
 const modalities: ModelModality[] = ['text', 'image', 'audio', 'video', 'pdf']
 const features = ['reasoning', 'tool_call', 'structured_output', 'attachment', 'temperature'] as const
 const levels = computed<ReasoningEffort[]>(() => props.providerLevels?.filter(level => level !== 'default')
   ?? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 const caps = computed(() => metadata.value.capabilities!)
+const priceKeys = computed(() => allPriceKeys.filter(key => {
+  if (key === 'input_audio') return caps.value.input_modalities?.includes('audio')
+  if (key === 'output_audio') return caps.value.output_modalities?.includes('audio')
+  return true
+}))
 const reasoning = computed(() => metadata.value.reasoning_options!)
 const levelOptions = computed(() => levels.value.map(value => ({ value, label: t('provider.settings.' + value) })))
 const effortOptions = computed(() => {
