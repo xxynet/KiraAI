@@ -26,6 +26,7 @@ from core.provider import (
     LLMModelClient,
     LLMRequest,
     LLMResponse,
+    ModelInfo,
     ModelType,
     ProviderManager,
 )
@@ -601,23 +602,25 @@ class SubAgentManager:
             agent.partial = None
             agent.tool_response = None
 
+        def record_context_usage(model: ModelInfo, response: LLMResponse) -> None:
+            # Each step includes the preceding history, so never sum across steps.
+            usage = response.usage
+            agent.session.data["subagent"]["context_usage"] = {
+                "used": usage.total_tokens if usage else None,
+                "limit": model.metadata.limits.context,
+            }
+            self._changed()
+
         async def result(step: AgentStepResult) -> None:
             if step.assistant_message is not None and agent.partial is not None:
                 settle_partial(step.assistant_message)
             agent.step = step
-            response = step.llm_response
-            if response is not None and response.status == "success":
-                # Each step includes the preceding history, so never sum across steps.
-                usage = response.usage
-                agent.session.data["subagent"]["context_usage"] = {
-                    "used": usage.total_tokens if usage else None,
-                    "limit": step.model.metadata.limits.context,
-                }
             self._changed()
             if step.assistant_message is not None and step.assistant_message.content:
                 agent.result = step.assistant_message.content
             if step.err:
                 agent.error = step.err
+            response = step.llm_response
             if response is not None:
                 try:
                     await self.session_manager.db.add_telemetry_llm_usage(
@@ -762,6 +765,7 @@ class SubAgentManager:
             on_turn_start=begin,
             on_turn_end=finish,
             on_result=result,
+            on_response=record_context_usage,
             on_delta=delta if scope.sid == "webchat:dm:admin" else None,
             on_tool_update=tool_updated if scope.sid == "webchat:dm:admin" else None,
         )

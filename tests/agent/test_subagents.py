@@ -738,6 +738,41 @@ async def test_deleting_an_active_agent_does_not_recreate_its_session(agents):
 
 
 @pytest.mark.anyio
+async def test_context_usage_survives_interrupt_during_tool(agents):
+    manager, sessions, parent, model = agents
+    started = asyncio.Event()
+
+    class BlockingTool(RecordingTool):
+        async def execute(self, event):
+            started.set()
+            await asyncio.Event().wait()
+
+    model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    model.chat.side_effect = [
+        LLMResponse("first", input_tokens=500, output_tokens=50),
+        LLMResponse(
+            "",
+            input_tokens=900,
+            output_tokens=100,
+            tool_calls=[{"id": "call", "function": {"name": "record", "arguments": "{}"}}],
+        ),
+    ]
+    info = await manager.spawn(
+        "first", parent_id=parent.internal_id, parent_tools=ToolSet([BlockingTool()])
+    )
+    await manager.wait(info["id"], timeout=2)
+    await manager.followup(info["id"], "next", caller_id=parent.internal_id)
+    await asyncio.wait_for(started.wait(), 2)
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    await manager.interrupt(info["id"])
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "stopped"
+    saved = await sessions.resolve_session(info["id"])
+    expected = {"used": 1000, "limit": 4000}
+    assert snapshot["context_usage"] == expected
+    assert saved.data["subagent"]["context_usage"] == expected
+
+
+@pytest.mark.anyio
 async def test_context_usage_tracks_last_call(agents):
     manager, sessions, parent, model = agents
     model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
