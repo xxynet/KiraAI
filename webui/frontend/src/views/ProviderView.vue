@@ -782,6 +782,7 @@ function loadModelMetadata() {
     form.metadata = {
       ...data,
       limits: { ...data.limits, ...manual.limits },
+      pricing: { ...data.pricing, ...manual.pricing },
       capabilities: { ...data.capabilities, ...manual.capabilities },
       reasoning_options: { ...data.reasoning_options, ...manual.reasoning_options },
     }
@@ -818,7 +819,13 @@ async function handleAddModel() {
     const form = modelForm.value
     await loadModelMetadata()
     if (!modelDialogVisible.value || form !== modelForm.value || selectedId.value !== providerId) return
+    const prices = Object.values(form.metadata.pricing ?? {}).filter(n => n !== undefined)
+    if (prices.some(n => !Number.isFinite(n) || n < 0)) {
+      notify(t('provider.settings.pricing.invalid'), 'error')
+      return
+    }
     const metadata = deepClone(form.metadata)
+    if (!prices.length) delete metadata.pricing
     if (Object.values(metadata.limits ?? {}).some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) {
       notify(t('provider.settings.invalid'), 'error')
       return

@@ -63,6 +63,20 @@
           />
         </div>
       </template>
+      <fieldset>
+        <legend class="mb-1 font-medium">{{ t('provider.settings.pricing.title') }}</legend>
+        <p class="mb-3 text-xs text-theme-subtle">{{ t('provider.settings.pricing.hint') }}</p>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label v-for="key in priceKeys" :key="key">
+            {{ t('provider.settings.pricing.' + key) }}
+            <UiInput
+              type="number" min="0" step="any" class="mt-1 w-full rounded-lg px-3 py-2 transition-colors"
+              :model-value="metadata.pricing?.[key]" :placeholder="t('provider.settings.pricing.unknown')"
+              @update:model-value="metadata.pricing = { ...metadata.pricing, [key]: $event === '' ? undefined : Number($event) }"
+            />
+          </label>
+        </div>
+      </fieldset>
     </div>
   </CollapsibleSection>
 </template>
@@ -90,6 +104,7 @@ const effort = defineModel<ReasoningEffort>('effort')
 const { t } = useI18n()
 const collapsed = ref(true)
 const limits = ['context', 'input', 'output'] as const
+const priceKeys = ['input', 'output', 'cache_read', 'cache_write', 'input_audio', 'output_audio', 'reasoning'] as const
 const directions = ['input_modalities', 'output_modalities'] as const
 const modalities: ModelModality[] = ['text', 'image', 'audio', 'video', 'pdf']
 const features = ['reasoning', 'tool_call', 'structured_output', 'attachment', 'temperature'] as const

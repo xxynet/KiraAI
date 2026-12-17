@@ -60,17 +60,22 @@ test('manual add waits for exact lookup, ignores stale responses and preserves e
   form.model_name = ' new '
   ctx.loadModelMetadata()
   form.metadata.capabilities = { tool_call: false }
+  form.metadata.pricing = { input: 0, cache_read: 0.025, cache_write: undefined }
   const save = ctx.handleAddModel()
   assert.equal(requests.length, 2)
   assert.deepEqual(requests[1].args, ['abc', 'llm', 'new'])
   assert.equal(saved.length, 0)
-  requests[1].resolve({ data: { capabilities: { tool_call: true, reasoning: true, input_modalities: ['text'] }, limits: { context: 2048 } } })
+  requests[1].resolve({ data: {
+    capabilities: { tool_call: true, reasoning: true, input_modalities: ['text'] }, limits: { context: 2048 },
+    pricing: { input: 1, output: 2.5, cache_write: 3 },
+  } })
   await save
   requests[0].resolve({ data: { limits: { context: 1 } } })
   await old
   assert.equal(form.metadata.limits.context, 2048)
   assert.deepEqual(saved, [{ model_type: 'llm', model_name: 'new', config: {},
-    metadata: { capabilities: { tool_call: false, reasoning: true, input_modalities: ['text'] }, limits: { context: 2048 } } }])
+    metadata: { capabilities: { tool_call: false, reasoning: true, input_modalities: ['text'] }, limits: { context: 2048 },
+      pricing: { input: 0, output: 2.5, cache_read: 0.025 } } }])
   ctx.editModel('llm', 'id', saved[0])
   await ctx.loadModelMetadata()
   assert.equal(requests.length, 2)
@@ -88,6 +93,7 @@ test('manual add waits for exact lookup, ignores stale responses and preserves e
   assert.deepEqual(caps.input_modalities, ['text', 'image'])
   assert.deepEqual(caps.output_modalities, ['audio'])
   assert.equal(caps.tool_call, false)
+  assert.deepEqual(ctx.modelForm.value.metadata.pricing, saved[0].metadata.pricing)
 
   const notifications = []
   ctx.notify = (message, type) => notifications.push([message, type])
@@ -102,4 +108,16 @@ test('manual add waits for exact lookup, ignores stale responses and preserves e
   ])
   assert.deepEqual(caps.output_modalities, ['audio'])
   assert.equal(ctx.restoringModality.value, undefined)
+
+  ctx.updateModel = async (_, type, id, payload) => saved.push(JSON.parse(JSON.stringify(payload)))
+  for (const input of [-1, Infinity]) {
+    ctx.modelForm.value.metadata.pricing = { input }
+    await ctx.handleAddModel()
+    assert.deepEqual(notifications.at(-1), ['provider.settings.pricing.invalid', 'error'])
+    assert.equal(saved.length, 1)
+  }
+  ctx.modelForm.value.metadata.pricing = { input: undefined }
+  await ctx.handleAddModel()
+  assert.equal(saved.length, 2)
+  assert.equal(saved[1].metadata.pricing, undefined)
 })
