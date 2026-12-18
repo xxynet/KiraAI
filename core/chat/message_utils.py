@@ -13,6 +13,7 @@ from core.chat.message_elements import (
     BaseMessageElement,
     Emoji,
     Image,
+    MessageElementContext,
     Notice,
     Poke,
     Record,
@@ -330,6 +331,9 @@ class KiraCustomEvent:
 class MessageChain:
     def __init__(self, message_list: list[BaseMessageElement] | None = None) -> None:
         self.message_list: list[BaseMessageElement] = message_list or []
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        return "".join([await element.to_text(ctx) for element in self])
 
     def __iter__(self) -> Iterator[BaseMessageElement]:
         return iter(self.message_list)
