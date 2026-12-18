@@ -361,6 +361,44 @@ async def test_foreground_exec_timeout_kills_windows_descendants(agent_plugin, t
 
 
 @pytest.mark.anyio
+@pytest.mark.skipif(sys.platform == "win32", reason="Requires POSIX process groups")
+@pytest.mark.parametrize("parent_exits", [False, True])
+async def test_foreground_exec_timeout_kills_posix_descendants(agent_plugin, tmp_path, parent_exits):
+    event = SimpleNamespace(sid="test:dm:1")
+    agent_plugin._exec_timeout = 1
+    pid_file = tmp_path / "child.pid"
+    command = "sleep 12 & echo $! > child.pid" + ("" if parent_exits else "; wait")
+    started = monotonic()
+    task = asyncio.create_task(agent_plugin.exec(event, command, str(tmp_path)))
+    child = None
+    try:
+        while not pid_file.exists() or not pid_file.stat().st_size:
+            assert not task.done(), task.result()
+            await asyncio.sleep(0.02)
+        child = psutil.Process(int(pid_file.read_text(encoding="ascii")))
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=4)
+        assert result.startswith("Shell command timed out after 1 seconds:")
+        assert monotonic() - started < 5
+        await asyncio.to_thread(child.wait, timeout=1)
+    finally:
+        if child is not None and child.is_running():
+            child.kill()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(sys.platform == "win32", reason="Requires POSIX shell semantics")
+async def test_foreground_exec_returns_output_and_exit_status(agent_plugin, tmp_path):
+    event = SimpleNamespace(sid="test:dm:1")
+
+    ok = await agent_plugin.exec(event, "echo out; echo err >&2", str(tmp_path))
+    failed = await agent_plugin.exec(event, "echo oops; exit 3", str(tmp_path))
+
+    assert ok == "Shell command output:\nout\nerr\n"
+    assert failed == "Shell command failed (exit 3):\noops\n"
+
+
+@pytest.mark.anyio
 async def test_exec_background_returns_immediate_result_when_command_finishes_quickly(agent_plugin):
     event = SimpleNamespace(sid="test:dm:1")
     agent_plugin._background_exec_timeout = 45

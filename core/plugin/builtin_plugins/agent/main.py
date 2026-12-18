@@ -33,6 +33,7 @@ from .file_access import (
     is_extra_path_allowed,
     is_shared_file_session_allowed,
 )
+from .posix_shell import run_posix_shell_command
 from .tools import AGENT_TOOLS
 from .windows_shell import run_windows_shell_command
 
@@ -344,18 +345,8 @@ class AgentPlugin(BasePlugin):
                     shell_command, exec_timeout, env, exec_work_dir
                 )
             else:
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    shell_command,
-                    shell=True,
-                    capture_output=True,
-                    check=False,
-                    stdin=subprocess.DEVNULL,
-                    timeout=exec_timeout,
-                    env=env,
-                    cwd=exec_work_dir,
-                    encoding="utf-8",
-                    errors="replace",
+                result = await run_posix_shell_command(
+                    shell_command, exec_timeout, env, exec_work_dir
                 )
             output = (result.stdout or "") + (result.stderr or "")
             if result.returncode == 0:
