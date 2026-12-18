@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from core.chat.message_elements import BaseMessageElement, MessageElementContext
+from core.chat.message_elements import MessageElementContext
 from core.chat.message_utils import MessageChain
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ class MessageFormatter:
 
     async def format_to_text(
         self,
-        message_chain: MessageChain | list[BaseMessageElement],
+        message_chain: MessageChain,
         session_id: str | None = None,
         capabilities: dict | None = None,
     ) -> str:
@@ -57,8 +57,6 @@ class MessageFormatter:
                 )
             }
             capabilities = {**capabilities, "image_recognition": image_recognition}
-        if not isinstance(message_chain, MessageChain):
-            message_chain = MessageChain(message_chain)
         ctx = MessageElementContext(
             capabilities=capabilities,
             provider_mgr=self.provider_mgr,

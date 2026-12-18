@@ -118,7 +118,7 @@ async def test_session_image_description_uses_prompt_and_populates_cache(monkeyp
     image.to_path = AsyncMock(side_effect=OSError("unavailable"))
     nested = Reply("1", chain=MessageChain([Forward(chains=[MessageChain([image])])]))
     assert (
-        await formatter.format_to_text([nested], "sid")
+        await formatter.format_to_text(MessageChain([nested]), "sid")
         == "[Reply ID: 1 content: [Forward [Image caption]]]"
     )
     sessions.get_effective_capabilities.assert_awaited_once_with("sid", {})
@@ -146,7 +146,8 @@ async def test_concurrent_formats_isolate_record_settings(monkeypatch):
     results = await asyncio.gather(
         *(
             formatter.format_to_text(
-                [Pause(""), record], capabilities={"stt": {"enabled": i == 0}}
+                MessageChain([Pause(""), record]),
+                capabilities={"stt": {"enabled": i == 0}},
             )
             for i, record in enumerate(records)
         )
@@ -170,11 +171,13 @@ async def test_format_options_are_local_to_each_call():
     disabled = {"forward_parsing": {"enabled": False}}
     forward = Forward(chains=[MessageChain([Text("x")])])
     assert (
-        await formatter.format_to_text([forward], capabilities=disabled)
+        await formatter.format_to_text(MessageChain([forward]), capabilities=disabled)
         == "[Forward message]"
     )
     with pytest.raises(RuntimeError, match="failed"):
-        await formatter.format_to_text([Broken("")], capabilities=disabled)
+        await formatter.format_to_text(
+            MessageChain([Broken("")]), capabilities=disabled
+        )
     assert (
         await forward.to_text(MessageElementContext(capabilities=disabled))
         == "[Forward message]"
