@@ -10,6 +10,7 @@ import os
 import re
 import uuid
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote, urlparse
@@ -36,6 +37,9 @@ def _infer_mime_from_bytes(data: bytes) -> str | None:
 
 
 if TYPE_CHECKING:
+    from core.image_desc_cache import ImageDescCache
+    from core.provider import ProviderManager
+
     from .message_utils import MessageChain
 
 logger = get_logger("message", "cyan")
@@ -115,6 +119,16 @@ def check_base64(s: str) -> bool:
         return False
 
 
+@dataclass
+class MessageElementContext:
+    """Dependencies and effective capabilities for one message conversion."""
+
+    capabilities: dict = field(default_factory=dict)
+    provider_mgr: ProviderManager | None = None
+    image_desc_cache: ImageDescCache | None = None
+    lang: str = "en"
+
+
 class BaseMessageElement(ABC):
     type: ElementType
 
@@ -122,6 +136,10 @@ class BaseMessageElement(ABC):
     @abstractmethod
     def repr(self) -> str:
         """Returns a string to display in logs"""
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        """Return model input. Elements without a text representation are skipped."""
+        return ""
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.repr})"
@@ -132,6 +150,9 @@ class Text(BaseMessageElement):
 
     def __init__(self, text: str) -> None:
         self.text = text
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        return self.text
 
     @property
     def repr(self) -> str:
@@ -146,6 +167,11 @@ class At(BaseMessageElement):
     def __init__(self, pid: str | int, nickname: str | None = None) -> None:
         self.pid = str(pid)
         self.nickname = nickname
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        if self.nickname:
+            return f"[At {self.pid}(nickname: {self.nickname})]"
+        return f"[At {self.pid}]"
 
     @property
     def repr(self) -> str:
@@ -167,6 +193,18 @@ class Reply(BaseMessageElement):
         self.message_content: str = message_content
         self.chain: MessageChain = chain
 
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        if self.chain:
+            self.chain.message_list = [
+                item for item in self.chain if not isinstance(item, Reply)
+            ]
+            content = await self.chain.to_text(ctx)
+        elif self.message_content:
+            content = self.message_content
+        else:
+            return f"[Reply ID: {self.message_id}]"
+        return f"[Reply ID: {self.message_id} content: {content}]"
+
     @property
     def repr(self) -> str:
         return f"[Reply {self.message_id}]"
@@ -185,6 +223,21 @@ class Forward(BaseMessageElement):
         self.message_id = message_id
         self.merge: bool = merge
 
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        forward = ctx.capabilities.get("forward_parsing", {})
+        if not isinstance(forward, dict) or not forward.get("enabled", True):
+            return "[Forward message]"
+        if not self.chains:
+            return ""
+        parts = []
+        for chain in self.chains:
+            chain.message_list = [
+                item for item in chain if not isinstance(item, Forward)
+            ]
+            parts.append(await chain.to_text(ctx))
+        content = "\n\n".join(parts).strip()
+        return f"[Forward {content}]"
+
     @property
     def repr(self) -> str:
         if self.message_id:
@@ -198,6 +251,11 @@ class Emoji(BaseMessageElement):
     def __init__(self, emoji_id: str | int, emoji_desc: str | None = None) -> None:
         self.emoji_id = str(emoji_id)
         self.emoji_desc = emoji_desc
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        if self.emoji_desc:
+            return f"[Emoji {self.emoji_desc} (ID: {self.emoji_id})]"
+        return f"[Emoji {self.emoji_id}]"
 
     @property
     def repr(self) -> str:
@@ -479,8 +537,80 @@ class BaseMediaElement(BaseMessageElement, ABC):
                 f"Failed to delete temp {self.__class__.__name__.lower()} {self._temp_path}: {e}"
             )
 
+    async def _model_file_path(self) -> str:
+        from pathlib import Path
 
-class Image(BaseMediaElement):
+        path = Path(await self.to_path())
+        try:
+            return f"data/{path.relative_to(get_data_path())}"
+        except ValueError:
+            return str(path)
+
+
+class BaseImageElement(BaseMediaElement):
+    caption: str | None
+
+    @abstractmethod
+    async def hash_image(self) -> str: ...
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        recognition = ctx.capabilities.get("image_recognition")
+        if not isinstance(recognition, dict):
+            recognition = {}
+        label = self.type.name
+        if recognition.get("mode") == "native":
+            return f"[{label} attached]"
+
+        caption = self.caption
+        cache = ctx.image_desc_cache
+        key = None
+        cached = None
+        if cache is not None:
+            try:
+                key = await self.hash_image()
+                cached = await cache.get(key)
+            except Exception as exc:
+                logger.warning(
+                    f"Failed to read {label.lower()} description cache: {exc}"
+                )
+                key = None
+
+        supplied = caption is not None
+        if not supplied:
+            caption = cached or ""
+            if (
+                not cached
+                and recognition.get("enabled", True)
+                and ctx.provider_mgr is not None
+            ):
+                try:
+                    from core.utils.common_utils import desc_img
+
+                    caption = await desc_img(
+                        client=ctx.provider_mgr.get_default_vlm(),
+                        image=self,
+                        prompt=recognition.get("desc_prompt", "").strip() or None,
+                        lang=ctx.lang,
+                    )
+                except Exception as exc:
+                    logger.error(f"Failed to describe {label.lower()}: {exc}")
+
+        if cache is not None and key and not cached and (supplied or caption):
+            try:
+                await cache.set(key, caption)
+            except Exception as exc:
+                logger.warning(f"Failed to cache {label.lower()} desc: {exc}")
+        if not supplied:
+            self.caption = caption
+        try:
+            path = await self._model_file_path()
+        except Exception as exc:
+            logger.warning(f"Failed to save {label.lower()}: {exc}")
+            return f"[{label} {caption}]"
+        return f"[{label} {caption}, file_path: {path}]"
+
+
+class Image(BaseImageElement):
     type = ElementType.Image
 
     def __init__(
@@ -551,7 +681,7 @@ class Image(BaseMediaElement):
         return "[Image]"
 
 
-class Sticker(BaseMediaElement):
+class Sticker(BaseImageElement):
     type = ElementType.Sticker
 
     def __init__(
@@ -636,6 +766,33 @@ class Record(BaseMediaElement):
         super().__init__(file=record, name=name, mime=mime)
         self.transcript: str | None = transcript
 
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        stt = ctx.capabilities.get("stt", {})
+        text = "[Speech recognition unavailable]"
+        if not isinstance(stt, dict):
+            logger.warning(f"Invalid STT capability configuration: {stt!r}")
+        elif not stt.get("enabled", True):
+            text = "[Speech recognition disabled]"
+        else:
+            try:
+                from core.utils.common_utils import speech_to_text
+
+                client = (
+                    ctx.provider_mgr.get_default_stt()
+                    if ctx.provider_mgr is not None
+                    else None
+                )
+                if client:
+                    text = await speech_to_text(client=client, record=self)
+                else:
+                    logger.error(
+                        "Failed to get STT client, please set default STT model in Configuration"
+                    )
+            except Exception as exc:
+                logger.error(f"Failed to get STT model for speech recognition: {exc}")
+        self.transcript = text
+        return f"[Record {text}]"
+
     @property
     def record(self) -> str:
         return self.file
@@ -654,6 +811,9 @@ class Notice(BaseMessageElement):
 
     def __init__(self, text: str) -> None:
         self.text = text
+
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        return str(self.text)
 
     @property
     def repr(self) -> str:
@@ -679,6 +839,9 @@ class Json(BaseMessageElement):
             raise TypeError(f"Json expects a dict, got {type(data).__name__}")
         self.data = data
 
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        return f"[Json card {self.repr}]"
+
     @property
     def repr(self) -> str:
         try:
@@ -687,7 +850,24 @@ class Json(BaseMessageElement):
             return json.dumps(str(self.data), ensure_ascii=False)
 
 
-class File(BaseMediaElement):
+class BaseFileElement(BaseMediaElement):
+    async def to_text(self, ctx: MessageElementContext) -> str:
+        label = self.type.name
+        try:
+            size = int(self.size)
+        except (TypeError, ValueError, OverflowError):
+            size = None
+        if not size or size > 10 * 1024 * 1024:
+            return f"[{label} name: {self.name} ({label} size over 10MB, not cached)]"
+        try:
+            path = await self._model_file_path()
+        except Exception as exc:
+            logger.error(f"Failed to save temp {label.lower()}: {exc}")
+            return ""
+        return f"[{label} name: {self.name}, file_path: {path}]"
+
+
+class File(BaseFileElement):
     """File object, could be url, local or base64"""
 
     type = ElementType.File
@@ -709,7 +889,7 @@ class File(BaseMediaElement):
         return "[File]"
 
 
-class Video(BaseMediaElement):
+class Video(BaseFileElement):
     """Video object, could be url, local or base64"""
 
     type = ElementType.Video
