@@ -21,6 +21,7 @@ from core.chat.message_elements import (
     Poke,
     Record,
     Reply,
+    Sticker,
     Text,
     Video,
 )
@@ -184,3 +185,78 @@ async def test_format_options_are_local_to_each_call():
     )
     assert await forward.to_text(MessageElementContext()) == "[Forward x]"
     assert disabled == {"forward_parsing": {"enabled": False}}
+
+
+@pytest.mark.parametrize("invalid", [None, False, "invalid", []])
+async def test_invalid_forward_config_skips_children(invalid):
+    child = MessageChain([Text("private")])
+    child.to_text = AsyncMock(return_value="private")
+    forward = Forward(chains=[child])
+    ctx = MessageElementContext(capabilities={"forward_parsing": invalid})
+    assert await forward.to_text(ctx) == "[Forward message]"
+    child.to_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize("invalid", [None, False, "invalid", []])
+async def test_invalid_stt_config_never_contacts_provider(invalid):
+    provider = Mock()
+    ctx = MessageElementContext(capabilities={"stt": invalid}, provider_mgr=provider)
+    record = Record("base64://aGVsbG8=")
+    assert await record.to_text(ctx) == "[Record [Speech recognition unavailable]]"
+    assert record.transcript == "[Speech recognition unavailable]"
+    provider.get_default_stt.assert_not_called()
+
+
+async def test_missing_stt_config_still_transcribes(monkeypatch):
+    recognize = AsyncMock(return_value="hello")
+    monkeypatch.setattr("core.utils.common_utils.speech_to_text", recognize)
+    record = Record("base64://aGVsbG8=")
+    ctx = MessageElementContext(provider_mgr=Mock())
+    assert await record.to_text(ctx) == "[Record hello]"
+    recognize.assert_awaited_once()
+
+
+@pytest.fixture(params=[Image, Sticker])
+def visual(request):
+    source = "base64://aGVsbG8="
+    item = Image(source) if request.param is Image else Sticker(sticker=source)
+    item.hash_image = AsyncMock(return_value="hash")
+    item._model_file_path = AsyncMock(return_value="data/test.png")
+    return item
+
+
+async def test_native_render_during_cache_lookup_preserves_caption(visual, monkeypatch):
+    native = MessageElementContext(
+        capabilities={"image_recognition": {"mode": "native"}}
+    )
+    label = visual.type.name
+
+    async def cache_miss(key):
+        assert await visual.to_text(native) == f"[{label} attached]"
+        return None
+
+    cache = SimpleNamespace(get=cache_miss, set=AsyncMock())
+    describe = AsyncMock(return_value="description")
+    monkeypatch.setattr("core.utils.common_utils.desc_img", describe)
+    ctx = MessageElementContext(provider_mgr=Mock(), image_desc_cache=cache)
+    assert (
+        await visual.to_text(ctx) == f"[{label} description, file_path: data/test.png]"
+    )
+    describe.assert_awaited_once()
+    cache.set.assert_awaited_once_with("hash", "description")
+    assert await visual.to_text(native) == f"[{label} attached]"
+    assert visual.caption == "description"
+
+
+async def test_cancelled_description_can_be_retried(visual, monkeypatch):
+    describe = AsyncMock(side_effect=[asyncio.CancelledError(), "retry"])
+    monkeypatch.setattr("core.utils.common_utils.desc_img", describe)
+    cache = SimpleNamespace(get=AsyncMock(return_value=None), set=AsyncMock())
+    ctx = MessageElementContext(provider_mgr=Mock(), image_desc_cache=cache)
+    with pytest.raises(asyncio.CancelledError):
+        await visual.to_text(ctx)
+    assert visual.caption is None
+    cache.set.assert_not_awaited()
+    await visual.to_text(ctx)
+    assert visual.caption == "retry"
+    cache.set.assert_awaited_once_with("hash", "retry")

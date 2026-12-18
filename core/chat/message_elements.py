@@ -224,8 +224,8 @@ class Forward(BaseMessageElement):
         self.merge: bool = merge
 
     async def to_text(self, ctx: MessageElementContext) -> str:
-        forward = ctx.capabilities.get("forward_parsing")
-        if isinstance(forward, dict) and not forward.get("enabled", True):
+        forward = ctx.capabilities.get("forward_parsing", {})
+        if not isinstance(forward, dict) or not forward.get("enabled", True):
             return "[Forward message]"
         if not self.chains:
             return ""
@@ -559,9 +559,9 @@ class BaseImageElement(BaseMediaElement):
             recognition = {}
         label = self.type.name
         if recognition.get("mode") == "native":
-            self.caption = f"attached {label.lower()}"
             return f"[{label} attached]"
 
+        caption = self.caption
         cache = ctx.image_desc_cache
         key = None
         cached = None
@@ -575,9 +575,9 @@ class BaseImageElement(BaseMediaElement):
                 )
                 key = None
 
-        supplied = self.caption is not None
+        supplied = caption is not None
         if not supplied:
-            self.caption = cached or ""
+            caption = cached or ""
             if (
                 not cached
                 and recognition.get("enabled", True)
@@ -586,7 +586,7 @@ class BaseImageElement(BaseMediaElement):
                 try:
                     from core.utils.common_utils import desc_img
 
-                    self.caption = await desc_img(
+                    caption = await desc_img(
                         client=ctx.provider_mgr.get_default_vlm(),
                         image=self,
                         prompt=recognition.get("desc_prompt", "").strip() or None,
@@ -595,17 +595,19 @@ class BaseImageElement(BaseMediaElement):
                 except Exception as exc:
                     logger.error(f"Failed to describe {label.lower()}: {exc}")
 
-        if cache is not None and key and not cached and (supplied or self.caption):
+        if cache is not None and key and not cached and (supplied or caption):
             try:
-                await cache.set(key, self.caption)
+                await cache.set(key, caption)
             except Exception as exc:
                 logger.warning(f"Failed to cache {label.lower()} desc: {exc}")
+        if not supplied:
+            self.caption = caption
         try:
             path = await self._model_file_path()
         except Exception as exc:
             logger.warning(f"Failed to save {label.lower()}: {exc}")
-            return f"[{label} {self.caption}]"
-        return f"[{label} {self.caption}, file_path: {path}]"
+            return f"[{label} {caption}]"
+        return f"[{label} {caption}, file_path: {path}]"
 
 
 class Image(BaseImageElement):
@@ -765,9 +767,11 @@ class Record(BaseMediaElement):
         self.transcript: str | None = transcript
 
     async def to_text(self, ctx: MessageElementContext) -> str:
-        stt = ctx.capabilities.get("stt")
+        stt = ctx.capabilities.get("stt", {})
         text = "[Speech recognition unavailable]"
-        if isinstance(stt, dict) and not stt.get("enabled", True):
+        if not isinstance(stt, dict):
+            logger.warning(f"Invalid STT capability configuration: {stt!r}")
+        elif not stt.get("enabled", True):
             text = "[Speech recognition disabled]"
         else:
             try:
