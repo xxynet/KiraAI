@@ -1739,8 +1739,6 @@ class BailianSTTClient(STTModelClient):
 # ───────────────────────────── TTS (CosyVoice) ─────────────────────────────
 
 
-# Only synthesis holds the slot; playback can continue independently.
-_COSYVOICE_LOCK = asyncio.Lock()
 # Bound unread audio, not total clip length (about 12 minutes of 22.05 kHz PCM).
 _MAX_PENDING_AUDIO_BYTES = 32 * 1024 * 1024
 
@@ -2153,7 +2151,7 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
     async def _produce_audio(
         self, payload: dict, enqueue: Callable[[bytes], None]
     ) -> None:
-        # Include queueing and the handshake in the deadline, but not playback.
+        # Include the handshake in the deadline, but not playback.
         client = self.client
         start = time.monotonic()
         producer = asyncio.current_task()
@@ -2167,28 +2165,21 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
 
         deadline = asyncio.get_running_loop().call_later(timeout, expire)
         try:
-            async with _COSYVOICE_LOCK:
-                acquired = time.monotonic()
-                if acquired >= start + timeout:
-                    raise TimeoutError(
-                        f"CosyVoice synthesis timed out after {timeout}s"
-                    )
-                if client is None or client.closed:
-                    raise ProviderAPIError("CosyVoice client is no longer available")
-                async with client.ws_connect(
-                    payload["url"],
-                    headers=payload["headers"],
-                    timeout=aiohttp.ClientWSTimeout(ws_close=0.25),
-                ) as ws:
-                    first = await self._receive_audio(ws, payload, enqueue)
-                    deadline.cancel()
-                    finished = time.monotonic()
+            if client is None or client.closed:
+                raise ProviderAPIError("CosyVoice client is no longer available")
+            async with client.ws_connect(
+                payload["url"],
+                headers=payload["headers"],
+                timeout=aiohttp.ClientWSTimeout(ws_close=0.25),
+            ) as ws:
+                first = await self._receive_audio(ws, payload, enqueue)
+                deadline.cancel()
+                finished = time.monotonic()
             logger.debug(
-                "CosyVoice model=%s queue_wait_ms=%.1f first_audio_ms=%.1f synthesis_ms=%.1f cleanup_ms=%.1f",
+                "CosyVoice model=%s first_audio_ms=%.1f synthesis_ms=%.1f cleanup_ms=%.1f",
                 payload["model"],
-                (acquired - start) * 1000,
                 (first - start) * 1000,
-                (finished - acquired) * 1000,
+                (finished - start) * 1000,
                 (time.monotonic() - finished) * 1000,
             )
         except aiohttp.ClientError as exc:

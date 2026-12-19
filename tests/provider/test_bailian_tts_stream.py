@@ -2,7 +2,6 @@ import asyncio
 import base64
 import json
 from contextlib import aclosing, asynccontextmanager
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -161,10 +160,7 @@ async def local_synthesis(
             release.set()
 
 
-async def test_drains_large_tail_and_releases_slot_while_playback_pauses(
-    client, monkeypatch
-):
-    monkeypatch.setattr(model_clients, "_COSYVOICE_LOCK", asyncio.Lock())
+async def test_drains_large_tail_while_playback_pauses(client, monkeypatch):
     client.model.provider_config["region"] = "singapore"
     client.model.model_config.update(
         volume=0,
@@ -223,14 +219,13 @@ async def test_drains_large_tail_and_releases_slot_while_playback_pauses(
     )
 
 
-async def test_transport_disconnect_releases_slot_before_timeout(client, monkeypatch):
+async def test_transport_disconnect_raises_before_timeout(client, monkeypatch):
     async with local_synthesis(monkeypatch, disconnect=True) as (release, requests):
         stream = client.text_to_speech_stream("hi")
         assert await anext(stream) == b"RIFF"
         release.set()
         with pytest.raises(ProviderAPIError, match="before completion"):
             await asyncio.wait_for(anext(stream), 3)
-        assert not model_clients._COSYVOICE_LOCK.locked()
         assert len(requests) == 1
 
 
@@ -282,7 +277,7 @@ async def test_pcm_calls_request_wav_but_voice_messages_keep_pcm(
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_hangup_closes_socket_and_releases_slot(client, monkeypatch, cancel):
+async def test_hangup_closes_socket(client, monkeypatch, cancel):
     closed = asyncio.Event()
     async with local_synthesis(monkeypatch, closed=closed):
         stream = client.text_to_speech_stream("hi")
@@ -295,54 +290,26 @@ async def test_hangup_closes_socket_and_releases_slot(client, monkeypatch, cance
                 await task
         else:
             await stream.aclose()
-        assert not model_clients._COSYVOICE_LOCK.locked()
         await asyncio.wait_for(closed.wait(), 2)
 
 
-@pytest.mark.parametrize("cancel", [True, False])
-async def test_cancel_or_timeout_waiting_for_slot_never_connects(
-    client, monkeypatch, cancel
-):
-    waiting = asyncio.Event()
-
-    class Slot(asyncio.Lock):
-        async def acquire(self):
-            if self.locked():
-                waiting.set()
-            return await super().acquire()
-
-    lock = Slot()
-    monkeypatch.setattr(model_clients, "_COSYVOICE_LOCK", lock)
-    client.model.model_config["section_advanced"]["timeout"] = 1
-    with patch.object(client.client, "ws_connect") as connect:
-        async with lock:
-            task = asyncio.create_task(anext(client.text_to_speech_stream("hi")))
-            await asyncio.wait_for(waiting.wait(), 2)
-            if cancel:
-                task.cancel()
-            with pytest.raises(
-                asyncio.CancelledError if cancel else TimeoutError,
-                match=None if cancel else "timed out after 1s",
-            ):
-                await asyncio.wait_for(task, 2)
-            assert lock.locked()
-        connect.assert_not_called()
-
-
-async def test_timeout_is_rechecked_after_acquiring_slot(client, monkeypatch):
-    payload = client._synthesis_options("hi", "wav")
-    payload["timeout"] = 1
-    monkeypatch.setattr(
-        model_clients,
-        "time",
-        SimpleNamespace(monotonic=iter([100.0, 101.1]).__next__),
-    )
-    with (
-        patch.object(client.client, "ws_connect") as connect,
-        pytest.raises(TimeoutError, match="timed out after 1s"),
+async def test_concurrent_streams_cancel_independently(client, monkeypatch):
+    async with (
+        local_synthesis(monkeypatch) as (release, requests),
+        aclosing(client.text_to_speech_stream("first")) as first,
+        aclosing(client.text_to_speech_stream("second")) as second,
     ):
-        await client._produce_audio(payload, lambda _: None)
-    connect.assert_not_called()
+        assert await anext(first) == b"RIFF"
+        assert await asyncio.wait_for(anext(second), 3) == b"RIFF"
+        assert len({start["header"]["task_id"] for start, _, _ in requests}) == 2
+
+        pending = asyncio.create_task(anext(first))
+        await asyncio.sleep(0)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        release.set()
+        assert [chunk async for chunk in second] == [b"tail"]
 
 
 async def test_timeout_after_partial_audio_closes_socket(client, monkeypatch):
@@ -354,7 +321,6 @@ async def test_timeout_after_partial_audio_closes_socket(client, monkeypatch):
         with pytest.raises(TimeoutError, match="timed out after 1s"):
             await asyncio.wait_for(anext(stream), 2)
         await asyncio.wait_for(closed.wait(), 2)
-        assert not model_clients._COSYVOICE_LOCK.locked()
 
 
 @pytest.mark.parametrize(
