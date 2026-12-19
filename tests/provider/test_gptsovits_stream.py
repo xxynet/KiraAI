@@ -76,7 +76,9 @@ async def test_first_nonempty_fragment_precedes_eof_and_full_record_matches(
     assert base64.b64decode(await record.to_base64()) == b"".join(chunks)
 
 
-async def test_empty_success_yields_no_chunks_and_full_raises(start_client, client, transport):
+async def test_empty_success_yields_no_chunks_and_full_raises(
+    start_client, client, transport
+):
     async def fragments():
         yield b""
 
@@ -89,7 +91,7 @@ async def test_empty_success_yields_no_chunks_and_full_raises(start_client, clie
 
 
 @pytest.mark.parametrize("configured", [False, True], ids=["default", "configured"])
-async def test_request_payload_and_timeout_match_for_stream_and_full(
+async def test_request_mode_matches_call_and_preserves_settings(
     start_client, client, transport, configured
 ):
     async def fragments():
@@ -100,7 +102,6 @@ async def test_request_payload_and_timeout_match_for_stream_and_full(
         "text": "hello",
         "text_lang": "auto",
         "media_type": "wav",
-        "streaming_mode": True,
     }
     if configured:
         client.model.provider_config = {
@@ -141,14 +142,16 @@ async def test_request_payload_and_timeout_match_for_stream_and_full(
         timeout,
     ]
     assert len(session.post.call_args_list) == 2
-    for call in session.post.call_args_list:
+    for call, streaming in zip(session.post.call_args_list, (True, False), strict=True):
         assert call.args == (url,)
         assert call.kwargs["headers"] == {"Content-Type": "application/json"}
-        assert call.kwargs["json"] == payload
+        assert call.kwargs["json"] == {**payload, "streaming_mode": streaming}
 
 
 @pytest.mark.parametrize("cancel", [False, True], ids=["close", "cancel"])
-async def test_stream_releases_response_and_session(start_client, client, transport, cancel):
+async def test_stream_releases_response_and_session(
+    start_client, client, transport, cancel
+):
     waiting = asyncio.Event()
 
     async def fragments():
@@ -180,7 +183,9 @@ async def test_stream_releases_response_and_session(start_client, client, transp
         session.close.assert_not_awaited()
 
 
-async def test_http_failure_raises_on_stream_but_full_returns_none(start_client, client, transport):
+async def test_http_failure_raises_on_stream_but_full_returns_none(
+    start_client, client, transport
+):
     async def fragments():
         yield b"not audio"
 

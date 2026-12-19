@@ -2,7 +2,9 @@ import asyncio
 import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Literal
 from urllib.parse import unquote_to_bytes
 
@@ -121,8 +123,7 @@ class TTSModelClient(BaseModelClient):
         Chunks need not be independently decodable, and a stream may yield no
         chunks. Callers that stop consuming early should close the generator to
         release resources. This method's presence does not imply native streaming:
-        the default implementation waits for a complete clip and yields it once
-        if non-empty.
+        when unsupported, yield a single complete clip if non-empty.
         """
         record = await self.text_to_speech(text, **kwargs)
         if record is None:
@@ -141,6 +142,42 @@ class TTSModelClient(BaseModelClient):
             audio = base64.b64decode(encoded)
         if audio:
             yield audio
+
+
+class StreamingTTSModelClient(TTSModelClient, ABC):
+    """Share audio collection and stream cleanup across streaming providers."""
+
+    async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        """Collect a complete clip for providers that only implement streaming."""
+        return await self._audio_record(self._stream_audio(text, **kwargs))
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        async with aclosing(self._stream_audio(text, **kwargs)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    @staticmethod
+    async def _collect_audio(chunks: AsyncGenerator[bytes, None]) -> bytes:
+        audio = BytesIO()
+        async with aclosing(chunks):
+            async for chunk in chunks:
+                audio.write(chunk)
+        return audio.getvalue()
+
+    @classmethod
+    async def _audio_record(
+        cls, chunks: AsyncGenerator[bytes, None], mime: str | None = None
+    ) -> Record:
+        audio = await cls._collect_audio(chunks)
+        if not audio:
+            raise ValueError("Speech synthesis returned no audio")
+        return Record(record=base64.b64encode(audio).decode("ascii"), mime=mime)
+
+    @abstractmethod
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        """Yield audio fragments in playback order."""
 
 
 class STTModelClient(BaseModelClient):

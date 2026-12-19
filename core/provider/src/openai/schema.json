@@ -148,6 +148,18 @@
           }
         }
       },
+      "send_stream_parameter": {
+        "name": "Send Stream Parameter",
+        "type": "switch",
+        "default": false,
+        "hint": "Send stream=true for streaming speech requests if your provider requires it. An explicit stream value in Extra Body takes precedence.",
+        "locales": {
+          "zh": {
+            "name": "发送流式请求参数",
+            "hint": "如果服务商要求，开启后会在流式语音合成请求中发送 stream=true。自定义请求体中显式设置的 stream 值优先。"
+          }
+        }
+      },
       "section_advanced": {
         "type": "section",
         "name": "Advanced Settings",

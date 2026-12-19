@@ -68,7 +68,9 @@ class SiliconflowImageClient(ImageModelClient):
 
 
 class SiliconflowTTSClient(OpenAICompatibleTTSClient):
-    pass
+    @property
+    def _send_stream_parameter(self) -> bool:
+        return True
 
 
 class SiliconflowSTTClient(STTModelClient):

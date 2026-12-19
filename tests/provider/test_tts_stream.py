@@ -10,7 +10,7 @@ import pytest
 from openai import APIStatusError, AsyncOpenAI
 
 from core.chat.message_elements import Record
-from core.provider import ModelInfo, ModelType, TTSModelClient
+from core.provider import ModelInfo, ModelType, StreamingTTSModelClient, TTSModelClient
 from core.provider.openai_compatible import OpenAICompatibleTTSClient
 from core.provider.src.siliconflow_cn.model_clients import SiliconflowTTSClient
 
@@ -25,14 +25,88 @@ def model():
     )
 
 
-@pytest.mark.parametrize(
-    "client_cls", [OpenAICompatibleTTSClient, SiliconflowTTSClient]
-)
-def test_no_service_specific_defaults(model, client_cls):
-    client = client_cls(model)
+def test_openai_has_no_service_specific_defaults(model):
+    client = OpenAICompatibleTTSClient(model)
     assert client._build_request_kwargs("hi", True) == client._build_request_kwargs(
         "hi"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client_cls, settings, expected",
+    [
+        (OpenAICompatibleTTSClient, {"send_stream_parameter": False}, {}),
+        (OpenAICompatibleTTSClient, {"send_stream_parameter": True}, {"stream": True}),
+        (SiliconflowTTSClient, {}, {"stream": True}),
+    ],
+)
+async def test_stream_parameter_only_affects_wire(
+    model, client_cls, settings, expected
+):
+    model.model_name = "FunAudioLLM/CosyVoice2-0.5B"
+    model.model_config = {
+        "voice_name": f"{model.model_name}:alex",
+        **settings,
+        "section_advanced": {"extra_body": {"speed": 1.1}},
+    }
+    received = []
+    release = asyncio.Event()
+
+    class Audio(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"ID3first"
+            await release.wait()
+            yield b"second"
+
+    def respond(request):
+        assert request.url.path == "/v1/audio/speech"
+        received.append(json.loads(request.content))
+        return httpx.Response(
+            200, headers={"Content-Type": "audio/mpeg"}, stream=Audio()
+        )
+
+    client = client_cls(model)
+    client.client = AsyncOpenAI(
+        api_key="test",
+        base_url="https://example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    try:
+        stream = client.text_to_speech_stream("hi")
+        first = await asyncio.wait_for(anext(stream), 2)
+        assert first == b"ID3first"
+        release.set()
+        assert [chunk async for chunk in stream] == [b"second"]
+    finally:
+        await client.terminate()
+    assert received == [
+        {
+            "model": model.model_name,
+            "voice": f"{model.model_name}:alex",
+            "input": "hi",
+            "response_format": "mp3",
+            "speed": 1.1,
+            **expected,
+        }
+    ]
+    assert model.model_config["section_advanced"]["extra_body"] == {"speed": 1.1}
+    assert client._build_request_kwargs("hi")["extra_body"] == {"speed": 1.1}
+    request = client._build_request_kwargs("hi", True, extra_body={"stream": False})
+    assert request["extra_body"]["stream"] is False
+
+
+@pytest.mark.asyncio
+async def test_stream_only_client_provides_full_clips_and_health_check(model):
+    class StreamOnlyClient(StreamingTTSModelClient):
+        async def _stream_audio(self, text, **kwargs):
+            yield b"RIFF"
+            yield text.encode()
+
+    client = StreamOnlyClient(model)
+    record = await client.text_to_speech("hi")
+    assert base64.b64decode(await record.to_base64()) == b"RIFFhi"
+    await client.health_check()
 
 
 def test_streaming_body_precedence_and_isolation(model):
@@ -105,7 +179,9 @@ async def test_single_clip_fallback(model):
     client.text_to_speech.assert_awaited_once_with("hi", speed=2)
 
 
-def fake_speech(model, fragments, headers=None):
+def fake_speech(
+    model, fragments, headers=None, *, client_cls=OpenAICompatibleTTSClient
+):
     response = AsyncMock()
     response.__aenter__.return_value = SimpleNamespace(iter_bytes=fragments)
     if headers is not None:
@@ -113,9 +189,33 @@ def fake_speech(model, fragments, headers=None):
     sdk = AsyncMock()
     create = Mock(return_value=response)
     sdk.audio.speech.with_streaming_response.create = create
-    client = OpenAICompatibleTTSClient(model)
+    client = client_cls(model)
     client.client = sdk
     return client, sdk, response, create
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client_cls", [OpenAICompatibleTTSClient, SiliconflowTTSClient]
+)
+async def test_stream_keeps_per_call_merge_and_full_clip_replacement(model, client_cls):
+    async def fragments():
+        yield b"abc"
+        yield b"def"
+
+    common = {"voice": "custom", "response_format": "wav", "speed": 1}
+    common["stream"] = False
+    model.model_config = {
+        "send_stream_parameter": True,
+        "section_advanced": {"extra_body": common},
+    }
+    client, _, _, create = fake_speech(model, fragments, client_cls=client_cls)
+    stream = client.text_to_speech_stream("hi", extra_body={"speed": 1.2})
+    assert [c async for c in stream] == [b"abc", b"def"]
+    assert create.call_args.kwargs["extra_body"] == {**common, "speed": 1.2}
+    record = await client.text_to_speech("hi", extra_body={"speed": 1.2})
+    assert base64.b64decode(await record.to_base64()) == b"abcdef"
+    assert create.call_args.kwargs["extra_body"] == {"speed": 1.2}
 
 
 @pytest.mark.asyncio
