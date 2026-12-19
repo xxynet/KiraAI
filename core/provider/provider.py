@@ -145,14 +145,17 @@ class TTSModelClient(BaseModelClient):
 
 
 class StreamingTTSModelClient(TTSModelClient, ABC):
-    """Stream audio to callers or buffer one complete clip before delivery."""
+    """Control delivery through text_to_speech_stream(); text_to_speech() always
+    returns a full clip on success. Providers may also use the switch to select
+    a wire format, but buffering does not require a separate synthesis API.
+    """
 
     @property
     def streaming_enabled(self) -> bool:
         enabled = (self.model.model_config or {}).get("streaming")
         if isinstance(enabled, str):
             return enabled.strip().lower() != "false"
-        return enabled if isinstance(enabled, bool) else True
+        return enabled is not False
 
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         """Collect a complete clip for providers that only implement streaming."""
@@ -170,8 +173,8 @@ class StreamingTTSModelClient(TTSModelClient, ABC):
             async for chunk in chunks:
                 yield chunk
 
-    async def _synthesize_clip(self, text: str, **kwargs) -> bytes | None:
-        """Buffer the same request unless the provider has a separate clip API."""
+    async def _synthesize_clip(self, text: str, **kwargs) -> bytes:
+        """Collect the audio fragments for a single synthesis request."""
         return await self._collect_audio(self._stream_audio(text, **kwargs))
 
     @staticmethod
@@ -183,7 +186,7 @@ class StreamingTTSModelClient(TTSModelClient, ABC):
         return audio.getvalue()
 
     @staticmethod
-    def _audio_record(audio: bytes | None, mime: str | None = None) -> Record:
+    def _audio_record(audio: bytes, mime: str | None = None) -> Record:
         if not audio:
             raise ValueError("Speech synthesis returned no audio")
         return Record(record=base64.b64encode(audio).decode("ascii"), mime=mime)

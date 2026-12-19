@@ -149,11 +149,11 @@
         "name": "流式合成",
         "type": "switch",
         "default": true,
-        "hint": "通话时分块接收音频，推荐 WAV。华北2（北京）支持 CosyVoice v2、v3、v3.5，新加坡支持 v3。关闭或不支持流式合成时，等待整句合成完成。",
+        "hint": "使用流式接口的通话可分块接收音频，推荐 WAV。北京支持 CosyVoice v2、v3、v3.5，新加坡支持 v3。关闭或不支持时，等整句合成后再交付。普通语音消息始终返回完整音频。",
         "locales": {
           "en": {
             "name": "Streaming Synthesis",
-            "hint": "Stream call audio with CosyVoice v2, v3 or v3.5 in North China 2 (Beijing), or v3 in Singapore. WAV is recommended. When streaming is disabled or unsupported, wait for the complete clip."
+            "hint": "Calls using the streaming API receive audio in chunks with CosyVoice v2, v3 or v3.5 in Beijing, or v3 in Singapore. WAV is recommended. Voice messages and calls with streaming disabled or unsupported receive complete clips."
           }
         }
       },

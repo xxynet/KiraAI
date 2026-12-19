@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 import wave
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from io import BytesIO
 from math import gcd, sqrt
@@ -1740,6 +1740,8 @@ class BailianSTTClient(STTModelClient):
 
 # Serialize SDK subprocesses without blocking the event loop.
 _COSYVOICE_LOCK = asyncio.Lock()
+# Bound unread audio, not total clip length (about 12 minutes of 22.05 kHz PCM).
+_MAX_PENDING_AUDIO_BYTES = 32 * 1024 * 1024
 
 
 def _resolve_mime(audio_format: str | None) -> str:
@@ -2103,68 +2105,96 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
         }
 
     async def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
-        """Forward SDK callbacks from one isolated worker for both delivery modes."""
+        """Drain the worker independently of playback so only synthesis owns the slot."""
         payload = self._synthesis_options(text)
         if not payload:
             return
         timeout = payload["timeout"]
-        deadline = time.monotonic() + timeout
-        async with self._synthesis_worker(payload) as receiver:
-            received = False
-            while True:
-                try:
-                    data = await asyncio.wait_for(
-                        asyncio.to_thread(receiver.recv), deadline - time.monotonic()
+        chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+        pending = 0
+
+        def enqueue(data: bytes) -> None:
+            nonlocal pending
+            pending += len(data)
+            if pending > _MAX_PENDING_AUDIO_BYTES:
+                raise ProviderAPIError("CosyVoice playback buffer limit exceeded")
+            chunks.put_nowait(data)
+
+        async def produce() -> None:
+            try:
+                # The deadline includes slot acquisition and startup, but not reaping
+                # a worker that has already reported a successful synthesis.
+                async with contextlib.AsyncExitStack() as resources:
+                    await asyncio.wait_for(
+                        self._receive_audio(payload, enqueue, resources), timeout
                     )
-                except asyncio.TimeoutError as exc:
-                    raise TimeoutError(
-                        f"CosyVoice synthesis timed out after {timeout}s"
-                    ) from exc
-                except (EOFError, OSError) as exc:
-                    raise ProviderAPIError(
-                        "CosyVoice worker stopped before completion"
-                    ) from exc
-                if data is None:
-                    if not received:
-                        raise ProviderAPIError("CosyVoice returned empty audio")
-                    return
-                if isinstance(data, str):
-                    raise ProviderAPIError(data)
-                received = True
-                # Exclude time spent delivering the chunk to the consumer.
-                paused_at = time.monotonic()
-                yield data
-                deadline += time.monotonic() - paused_at
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError(
+                    f"CosyVoice synthesis timed out after {timeout}s"
+                ) from exc
+            finally:
+                chunks.put_nowait(None)
+
+        task = asyncio.create_task(produce())
+        try:
+            while (chunk := await chunks.get()) is not None:
+                pending -= len(chunk)
+                yield chunk
+        except BaseException:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+        await task  # Propagate synthesis errors after any preceding audio.
+
+    async def _receive_audio(
+        self,
+        payload: dict,
+        enqueue: Callable[[bytes], None],
+        resources: contextlib.AsyncExitStack,
+    ) -> None:
+        receiver = await resources.enter_async_context(self._synthesis_worker(payload))
+        received = False
+        while True:
+            try:
+                data = await asyncio.to_thread(receiver.recv)
+            except (EOFError, OSError) as exc:
+                raise ProviderAPIError(
+                    "CosyVoice worker stopped before completion"
+                ) from exc
+            if data is None:
+                if not received:
+                    raise ProviderAPIError("CosyVoice returned empty audio")
+                return
+            if isinstance(data, str):
+                raise ProviderAPIError(data)
+            enqueue(data)
+            received = True
 
     @contextlib.asynccontextmanager
     async def _synthesis_worker(
         self, payload: dict
     ) -> AsyncGenerator[Connection, None]:
         """Keep SDK globals isolated and reap the worker even on an early hangup."""
-        timeout = payload["timeout"]
-        try:
-            await asyncio.wait_for(_COSYVOICE_LOCK.acquire(), timeout)
-        except asyncio.TimeoutError as exc:
-            raise TimeoutError(
-                f"CosyVoice waiting for synthesis slot timed out after {timeout}s"
-            ) from exc
-        try:
+        async with _COSYVOICE_LOCK:
             ctx = multiprocessing.get_context("spawn")
             receiver, sender = ctx.Pipe(duplex=False)
             with receiver, sender:
                 proc = ctx.Process(
                     target=synthesize_cosyvoice, args=(payload, sender), daemon=True
                 )
-                proc.start()
-                sender.close()  # A worker crash must wake recv() with EOF.
+                startup = asyncio.create_task(asyncio.to_thread(proc.start))
                 try:
+                    # A cancelled thread await cannot stop spawn. Keep both pipe ends
+                    # alive until startup settles so the child can always be reaped.
+                    await asyncio.shield(startup)
+                    sender.close()  # A worker crash must wake recv() with EOF.
                     yield receiver
                     await asyncio.to_thread(proc.join, 0.5)
                 finally:
-                    if proc.is_alive():
+                    if not startup.done():
+                        await startup
+                    if proc.pid is not None and proc.is_alive():
                         await self._terminate_cosyvoice_worker(proc)
-        finally:
-            _COSYVOICE_LOCK.release()
 
     @staticmethod
     async def _terminate_cosyvoice_worker(proc: multiprocessing.Process) -> None:

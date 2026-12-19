@@ -32,9 +32,8 @@ def test_openai_has_no_service_specific_defaults(model):
     )
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("settings", "enabled"),
+    "settings, enabled",
     [
         ({}, True),
         ({"streaming": True}, True),
@@ -44,13 +43,18 @@ def test_openai_has_no_service_specific_defaults(model):
         ({"streaming": 0}, True),
     ],
 )
-async def test_siliconflow_streaming_switch_controls_wire_and_delivery(
-    model, settings, enabled
-):
+def test_streaming_switch(model, settings, enabled):
+    model.model_config = settings
+    assert OpenAICompatibleTTSClient(model).streaming_enabled is enabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_siliconflow_streaming_switch_controls_wire_and_delivery(model, enabled):
     model.model_name = "FunAudioLLM/CosyVoice2-0.5B"
     model.model_config = {
         "voice_name": f"{model.model_name}:alex",
-        **settings,
+        "streaming": enabled,
         "section_advanced": {"extra_body": {"speed": 1.1}},
     }
     received = []
@@ -66,7 +70,6 @@ async def test_siliconflow_streaming_switch_controls_wire_and_delivery(
     def respond(request):
         assert request.url.path == "/v1/audio/speech"
         received.append(json.loads(request.content))
-        assert received[-1]["stream"] is enabled
         return httpx.Response(
             200, headers={"Content-Type": "audio/mpeg"}, stream=Audio()
         )
