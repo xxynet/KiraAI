@@ -34,6 +34,8 @@ from core.provider.openai_compatible import (
 )
 from core.utils.cosyvoice_worker import synthesize_cosyvoice
 
+from .cosyvoice_catalog import supports_cosyvoice_region
+
 logger = get_logger("provider", "purple")
 
 # CosyVoice single input limit (characters)
@@ -74,7 +76,7 @@ _REGION_WS_URL_WORKSPACE = {
 }
 
 
-def _region(mp: dict) -> str:
+def resolve_region(mp: dict) -> str:
     return (mp.get("region") or "beijing").lower().strip()
 
 
@@ -90,7 +92,7 @@ def resolve_compatible_base_url(provider_config: dict) -> str:
     if custom:
         return custom.rstrip("/")
 
-    region = _region(mp)
+    region = resolve_region(mp)
     workspace_id = _workspace_id(mp)
     if workspace_id:
         template = _REGION_COMPAT_URL_WORKSPACE.get(
@@ -103,7 +105,7 @@ def resolve_compatible_base_url(provider_config: dict) -> str:
 def resolve_http_base_url(provider_config: dict) -> str:
     """Resolve DashScope native HTTP API base_url."""
     mp = provider_config or {}
-    region = _region(mp)
+    region = resolve_region(mp)
     workspace_id = _workspace_id(mp)
     if workspace_id:
         template = _REGION_HTTP_URL_WORKSPACE.get(
@@ -256,7 +258,7 @@ class BailianRerankClient(RerankModelClient):
                 url = http_base[: -len("/api/v1")] + "/compatible-api/v1/reranks"
             else:
                 # public fallback
-                region = _region(mp)
+                region = resolve_region(mp)
                 if region == "singapore":
                     url = (
                         "https://dashscope-intl.aliyuncs.com/compatible-api/v1/reranks"
@@ -1639,7 +1641,7 @@ class BailianSTTClient(STTModelClient):
                     file_path=file_path,
                     api_key=api_key,
                     model_id=model_id,
-                    region=_region(mp),
+                    region=resolve_region(mp),
                     workspace_id=_workspace_id(mp),
                     sample_rate=sample_rate,
                     audio_format=audio_format,
@@ -2005,23 +2007,12 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
 
     @property
     def streaming_enabled(self) -> bool:
-        if not super().streaming_enabled:
-            return False
-        region = _region(self.model.provider_config or {})
-        model = self.model.model_name
-        if model in ("cosyvoice-v3-flash", "cosyvoice-v3-plus"):
-            return region in ("beijing", "singapore")
-        return region == "beijing" and model in (
-            "cosyvoice-v2",
-            "cosyvoice-v3.5-flash",
-            "cosyvoice-v3.5-plus",
-        )
+        return super().streaming_enabled and not _is_v1_model(self.model.model_name)
 
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         try:
             mime = _resolve_mime((self.model.model_config or {}).get("audio_format"))
-            audio = await self._synthesize_clip(text, **kwargs)
-            return self._audio_record(audio, mime) if audio else None
+            return await self._audio_record(self._stream_audio(text, **kwargs), mime)
         except Exception as e:
             logger.error(
                 f"Bailian CosyVoice TTS failed (model={self.model.model_name}): {e}"
@@ -2054,7 +2045,12 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
             return None
 
         model_id = self.model.model_name
-        region = _region(mp)
+        region = resolve_region(mp)
+        if not supports_cosyvoice_region(model_id, region):
+            raise ProviderAPIError(
+                f"CosyVoice model {model_id} is unavailable in {region}. "
+                "Select a model available in this region or change the provider region."
+            )
         workspace_id = _workspace_id(mp)
 
         volume = mc.get("volume")
@@ -2109,7 +2105,6 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
         payload = self._synthesis_options(text)
         if not payload:
             return
-        timeout = payload["timeout"]
         chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
         pending = 0
 
@@ -2120,22 +2115,8 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
                 raise ProviderAPIError("CosyVoice playback buffer limit exceeded")
             chunks.put_nowait(data)
 
-        async def produce() -> None:
-            try:
-                # The deadline includes slot acquisition and startup, but not reaping
-                # a worker that has already reported a successful synthesis.
-                async with contextlib.AsyncExitStack() as resources:
-                    await asyncio.wait_for(
-                        self._receive_audio(payload, enqueue, resources), timeout
-                    )
-            except asyncio.TimeoutError as exc:
-                raise TimeoutError(
-                    f"CosyVoice synthesis timed out after {timeout}s"
-                ) from exc
-            finally:
-                chunks.put_nowait(None)
-
-        task = asyncio.create_task(produce())
+        task = asyncio.create_task(self._produce_audio(payload, enqueue))
+        task.add_done_callback(lambda _: chunks.put_nowait(None))
         try:
             while (chunk := await chunks.get()) is not None:
                 pending -= len(chunk)
@@ -2146,13 +2127,38 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
             raise
         await task  # Propagate synthesis errors after any preceding audio.
 
-    async def _receive_audio(
-        self,
-        payload: dict,
-        enqueue: Callable[[bytes], None],
-        resources: contextlib.AsyncExitStack,
+    async def _produce_audio(
+        self, payload: dict, enqueue: Callable[[bytes], None]
     ) -> None:
-        receiver = await resources.enter_async_context(self._synthesis_worker(payload))
+        # Cancel the producer itself. On Python 3.10 wait_for() runs its coroutine
+        # in another task, which a simultaneous hangup can leave behind.
+        producer = asyncio.current_task()
+        timeout = payload["timeout"]
+        timed_out = False
+
+        def expire() -> None:
+            nonlocal timed_out
+            timed_out = True
+            producer.cancel()
+
+        deadline = asyncio.get_running_loop().call_later(timeout, expire)
+        try:
+            async with self._synthesis_worker(payload) as receiver:
+                await self._receive_audio(receiver, enqueue)
+                deadline.cancel()  # A completed clip survives slow worker cleanup.
+        except asyncio.CancelledError as exc:
+            if not timed_out:
+                raise
+            raise TimeoutError(
+                f"CosyVoice synthesis timed out after {timeout}s"
+            ) from exc
+        finally:
+            deadline.cancel()
+
+    @staticmethod
+    async def _receive_audio(
+        receiver: Connection, enqueue: Callable[[bytes], None]
+    ) -> None:
         received = False
         while True:
             try:
@@ -2183,22 +2189,39 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
                     target=synthesize_cosyvoice, args=(payload, sender), daemon=True
                 )
                 startup = asyncio.create_task(asyncio.to_thread(proc.start))
+                completed = False
                 try:
                     # A cancelled thread await cannot stop spawn. Keep both pipe ends
                     # alive until startup settles so the child can always be reaped.
                     await asyncio.shield(startup)
                     sender.close()  # A worker crash must wake recv() with EOF.
                     yield receiver
-                    await asyncio.to_thread(proc.join, 0.5)
+                    completed = True
                 finally:
-                    if not startup.done():
-                        await startup
-                    if proc.pid is not None and proc.is_alive():
-                        await self._terminate_cosyvoice_worker(proc)
+                    # A hangup may cancel us again after the synthesis deadline.
+                    # Keep the slot and pipe until the child has been accounted for.
+                    cleanup = asyncio.create_task(
+                        self._reap_cosyvoice_worker(proc, startup, completed)
+                    )
+                    cancelled = False
+                    while not cleanup.done():
+                        try:
+                            await asyncio.shield(cleanup)
+                        except asyncio.CancelledError:
+                            cancelled = True
+                    cleanup.result()
+                    if cancelled:
+                        raise asyncio.CancelledError
 
     @staticmethod
-    async def _terminate_cosyvoice_worker(proc: multiprocessing.Process) -> None:
-        """Best-effort terminate/kill for a CosyVoice child process."""
+    async def _reap_cosyvoice_worker(
+        proc: multiprocessing.Process, startup: asyncio.Task, completed: bool
+    ) -> None:
+        await startup
+        if completed:
+            await asyncio.to_thread(proc.join, 0.5)
+        if not proc.is_alive():
+            return
         # Closing the last writer unblocks an outstanding recv() in the executor.
         try:
             proc.terminate()

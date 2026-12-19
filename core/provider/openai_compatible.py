@@ -240,10 +240,11 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
             await client.close()
 
     def _build_request_kwargs(
-        self, text: str, streaming: bool = False, /, **overrides
+        self, text: str, stream_request: bool = False, /, **overrides
     ) -> dict:
         """Replace the common extra body for full clips; shallow-merge for streams.
 
+        stream_request identifies the API used even when delivery is buffered.
         Per-call extra_body takes precedence over common config for streams. The SDK
         applies the resulting extra_body over named body fields.
         """
@@ -256,7 +257,7 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
         if not isinstance(section_advanced, dict):
             section_advanced = {}
         extra_body = section_advanced.get("extra_body")
-        if streaming:
+        if stream_request:
             per_call = overrides.pop("extra_body", None)
             extra_body = extra_body.copy() if isinstance(extra_body, dict) else {}
             if isinstance(per_call, dict):
@@ -317,8 +318,7 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
         and the SDK applies it over named fields.
         """
         request = self._build_request_kwargs(text, **kwargs)
-        audio = await self._collect_audio(self._iter_audio_bytes(request))
-        return self._audio_record(audio)
+        return await self._audio_record(self._iter_audio_bytes(request))
 
     def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
         """Yield nonempty raw audio byte chunks, or no chunks for an empty response.

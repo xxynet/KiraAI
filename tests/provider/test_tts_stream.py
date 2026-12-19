@@ -40,7 +40,11 @@ def test_openai_has_no_service_specific_defaults(model):
         ({"streaming": False}, False),
         ({"streaming": "false"}, False),
         ({"streaming": None}, True),
-        ({"streaming": 0}, True),
+        ({"streaming": 0}, False),
+        ({"streaming": "0"}, False),
+        ({"streaming": " OFF "}, False),
+        ({"streaming": "no"}, False),
+        ({"streaming": "true"}, True),
     ],
 )
 def test_streaming_switch(model, settings, enabled):

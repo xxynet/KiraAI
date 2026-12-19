@@ -35,26 +35,36 @@ def client():
     )
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_unsupported_region_fails_before_spawn(client, enabled):
+    client.model.provider_config["region"] = "singapore"
+    client.model.model_name = "cosyvoice-v3.5-plus"
+    client.model.model_config["streaming"] = enabled
+    with patch.object(multiprocessing, "get_context") as context:
+        with pytest.raises(ProviderAPIError, match=r"cosyvoice-v3.5-plus.*singapore"):
+            await anext(client.text_to_speech_stream("hi"))
+        assert await client.text_to_speech("hi") is None
+        context.assert_not_called()
+
+
 @pytest.mark.parametrize(
-    "model,beijing,singapore",
+    "model,expected",
     [
-        ("cosyvoice-v2", True, False),
-        ("cosyvoice-v3-flash", True, True),
-        ("cosyvoice-v3-plus", True, True),
-        ("cosyvoice-v3.5-flash", True, False),
-        ("cosyvoice-v3.5-plus", True, False),
-        ("cosyvoice-v1", False, False),
-        ("cosyvoice-unknown", False, False),
+        ("cosyvoice-v1", [b"firstsecond"]),
+        ("cosyvoice-v2", [b"first", b"second"]),
+        ("cosyvoice-future", [b"first", b"second"]),
     ],
 )
-async def test_region_fallback(client, model, beijing, singapore):
+async def test_legacy_and_new_model_delivery(client, monkeypatch, model, expected):
+    @asynccontextmanager
+    async def worker(payload):
+        assert payload["options"]["model"] == model
+        assert payload["options"]["workspace"] == "ws-test"
+        yield Mock(recv=Mock(side_effect=[b"first", b"second", None]))
+
+    monkeypatch.setattr(client, "_synthesis_worker", worker)
     client.model.model_name = model
-    for region, enabled in (("beijing", beijing), ("singapore", singapore)):
-        client.model.provider_config["region"] = region
-        assert client.streaming_enabled is enabled
-        options = client._synthesis_options("你好")["options"]
-        assert options["workspace"] == "ws-test"
-        assert options["model"] == model
+    assert [chunk async for chunk in client.text_to_speech_stream("hi")] == expected
 
 
 async def test_model_specific_options(client):
@@ -262,7 +272,8 @@ async def test_cancel_while_waiting_for_slot_does_not_start_worker(client, monke
     assert not lock.locked()
 
 
-async def test_cancel_during_spawn_reaps_worker(client, monkeypatch):
+@pytest.mark.parametrize("timeout_first", [False, True])
+async def test_cancel_during_spawn_reaps_worker(client, monkeypatch, timeout_first):
     loop = asyncio.get_running_loop()
     starting = asyncio.Event()
     release = threading.Event()
@@ -278,11 +289,17 @@ async def test_cancel_during_spawn_reaps_worker(client, monkeypatch):
     proc.is_alive.side_effect = [True, False]
     ctx = multiprocessing.get_context("spawn")
     monkeypatch.setattr(ctx, "Process", Mock(return_value=proc))
+    if timeout_first:
+        monkeypatch.setattr(client, "_synthesis_options", lambda text: {"timeout": 0.1})
     task = asyncio.create_task(anext(client.text_to_speech_stream("hi")))
     try:
         await asyncio.wait_for(starting.wait(), 2)
+        if timeout_first:
+            # Expire the synthesis deadline while proc.start is still in flight.
+            await asyncio.sleep(0.2)
         task.cancel()
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.02)
+        assert model_clients._COSYVOICE_LOCK.locked()
     finally:
         release.set()
     with pytest.raises(asyncio.CancelledError):

@@ -4,6 +4,7 @@ from core.provider import BaseProvider, ModelMetadata, ModelType, RemoteModelInf
 from core.provider.model_sources import models_dev_client
 from core.provider.model_sources.openai_compatible import parse_model_limits
 
+from .cosyvoice_catalog import COSYVOICE_CATALOG, supports_cosyvoice_region
 from .model_clients import (
     BailianCosyVoiceTTSClient,
     BailianEmbeddingClient,
@@ -12,6 +13,7 @@ from .model_clients import (
     BailianRerankClient,
     BailianSTTClient,
     resolve_compatible_base_url,
+    resolve_region,
 )
 
 
@@ -102,41 +104,7 @@ def _annotate(
 #
 # Sources: Aliyun Model Studio official model docs (TTS / STT / image / embedding).
 _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
-    (
-        [
-            {
-                "id": "cosyvoice-v3.5-plus",
-                "name": "CosyVoice v3.5 Plus",
-                "description": "Official CosyVoice TTS (clone + design + instruct)",
-            },
-            {
-                "id": "cosyvoice-v3.5-flash",
-                "name": "CosyVoice v3.5 Flash",
-                "description": "Official CosyVoice TTS flash (clone + design + instruct)",
-            },
-            {
-                "id": "cosyvoice-v3-plus",
-                "name": "CosyVoice v3 Plus",
-                "description": "Official CosyVoice TTS (clone + design)",
-            },
-            {
-                "id": "cosyvoice-v3-flash",
-                "name": "CosyVoice v3 Flash",
-                "description": "Official CosyVoice TTS flash (clone + design + instruct)",
-            },
-            {
-                "id": "cosyvoice-v2",
-                "name": "CosyVoice v2",
-                "description": "Official CosyVoice TTS v2 (clone)",
-            },
-            {
-                "id": "cosyvoice-v1",
-                "name": "CosyVoice v1",
-                "description": "Official CosyVoice TTS v1 (legacy)",
-            },
-        ],
-        "tts",
-    ),
+    (COSYVOICE_CATALOG, "tts"),
     (
         [
             {
@@ -257,6 +225,7 @@ _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
 
 def _merge_native_catalog(
     remote_models: list[RemoteModelInfo],
+    region: str,
 ) -> list[RemoteModelInfo]:
     """Merge known DashScope-native models missing from OpenAI-compatible /models.
 
@@ -269,6 +238,8 @@ def _merge_native_catalog(
     for catalog, forced_type in _DASH_SCOPE_NATIVE_CATALOG:
         for item in catalog:
             mid = item["id"]
+            if forced_type == "tts" and not supports_cosyvoice_region(mid, region):
+                continue
             if mid not in by_id:
                 by_id[mid] = _annotate(
                     mid, item.get("name", mid), item.get("description", ""), forced_type
@@ -358,7 +329,7 @@ class BailianProvider(BaseProvider):
             )
 
         # Remote succeeded: fill multimodal IDs that OpenAI-compatible /models omits.
-        models = _merge_native_catalog(models)
+        models = _merge_native_catalog(models, resolve_region(self.provider_config))
         catalog = {
             "https://dashscope.aliyuncs.com/compatible-mode/v1": "alibaba-cn",
             "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "alibaba",

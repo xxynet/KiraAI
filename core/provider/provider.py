@@ -152,30 +152,28 @@ class StreamingTTSModelClient(TTSModelClient, ABC):
 
     @property
     def streaming_enabled(self) -> bool:
+        """Default to streaming for missing or null settings."""
         enabled = (self.model.model_config or {}).get("streaming")
         if isinstance(enabled, str):
-            return enabled.strip().lower() != "false"
-        return enabled is not False
+            return enabled.strip().lower() not in ("false", "0", "no", "off")
+        return enabled is None or bool(enabled)
 
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         """Collect a complete clip for providers that only implement streaming."""
-        return self._audio_record(await self._synthesize_clip(text, **kwargs))
+        return await self._audio_record(self._stream_audio(text, **kwargs))
 
     async def text_to_speech_stream(
         self, text: str, **kwargs
     ) -> AsyncGenerator[bytes, None]:
+        chunks = self._stream_audio(text, **kwargs)
         if not self.streaming_enabled:
-            audio = await self._synthesize_clip(text, **kwargs)
+            audio = await self._collect_audio(chunks)
             if audio:
                 yield audio
             return
-        async with aclosing(self._stream_audio(text, **kwargs)) as chunks:
+        async with aclosing(chunks):
             async for chunk in chunks:
                 yield chunk
-
-    async def _synthesize_clip(self, text: str, **kwargs) -> bytes:
-        """Collect the audio fragments for a single synthesis request."""
-        return await self._collect_audio(self._stream_audio(text, **kwargs))
 
     @staticmethod
     async def _collect_audio(chunks: AsyncGenerator[bytes, None]) -> bytes:
@@ -185,8 +183,11 @@ class StreamingTTSModelClient(TTSModelClient, ABC):
                 audio.write(chunk)
         return audio.getvalue()
 
-    @staticmethod
-    def _audio_record(audio: bytes, mime: str | None = None) -> Record:
+    @classmethod
+    async def _audio_record(
+        cls, chunks: AsyncGenerator[bytes, None], mime: str | None = None
+    ) -> Record:
+        audio = await cls._collect_audio(chunks)
         if not audio:
             raise ValueError("Speech synthesis returned no audio")
         return Record(record=base64.b64encode(audio).decode("ascii"), mime=mime)
