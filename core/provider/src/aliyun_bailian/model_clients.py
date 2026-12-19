@@ -1,18 +1,18 @@
 import asyncio
 import base64
 import contextlib
-import multiprocessing
 import os
 import re
 import tempfile
 import time
+import uuid
 import wave
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from io import BytesIO
 from math import gcd, sqrt
-from multiprocessing.connection import Connection
 
+import aiohttp
 import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
@@ -32,7 +32,6 @@ from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     build_llm_default_headers,
 )
-from core.utils.cosyvoice_worker import synthesize_cosyvoice
 
 from .cosyvoice_catalog import supports_cosyvoice_region
 
@@ -1740,19 +1739,13 @@ class BailianSTTClient(STTModelClient):
 # ───────────────────────────── TTS (CosyVoice) ─────────────────────────────
 
 
-# Serialize SDK subprocesses without blocking the event loop.
+# Only synthesis holds the slot; playback can continue independently.
 _COSYVOICE_LOCK = asyncio.Lock()
 # Bound unread audio, not total clip length (about 12 minutes of 22.05 kHz PCM).
 _MAX_PENDING_AUDIO_BYTES = 32 * 1024 * 1024
 
 
-def _resolve_mime(audio_format: str | None) -> str:
-    fmt = (audio_format or "mp3").lower().strip()
-    return {
-        "mp3": "audio/mpeg",
-        "wav": "audio/wav",
-        "pcm": "audio/pcm",
-    }.get(fmt, "audio/mpeg")
+_AUDIO_MIME = {"mp3": "audio/mpeg", "wav": "audio/wav", "pcm": "audio/pcm"}
 
 
 def _is_v1_model(model_id: str) -> bool:
@@ -2005,21 +1998,45 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
     - voice: system voice (longanyang) or cloned voice ID from Bailian console
     """
 
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: aiohttp.ClientSession | None = None
+
+    async def initialize(self) -> None:
+        self.client = aiohttp.ClientSession(trust_env=True)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
     @property
     def streaming_enabled(self) -> bool:
         return super().streaming_enabled and not _is_v1_model(self.model.model_name)
 
+    def _audio_format(self) -> str:
+        config = self.model.model_config or {}
+        fmt = (config.get("audio_format") or "mp3").lower().strip()
+        return fmt if fmt in _AUDIO_MIME else "mp3"
+
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         try:
-            mime = _resolve_mime((self.model.model_config or {}).get("audio_format"))
-            return await self._audio_record(self._stream_audio(text, **kwargs), mime)
+            fmt = self._audio_format()
+            return await self._audio_record(
+                self._synthesize(text, fmt), _AUDIO_MIME[fmt]
+            )
         except Exception as e:
             logger.error(
                 f"Bailian CosyVoice TTS failed (model={self.model.model_name}): {e}"
             )
             return None
 
-    def _synthesis_options(self, text: str) -> dict | None:
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        # The byte stream has no sample-rate metadata. Request a WAV header for PCM.
+        fmt = self._audio_format()
+        return self._synthesize(text, "wav" if fmt == "pcm" else fmt)
+
+    def _synthesis_options(self, text: str, audio_format: str) -> dict | None:
         if not text or not str(text).strip():
             logger.warning("Bailian CosyVoice TTS: empty text, skip")
             return None
@@ -2058,7 +2075,6 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
             volume = 50
         speech_rate = float(mc.get("speech_rate", 1.0) or 1.0)
         pitch_rate = float(mc.get("pitch_rate", 1.0) or 1.0)
-        audio_format = (mc.get("audio_format") or "mp3").lower().strip()
         language_hints_raw = (mc.get("language_hints") or "auto").strip()
         dialect_raw = (mc.get("dialect") or "auto").strip()
         instruction_raw = (mc.get("instruction") or "").strip()
@@ -2077,32 +2093,39 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
             f"Bailian CosyVoice TTS language_hints resolved: config={language_hints_raw!r} -> {language_hints}; dialect={dialect_raw!r}; instruction={instruction!r}"
         )
 
-        options = {
-            "model": model_id,
+        parameters = {
+            "text_type": "PlainText",
+            "enable_ssml": True,
+            "format": audio_format,
+            "sample_rate": 22050,
             "voice": voice,
-            "workspace": workspace_id or None,
-            "url": _resolve_ws_url(region, workspace_id),
             "volume": max(0, min(100, int(volume))),
-            "speech_rate": max(0.5, min(2.0, speech_rate)),
-            "pitch_rate": max(0.5, min(2.0, pitch_rate)),
+            "rate": max(0.5, min(2.0, speech_rate)),
+            "pitch": max(0.5, min(2.0, pitch_rate)),
         }
         if language_hints and not _is_v1_model(model_id):
-            options["language_hints"] = language_hints
+            parameters["language_hints"] = language_hints
         if instruction:
-            options["instruction"] = instruction
+            parameters["instruction"] = instruction
         if enable_markdown_filter:
-            options["additional_params"] = {"enable_markdown_filter": True}
+            parameters["enable_markdown_filter"] = True
+        headers = {"Authorization": f"Bearer {api_key}"}
+        if workspace_id:
+            headers["X-DashScope-WorkSpace"] = workspace_id
         return {
             "text": text,
-            "api_key": api_key,
-            "audio_format": audio_format,
+            "headers": headers,
+            "url": _resolve_ws_url(region, workspace_id),
             "timeout": max(1, timeout),
-            "options": options,
+            "model": model_id,
+            "parameters": parameters,
         }
 
-    async def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
-        """Drain the worker independently of playback so only synthesis owns the slot."""
-        payload = self._synthesis_options(text)
+    async def _synthesize(
+        self, text: str, audio_format: str
+    ) -> AsyncGenerator[bytes, None]:
+        """Drain the socket independently of playback."""
+        payload = self._synthesis_options(text, audio_format)
         if not payload:
             return
         chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
@@ -2130,8 +2153,9 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
     async def _produce_audio(
         self, payload: dict, enqueue: Callable[[bytes], None]
     ) -> None:
-        # Cancel the producer itself. On Python 3.10 wait_for() runs its coroutine
-        # in another task, which a simultaneous hangup can leave behind.
+        # Include queueing and the handshake in the deadline, but not playback.
+        client = self.client
+        start = time.monotonic()
         producer = asyncio.current_task()
         timeout = payload["timeout"]
         timed_out = False
@@ -2143,9 +2167,28 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
 
         deadline = asyncio.get_running_loop().call_later(timeout, expire)
         try:
-            async with self._synthesis_worker(payload) as receiver:
-                await self._receive_audio(receiver, enqueue)
-                deadline.cancel()  # A completed clip survives slow worker cleanup.
+            async with _COSYVOICE_LOCK:
+                acquired = time.monotonic()
+                if client is None or client.closed:
+                    raise ProviderAPIError("CosyVoice client is no longer available")
+                async with client.ws_connect(
+                    payload["url"],
+                    headers=payload["headers"],
+                    timeout=aiohttp.ClientWSTimeout(ws_close=0.25),
+                ) as ws:
+                    first = await self._receive_audio(ws, payload, enqueue)
+                    deadline.cancel()
+                    finished = time.monotonic()
+            logger.debug(
+                "CosyVoice model=%s queue_wait_ms=%.1f first_audio_ms=%.1f synthesis_ms=%.1f cleanup_ms=%.1f",
+                payload["model"],
+                (acquired - start) * 1000,
+                (first - start) * 1000,
+                (finished - acquired) * 1000,
+                (time.monotonic() - finished) * 1000,
+            )
+        except aiohttp.ClientError as exc:
+            raise ProviderAPIError(f"CosyVoice connection failed: {exc}") from exc
         except asyncio.CancelledError as exc:
             if not timed_out:
                 raise
@@ -2157,80 +2200,69 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
 
     @staticmethod
     async def _receive_audio(
-        receiver: Connection, enqueue: Callable[[bytes], None]
-    ) -> None:
-        received = False
-        while True:
+        ws: aiohttp.ClientWebSocketResponse,
+        payload: dict,
+        enqueue: Callable[[bytes], None],
+    ) -> float:
+        """Submit one sentence and drain audio until the matching task finishes."""
+        task_id = uuid.uuid4().hex
+
+        async def send(action: str, **body) -> None:
+            await ws.send_json(
+                {
+                    "header": {
+                        "action": action,
+                        "task_id": task_id,
+                        "streaming": "duplex",
+                    },
+                    "payload": body,
+                }
+            )
+
+        await send(
+            "run-task",
+            task_group="audio",
+            task="tts",
+            function="SpeechSynthesizer",
+            model=payload["model"],
+            parameters=payload["parameters"],
+            input={},
+        )
+        started = False
+        first = None
+        async for message in ws:
+            if message.type == aiohttp.WSMsgType.BINARY:
+                if not started or not message.data:
+                    raise ProviderAPIError("CosyVoice returned an invalid audio chunk")
+                if first is None:
+                    first = time.monotonic()
+                enqueue(message.data)
+                continue
+            if message.type != aiohttp.WSMsgType.TEXT:
+                break
             try:
-                data = await asyncio.to_thread(receiver.recv)
-            except (EOFError, OSError) as exc:
+                header = message.json()["header"]
+                event = header["event"]
+                if header["task_id"] != task_id:
+                    raise ProviderAPIError("CosyVoice task ID mismatch")
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ProviderAPIError("Invalid CosyVoice event") from exc
+            if event == "task-failed":
                 raise ProviderAPIError(
-                    "CosyVoice worker stopped before completion"
-                ) from exc
-            if data is None:
-                if not received:
-                    raise ProviderAPIError("CosyVoice returned empty audio")
-                return
-            if isinstance(data, str):
-                raise ProviderAPIError(data)
-            enqueue(data)
-            received = True
-
-    @contextlib.asynccontextmanager
-    async def _synthesis_worker(
-        self, payload: dict
-    ) -> AsyncGenerator[Connection, None]:
-        """Keep SDK globals isolated and reap the worker even on an early hangup."""
-        async with _COSYVOICE_LOCK:
-            ctx = multiprocessing.get_context("spawn")
-            receiver, sender = ctx.Pipe(duplex=False)
-            with receiver, sender:
-                proc = ctx.Process(
-                    target=synthesize_cosyvoice, args=(payload, sender), daemon=True
+                    header.get("error_message")
+                    or header.get("error_code")
+                    or "CosyVoice synthesis failed"
                 )
-                startup = asyncio.create_task(asyncio.to_thread(proc.start))
-                completed = False
-                try:
-                    # A cancelled thread await cannot stop spawn. Keep both pipe ends
-                    # alive until startup settles so the child can always be reaped.
-                    await asyncio.shield(startup)
-                    sender.close()  # A worker crash must wake recv() with EOF.
-                    yield receiver
-                    completed = True
-                finally:
-                    # A hangup may cancel us again after the synthesis deadline.
-                    # Keep the slot and pipe until the child has been accounted for.
-                    cleanup = asyncio.create_task(
-                        self._reap_cosyvoice_worker(proc, startup, completed)
-                    )
-                    cancelled = False
-                    while not cleanup.done():
-                        try:
-                            await asyncio.shield(cleanup)
-                        except asyncio.CancelledError:
-                            cancelled = True
-                    cleanup.result()
-                    if cancelled:
-                        raise asyncio.CancelledError
-
-    @staticmethod
-    async def _reap_cosyvoice_worker(
-        proc: multiprocessing.Process, startup: asyncio.Task, completed: bool
-    ) -> None:
-        await startup
-        if completed:
-            await asyncio.to_thread(proc.join, 0.5)
-        if not proc.is_alive():
-            return
-        # Closing the last writer unblocks an outstanding recv() in the executor.
-        try:
-            proc.terminate()
-        except Exception as e:
-            logger.debug(f"Bailian CosyVoice: terminate worker failed: {e}")
-        await asyncio.to_thread(proc.join, 2.0)
-        if proc.is_alive():
-            try:
-                proc.kill()
-            except Exception as e:
-                logger.debug(f"Bailian CosyVoice: kill worker failed: {e}")
-            await asyncio.to_thread(proc.join, 1.0)
+            if event == "task-started":
+                if started:
+                    raise ProviderAPIError("Duplicate CosyVoice task-started event")
+                started = True
+                await send("continue-task", input={"text": payload["text"]})
+                await send("finish-task", input={})
+            elif event == "task-finished":
+                if first is None:
+                    raise ProviderAPIError("CosyVoice returned empty audio")
+                return first
+        raise ProviderAPIError(
+            "CosyVoice connection closed before completion"
+        ) from ws.exception()

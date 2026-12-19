@@ -80,7 +80,14 @@ async def test_bailian_native_tts_catalog_respects_provider_region(get, model_ca
     get.return_value = httpx.Response(
         200,
         request=httpx.Request("GET", "https://example.org/models"),
-        json={"models": ["cosyvoice-future"]},
+        json={
+            "models": [
+                "cosyvoice-future",
+                "cosyvoice-v2",
+                {"id": "cosyvoice-v3.5-plus", "name": "Beijing only"},
+                {"id": "cosyvoice-v3-plus", "name": "Remote"},
+            ]
+        },
     )
     provider = BailianProvider("p", "Test", {"api_key": "key", "region": "Singapore"})
     models = await provider.get_model_list(ModelType.TTS)
@@ -89,6 +96,7 @@ async def test_bailian_native_tts_catalog_respects_provider_region(get, model_ca
         "cosyvoice-v3-plus",
         "cosyvoice-v3-flash",
     }
+    assert next(m.name for m in models if m.id == "cosyvoice-v3-plus") == "Remote"
     provider.provider_config["region"] = "beijing"
     models = await provider.get_model_list(ModelType.TTS)
     assert {"cosyvoice-v2", "cosyvoice-v3.5-plus", "cosyvoice-v3.5-flash"} <= {

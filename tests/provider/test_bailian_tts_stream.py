@@ -1,12 +1,11 @@
 import asyncio
 import base64
 import json
-import multiprocessing
-import threading
 from contextlib import aclosing, asynccontextmanager
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
+import pytest_asyncio
 import websockets
 
 from core.provider import ModelInfo, ModelType, ProviderAPIError
@@ -16,9 +15,9 @@ from core.provider.src.aliyun_bailian.model_clients import BailianCosyVoiceTTSCl
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.fixture
-def client():
-    return BailianCosyVoiceTTSClient(
+@pytest_asyncio.fixture
+async def client(start_client):
+    client = BailianCosyVoiceTTSClient(
         ModelInfo(
             ModelType.TTS,
             "internal-id",
@@ -33,60 +32,64 @@ def client():
             model_name="cosyvoice-v3-flash",
         )
     )
+    return await start_client(client)
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_unsupported_region_fails_before_spawn(client, enabled):
+async def test_unsupported_region_fails_before_connect(client, enabled):
     client.model.provider_config["region"] = "singapore"
     client.model.model_name = "cosyvoice-v3.5-plus"
     client.model.model_config["streaming"] = enabled
-    with patch.object(multiprocessing, "get_context") as context:
+    with patch.object(client.client, "ws_connect") as connect:
         with pytest.raises(ProviderAPIError, match=r"cosyvoice-v3.5-plus.*singapore"):
             await anext(client.text_to_speech_stream("hi"))
         assert await client.text_to_speech("hi") is None
-        context.assert_not_called()
+        connect.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "model,expected",
     [
-        ("cosyvoice-v1", [b"firstsecond"]),
-        ("cosyvoice-v2", [b"first", b"second"]),
-        ("cosyvoice-future", [b"first", b"second"]),
+        ("cosyvoice-v1", [b"RIFFtail"]),
+        ("cosyvoice-v2", [b"RIFF", b"tail"]),
+        ("cosyvoice-future", [b"RIFF", b"tail"]),
     ],
 )
 async def test_legacy_and_new_model_delivery(client, monkeypatch, model, expected):
-    @asynccontextmanager
-    async def worker(payload):
-        assert payload["options"]["model"] == model
-        assert payload["options"]["workspace"] == "ws-test"
-        yield Mock(recv=Mock(side_effect=[b"first", b"second", None]))
-
-    monkeypatch.setattr(client, "_synthesis_worker", worker)
     client.model.model_name = model
-    assert [chunk async for chunk in client.text_to_speech_stream("hi")] == expected
+    async with local_synthesis(monkeypatch) as (release, requests):
+        release.set()
+        assert [chunk async for chunk in client.text_to_speech_stream("hi")] == expected
+        assert requests[0][0]["payload"]["model"] == model
 
 
 async def test_model_specific_options(client):
     client.model.model_config["section_advanced"]["enable_markdown_filter"] = True
     client.model.model_name = "cosyvoice-v2"
-    options = client._synthesis_options("你好")["options"]
-    assert "additional_params" not in options
+    options = client._synthesis_options("你好", "wav")
+    assert "enable_markdown_filter" not in options["parameters"]
     assert (
         options["url"]
         == "wss://ws-test.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference"
     )
     client.model.model_name = "cosyvoice-v1"
-    assert "language_hints" not in client._synthesis_options("你好")["options"]
+    assert (
+        "language_hints" not in client._synthesis_options("你好", "wav")["parameters"]
+    )
 
 
 @asynccontextmanager
-async def local_synthesis(monkeypatch, *, fail=False, disconnect=False):
-    """Run the actual SDK in the spawned worker against a local protocol peer."""
+async def local_synthesis(
+    monkeypatch, *, fail=False, disconnect=False, tail=b"tail", closed=None
+):
+    """Exercise the WebSocket protocol without cloud credentials."""
     release = asyncio.Event()
     requests = []
 
     async def handle(ws, *args):
+        headers = ws.request.headers if hasattr(ws, "request") else ws.request_headers
+        assert headers["Authorization"] == "Bearer test-key"
+        assert headers["X-DashScope-WorkSpace"] == "ws-test"
         start = json.loads(await ws.recv())
         header = {"task_id": start["header"]["task_id"]}
 
@@ -100,8 +103,16 @@ async def local_synthesis(monkeypatch, *, fail=False, disconnect=False):
         await event("task-started")
         text = json.loads(await ws.recv())
         finish = json.loads(await ws.recv())
+        for message in (start, text, finish):
+            assert message["header"]["task_id"] == header["task_id"]
+            assert message["header"]["streaming"] == "duplex"
         requests.append((start, text, finish))
+        await event("result-generated")
         await ws.send(b"RIFF")
+        if closed is not None:
+            await ws.wait_closed()
+            closed.set()
+            return
         await release.wait()
         if disconnect:
             ws.transport.abort()
@@ -114,7 +125,7 @@ async def local_synthesis(monkeypatch, *, fail=False, disconnect=False):
                     error_message="bad voice",
                 )
             else:
-                await ws.send(b"\x00\xff" * 65536)
+                await ws.send(tail)
                 await event("task-finished")
         except websockets.exceptions.ConnectionClosed:
             pass  # The caller hung up before the last chunk.
@@ -131,7 +142,7 @@ async def local_synthesis(monkeypatch, *, fail=False, disconnect=False):
             release.set()
 
 
-async def test_sdk_drains_large_tail_and_releases_slot_while_playback_pauses(
+async def test_drains_large_tail_and_releases_slot_while_playback_pauses(
     client, monkeypatch
 ):
     monkeypatch.setattr(model_clients, "_COSYVOICE_LOCK", asyncio.Lock())
@@ -146,13 +157,13 @@ async def test_sdk_drains_large_tail_and_releases_slot_while_playback_pauses(
     )
     text = "  你好。再见。  "
     tail = b"\x00\xff" * 65536
-    options = client._synthesis_options(text)["options"]
+    options = client._synthesis_options(text, "wav")
     assert (
         options["url"]
         == "wss://ws-test.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference"
     )
     async with (
-        local_synthesis(monkeypatch) as (release, requests),
+        local_synthesis(monkeypatch, tail=tail) as (release, requests),
         aclosing(client.text_to_speech_stream(text)) as stream,
     ):
         assert await anext(stream) == b"RIFF"
@@ -170,11 +181,17 @@ async def test_sdk_drains_large_tail_and_releases_slot_while_playback_pauses(
         "finish-task",
     ]
     assert content["payload"]["input"]["text"] == text.strip()
+    assert finish["payload"] == {"input": {}}
+    assert start["payload"]["function"] == "SpeechSynthesizer"
+    assert start["payload"]["task_group"] == "audio"
+    assert start["payload"]["task"] == "tts"
     assert start["payload"]["model"] == "cosyvoice-v3-flash"
     assert (
         start["payload"]["parameters"].items()
         >= {
             "voice": "custom",
+            "enable_ssml": True,
+            "text_type": "PlainText",
             "format": "wav",
             "sample_rate": 22050,
             "volume": 0,
@@ -213,28 +230,42 @@ async def test_partial_failure_is_not_retried(client, monkeypatch, streaming):
 
 
 async def test_buffered_delivery_never_returns_a_partial_clip(client, monkeypatch):
-    tail = b"tail"
-
-    @asynccontextmanager
-    async def worker(payload):
-        yield Mock(recv=Mock(side_effect=[b"RIFF", tail, None]))
-
-    monkeypatch.setattr(client, "_synthesis_worker", worker)
     client.model.model_config["streaming"] = False
-    assert [chunk async for chunk in client.text_to_speech_stream("hi")] == [
-        b"RIFFtail"
-    ]
-    tail = b"oversized"
+    async with local_synthesis(monkeypatch) as (release, _):
+        release.set()
+        assert [chunk async for chunk in client.text_to_speech_stream("hi")] == [
+            b"RIFFtail"
+        ]
     monkeypatch.setattr(model_clients, "_MAX_PENDING_AUDIO_BYTES", 8)
-    with pytest.raises(ProviderAPIError, match="buffer"):
-        await anext(client.text_to_speech_stream("hi"))
-    assert await client.text_to_speech("hi") is None
+    async with local_synthesis(monkeypatch, tail=b"oversized") as (release, _):
+        release.set()
+        with pytest.raises(ProviderAPIError, match="buffer"):
+            await anext(client.text_to_speech_stream("hi"))
+        assert await client.text_to_speech("hi") is None
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_pcm_calls_request_wav_but_voice_messages_keep_pcm(
+    client, monkeypatch, streaming
+):
+    client.model.model_config.update(audio_format="pcm", streaming=streaming)
+    async with local_synthesis(monkeypatch) as (release, requests):
+        release.set()
+        chunks = [c async for c in client.text_to_speech_stream("hi")]
+        assert chunks == ([b"RIFF", b"tail"] if streaming else [b"RIFFtail"])
+        record = await client.text_to_speech("hi")
+        assert record.mime == "audio/pcm"
+    params = [start["payload"]["parameters"] for start, _, _ in requests]
+    assert [(p["format"], p["sample_rate"]) for p in params] == [
+        ("wav", 22050),
+        ("pcm", 22050),
+    ]
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_hangup_reaps_worker_and_releases_slot(client, monkeypatch, cancel):
-    original = set(multiprocessing.active_children())
-    async with local_synthesis(monkeypatch):
+async def test_hangup_closes_socket_and_releases_slot(client, monkeypatch, cancel):
+    closed = asyncio.Event()
+    async with local_synthesis(monkeypatch, closed=closed):
         stream = client.text_to_speech_stream("hi")
         assert await anext(stream) == b"RIFF"
         if cancel:
@@ -246,10 +277,13 @@ async def test_hangup_reaps_worker_and_releases_slot(client, monkeypatch, cancel
         else:
             await stream.aclose()
         assert not model_clients._COSYVOICE_LOCK.locked()
-        assert not set(multiprocessing.active_children()) - original
+        await asyncio.wait_for(closed.wait(), 2)
 
 
-async def test_cancel_while_waiting_for_slot_does_not_start_worker(client, monkeypatch):
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_cancel_or_timeout_waiting_for_slot_never_connects(
+    client, monkeypatch, cancel
+):
     waiting = asyncio.Event()
 
     class Slot(asyncio.Lock):
@@ -260,115 +294,69 @@ async def test_cancel_while_waiting_for_slot_does_not_start_worker(client, monke
 
     lock = Slot()
     monkeypatch.setattr(model_clients, "_COSYVOICE_LOCK", lock)
-    async with lock:
-        with patch.object(multiprocessing, "get_context") as context:
+    client.model.model_config["section_advanced"]["timeout"] = 1
+    with patch.object(client.client, "ws_connect") as connect:
+        async with lock:
             task = asyncio.create_task(anext(client.text_to_speech_stream("hi")))
             await asyncio.wait_for(waiting.wait(), 2)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            context.assert_not_called()
-        assert lock.locked()
-    assert not lock.locked()
+            if cancel:
+                task.cancel()
+            with pytest.raises(
+                asyncio.CancelledError if cancel else TimeoutError,
+                match=None if cancel else "timed out after 1s",
+            ):
+                await asyncio.wait_for(task, 2)
+            assert lock.locked()
+        connect.assert_not_called()
 
 
-@pytest.mark.parametrize("timeout_first", [False, True])
-async def test_cancel_during_spawn_reaps_worker(client, monkeypatch, timeout_first):
-    loop = asyncio.get_running_loop()
-    starting = asyncio.Event()
-    release = threading.Event()
-    proc = Mock()
-    proc.pid = None
-
-    def start():
-        loop.call_soon_threadsafe(starting.set)
-        assert release.wait(3), "process startup blocked the event loop"
-        proc.pid = 123
-
-    proc.start.side_effect = start
-    proc.is_alive.side_effect = [True, False]
-    ctx = multiprocessing.get_context("spawn")
-    monkeypatch.setattr(ctx, "Process", Mock(return_value=proc))
-    if timeout_first:
-        monkeypatch.setattr(client, "_synthesis_options", lambda text: {"timeout": 0.1})
-    task = asyncio.create_task(anext(client.text_to_speech_stream("hi")))
-    try:
-        await asyncio.wait_for(starting.wait(), 2)
-        if timeout_first:
-            # Expire the synthesis deadline while proc.start is still in flight.
-            await asyncio.sleep(0.2)
-        task.cancel()
-        await asyncio.sleep(0.02)
-        assert model_clients._COSYVOICE_LOCK.locked()
-    finally:
-        release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    proc.terminate.assert_called_once()
-    proc.join.assert_called_once()
-    assert not model_clients._COSYVOICE_LOCK.locked()
-
-
-async def test_completed_clip_survives_cleanup_past_deadline(client, monkeypatch):
-    @asynccontextmanager
-    async def worker(payload):
-        yield Mock(recv=Mock(side_effect=[b"clip", None]))
-        await asyncio.sleep(payload["timeout"] + 0.05)
-
-    monkeypatch.setattr(client, "_synthesis_worker", worker)
-    monkeypatch.setattr(client, "_synthesis_options", lambda text: {"timeout": 0.3})
-    record = await client.text_to_speech("hi")
-    assert base64.b64decode(await record.to_base64()) == b"clip"
-
-
-def _stall(payload, sender):
-    import time
-
-    time.sleep(10)
-
-
-def _crash(payload, sender):
-    sender.send(b"partial")
-    sender.close()
-
-
-async def test_timeout_and_unexpected_worker_exit(client, monkeypatch):
-    monkeypatch.setattr(model_clients, "synthesize_cosyvoice", _stall)
+async def test_timeout_after_partial_audio_closes_socket(client, monkeypatch):
     client.model.model_config["section_advanced"]["timeout"] = 1
-    with pytest.raises(TimeoutError, match="timed out"):
-        await anext(client.text_to_speech_stream("hi"))
-    monkeypatch.setattr(model_clients, "synthesize_cosyvoice", _crash)
-    client.model.model_config["section_advanced"]["timeout"] = 15
-    stream = client.text_to_speech_stream("hi")
-    assert await anext(stream) == b"partial"
-    with pytest.raises(ProviderAPIError, match="before completion"):
-        await anext(stream)
+    closed = asyncio.Event()
+    async with local_synthesis(monkeypatch, closed=closed):
+        stream = client.text_to_speech_stream("hi")
+        assert await anext(stream) == b"RIFF"
+        with pytest.raises(TimeoutError, match="timed out after 1s"):
+            await asyncio.wait_for(anext(stream), 2)
+        await asyncio.wait_for(closed.wait(), 2)
+        assert not model_clients._COSYVOICE_LOCK.locked()
 
 
-@pytest.mark.parametrize("failure", ["empty", "malformed", "invalid voice", "closed"])
-async def test_worker_rejects_bad_audio_and_does_not_retry(client, failure):
-    import dashscope
+@pytest.mark.parametrize(
+    "event,expected",
+    [
+        ("task-failed", "bad voice"),
+        ("task-finished", "empty audio"),
+        ("mismatch", "ID mismatch"),
+        ("malformed", "Invalid CosyVoice event"),
+        ("early-audio", "invalid audio"),
+    ],
+)
+async def test_rejects_bad_start_without_submitting_text(
+    client, monkeypatch, event, expected
+):
+    messages = []
 
-    sender = Mock()
-    with (
-        patch.object(dashscope, "api_key", None),
-        patch("dashscope.audio.tts_v2.SpeechSynthesizer.call", autospec=True) as call,
-    ):
+    async def handle(ws, *args):
+        request = json.loads(await ws.recv())
+        header = {"task_id": request["header"]["task_id"], "event": event}
+        if event == "mismatch":
+            header.update(task_id="other", event="task-started")
+        if event == "task-failed":
+            header["error_message"] = "bad voice"
+        if event == "early-audio":
+            await ws.send(b"early")
+        else:
+            await ws.send(
+                "bad json" if event == "malformed" else json.dumps({"header": header})
+            )
+        messages.extend([message async for message in ws])
 
-        def synthesize(synthesizer, text):
-            if failure == "invalid voice":
-                raise ValueError(failure)
-            callback = synthesizer.callback
-            if failure == "closed":
-                synthesizer.on_close(None, 1000, "")
-                return
-            callback.on_data(b"" if failure == "empty" else "bad")
-            callback.on_complete()
-
-        call.side_effect = synthesize
-        model_clients.synthesize_cosyvoice(client._synthesis_options("hi"), sender)
-        call.assert_called_once()
-        sender.send.assert_called_once()
-        expected = "before completion" if failure == "closed" else "invalid"
-        assert expected in sender.send.call_args.args[0]
-        sender.close.assert_called_once()
+    async with websockets.serve(handle, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(
+            model_clients, "_resolve_ws_url", lambda *_: f"ws://127.0.0.1:{port}"
+        )
+        with pytest.raises(ProviderAPIError, match=expected):
+            await anext(client.text_to_speech_stream("hi"))
+    assert not messages

@@ -229,7 +229,7 @@ def _merge_native_catalog(
 ) -> list[RemoteModelInfo]:
     """Merge known DashScope-native models missing from OpenAI-compatible /models.
 
-    - Remote entries always win for the same id (never override remote)
+    - Preserve remote metadata for models available in the selected region
     - Catalog is only used after a successful remote fetch
     - Does not invent LLM ids; only multimodal native IDs that /models omits
     """
@@ -239,6 +239,7 @@ def _merge_native_catalog(
         for item in catalog:
             mid = item["id"]
             if forced_type == "tts" and not supports_cosyvoice_region(mid, region):
+                by_id.pop(mid, None)
                 continue
             if mid not in by_id:
                 by_id[mid] = _annotate(
@@ -253,7 +254,7 @@ class BailianProvider(BaseProvider):
     Alibaba Cloud Bailian (DashScope) full provider.
 
     - LLM / Embedding: OpenAI-compatible API
-    - TTS: CosyVoice (DashScope SDK)
+    - TTS: CosyVoice (DashScope WebSocket)
     - STT: Paraformer / Fun-ASR realtime recognition (local files)
     - Image: Wanxiang async image generation / editing
     - Rerank: text ranking
