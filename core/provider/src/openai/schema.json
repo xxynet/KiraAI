@@ -148,15 +148,15 @@
           }
         }
       },
-      "streaming": {
-        "name": "Streaming Synthesis",
+      "send_stream_parameter": {
+        "name": "Send Stream Parameter",
         "type": "switch",
-        "default": true,
-        "hint": "Forward audio as it arrives in calls. Turn off to wait for the complete clip. Requires a provider that streams raw audio.",
+        "default": false,
+        "hint": "Send stream=true for streaming speech requests if your provider requires it. An explicit stream value in Extra Body takes precedence.",
         "locales": {
           "zh": {
-            "name": "流式合成",
-            "hint": "通话时随接收随转发音频，关闭后等待整句合成完成。需要服务商支持原始音频流。"
+            "name": "发送流式请求参数",
+            "hint": "如果服务商要求，开启后会在流式语音合成请求中发送 stream=true。自定义请求体中显式设置的 stream 值优先。"
           }
         }
       },

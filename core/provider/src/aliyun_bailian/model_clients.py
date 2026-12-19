@@ -2008,10 +2008,6 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
             client, self.client = self.client, None
             await client.close()
 
-    @property
-    def streaming_enabled(self) -> bool:
-        return super().streaming_enabled and not _is_v1_model(self.model.model_name)
-
     def _audio_format(self) -> str:
         config = self.model.model_config or {}
         fmt = (config.get("audio_format") or "mp3").lower().strip()
@@ -2032,7 +2028,17 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
     def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
         # The byte stream has no sample-rate metadata. Request a WAV header for PCM.
         fmt = self._audio_format()
-        return self._synthesize(text, "wav" if fmt == "pcm" else fmt)
+        chunks = self._synthesize(text, "wav" if fmt == "pcm" else fmt)
+        if _is_v1_model(self.model.model_name):
+            return self._buffer_legacy_audio(chunks)
+        return chunks
+
+    async def _buffer_legacy_audio(
+        self, chunks: AsyncGenerator[bytes, None]
+    ) -> AsyncGenerator[bytes, None]:
+        audio = await self._collect_audio(chunks)
+        if audio:
+            yield audio
 
     def _synthesis_options(self, text: str, audio_format: str) -> dict | None:
         if not text or not str(text).strip():

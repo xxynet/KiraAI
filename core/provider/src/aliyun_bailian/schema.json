@@ -145,18 +145,6 @@
           }
         }
       },
-      "streaming": {
-        "name": "流式合成",
-        "type": "switch",
-        "default": true,
-        "hint": "通话时分块接收音频，推荐 WAV。关闭后或使用旧版 v1 时，等待整句合成完成。语音消息始终返回完整音频。请选择当前地域可用的模型。",
-        "locales": {
-          "en": {
-            "name": "Streaming Synthesis",
-            "hint": "Receive audio in chunks during calls. WAV is recommended. Voice messages, legacy v1 and calls with streaming disabled receive complete clips. Choose a model available in your region."
-          }
-        }
-      },
       "volume": {
         "name": "音量",
         "type": "integer",

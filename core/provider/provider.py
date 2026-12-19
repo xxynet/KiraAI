@@ -123,7 +123,7 @@ class TTSModelClient(BaseModelClient):
         Chunks need not be independently decodable, and a stream may yield no
         chunks. Callers that stop consuming early should close the generator to
         release resources. This method's presence does not imply native streaming:
-        when disabled or unsupported, yield a single complete clip if non-empty.
+        when unsupported, yield a single complete clip if non-empty.
         """
         record = await self.text_to_speech(text, **kwargs)
         if record is None:
@@ -145,18 +145,7 @@ class TTSModelClient(BaseModelClient):
 
 
 class StreamingTTSModelClient(TTSModelClient, ABC):
-    """Control delivery through text_to_speech_stream(); text_to_speech() always
-    returns a full clip on success. Providers may also use the switch to select
-    a wire format, but buffering does not require a separate synthesis API.
-    """
-
-    @property
-    def streaming_enabled(self) -> bool:
-        """Default to streaming for missing or null settings."""
-        enabled = (self.model.model_config or {}).get("streaming")
-        if isinstance(enabled, str):
-            return enabled.strip().lower() not in ("false", "0", "no", "off")
-        return enabled is None or bool(enabled)
+    """Share audio collection and stream cleanup across streaming providers."""
 
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
         """Collect a complete clip for providers that only implement streaming."""
@@ -165,13 +154,7 @@ class StreamingTTSModelClient(TTSModelClient, ABC):
     async def text_to_speech_stream(
         self, text: str, **kwargs
     ) -> AsyncGenerator[bytes, None]:
-        chunks = self._stream_audio(text, **kwargs)
-        if not self.streaming_enabled:
-            audio = await self._collect_audio(chunks)
-            if audio:
-                yield audio
-            return
-        async with aclosing(chunks):
+        async with aclosing(self._stream_audio(text, **kwargs)) as chunks:
             async for chunk in chunks:
                 yield chunk
 

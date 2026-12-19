@@ -239,12 +239,15 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
             client, self.client = self.client, None
             await client.close()
 
+    @property
+    def _send_stream_parameter(self) -> bool:
+        return (self.model.model_config or {}).get("send_stream_parameter") is True
+
     def _build_request_kwargs(
         self, text: str, stream_request: bool = False, /, **overrides
     ) -> dict:
         """Replace the common extra body for full clips; shallow-merge for streams.
 
-        stream_request identifies the API used even when delivery is buffered.
         Per-call extra_body takes precedence over common config for streams. The SDK
         applies the resulting extra_body over named body fields.
         """
@@ -262,6 +265,8 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
             extra_body = extra_body.copy() if isinstance(extra_body, dict) else {}
             if isinstance(per_call, dict):
                 extra_body.update(per_call)
+            if self._send_stream_parameter:
+                extra_body.setdefault("stream", True)
 
         request_kwargs = {
             "model": self.model.model_name,

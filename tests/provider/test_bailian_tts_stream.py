@@ -53,11 +53,9 @@ async def client(start_client):
     return await start_client(client)
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-async def test_unsupported_region_fails_before_connect(client, enabled):
+async def test_unsupported_region_fails_before_connect(client):
     client.model.provider_config["region"] = "singapore"
     client.model.model_name = "cosyvoice-v3.5-plus"
-    client.model.model_config["streaming"] = enabled
     with patch.object(client.client, "ws_connect") as connect:
         with pytest.raises(ProviderAPIError, match=r"cosyvoice-v3.5-plus.*singapore"):
             await anext(client.text_to_speech_stream("hi"))
@@ -244,7 +242,7 @@ async def test_partial_failure_is_not_retried(client, monkeypatch, streaming):
 
 
 async def test_buffered_delivery_never_returns_a_partial_clip(client, monkeypatch):
-    client.model.model_config["streaming"] = False
+    client.model.model_name = "cosyvoice-v1"
     async with local_synthesis(monkeypatch) as (release, _):
         release.set()
         assert [chunk async for chunk in client.text_to_speech_stream("hi")] == [
@@ -258,15 +256,18 @@ async def test_buffered_delivery_never_returns_a_partial_clip(client, monkeypatc
         assert await client.text_to_speech("hi") is None
 
 
-@pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.parametrize("model", ["cosyvoice-v1", "cosyvoice-v3-flash"])
 async def test_pcm_calls_request_wav_but_voice_messages_keep_pcm(
-    client, monkeypatch, streaming
+    client, monkeypatch, model
 ):
-    client.model.model_config.update(audio_format="pcm", streaming=streaming)
+    client.model.model_name = model
+    client.model.model_config["audio_format"] = "pcm"
     async with local_synthesis(monkeypatch) as (release, requests):
         release.set()
         chunks = [c async for c in client.text_to_speech_stream("hi")]
-        assert chunks == ([b"RIFF", b"tail"] if streaming else [b"RIFFtail"])
+        assert chunks == (
+            [b"RIFFtail"] if model == "cosyvoice-v1" else [b"RIFF", b"tail"]
+        )
         record = await client.text_to_speech("hi")
         assert record.mime == "audio/pcm"
     params = [start["payload"]["parameters"] for start, _, _ in requests]

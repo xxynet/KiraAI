@@ -108,18 +108,6 @@
           }
         }
       },
-      "streaming": {
-        "name": "流式合成",
-        "type": "switch",
-        "default": true,
-        "hint": "通话时分块接收音频，关闭后等待整句合成完成。自定义请求体中的 stream 会覆盖发给服务商的值。",
-        "locales": {
-          "en": {
-            "name": "Streaming Synthesis",
-            "hint": "Stream audio during calls. Turn off to wait for the complete clip. The stream field in Extra Body overrides the value sent to the provider."
-          }
-        }
-      },
       "section_advanced": {
         "type": "section",
         "name": "高级设置",

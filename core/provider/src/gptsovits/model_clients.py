@@ -46,11 +46,16 @@ class GptSovitsTTSClient(StreamingTTSModelClient):
         Raise ValueError if a successful response contains no audio.
         """
         try:
-            return await super().text_to_speech(text, **kwargs)
+            return await self._audio_record(self._request_audio(text, streaming=False))
         except (_UnexpectedTTSStatus, asyncio.TimeoutError, aiohttp.ClientError):
             return None
 
-    async def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        return self._request_audio(text, streaming=True)
+
+    async def _request_audio(
+        self, text: str, *, streaming: bool
+    ) -> AsyncGenerator[bytes, None]:
         """Yield raw WAV fragments as they arrive, propagating request failures."""
         mp = self.model.provider_config
 
@@ -62,7 +67,7 @@ class GptSovitsTTSClient(StreamingTTSModelClient):
             "text": text,
             "text_lang": mc.get("text_language", "auto"),
             "media_type": "wav",
-            "streaming_mode": self.streaming_enabled,
+            "streaming_mode": streaming,
         }
 
         # Model settings take precedence over shared reference audio and text.

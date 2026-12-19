@@ -32,33 +32,22 @@ def test_openai_has_no_service_specific_defaults(model):
     )
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "settings, enabled",
+    "client_cls, settings, expected",
     [
-        ({}, True),
-        ({"streaming": True}, True),
-        ({"streaming": False}, False),
-        ({"streaming": "false"}, False),
-        ({"streaming": None}, True),
-        ({"streaming": 0}, False),
-        ({"streaming": "0"}, False),
-        ({"streaming": " OFF "}, False),
-        ({"streaming": "no"}, False),
-        ({"streaming": "true"}, True),
+        (OpenAICompatibleTTSClient, {"send_stream_parameter": False}, {}),
+        (OpenAICompatibleTTSClient, {"send_stream_parameter": True}, {"stream": True}),
+        (SiliconflowTTSClient, {}, {"stream": True}),
     ],
 )
-def test_streaming_switch(model, settings, enabled):
-    model.model_config = settings
-    assert OpenAICompatibleTTSClient(model).streaming_enabled is enabled
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("enabled", [True, False])
-async def test_siliconflow_streaming_switch_controls_wire_and_delivery(model, enabled):
+async def test_stream_parameter_only_affects_wire(
+    model, client_cls, settings, expected
+):
     model.model_name = "FunAudioLLM/CosyVoice2-0.5B"
     model.model_config = {
         "voice_name": f"{model.model_name}:alex",
-        "streaming": enabled,
+        **settings,
         "section_advanced": {"extra_body": {"speed": 1.1}},
     }
     received = []
@@ -67,8 +56,7 @@ async def test_siliconflow_streaming_switch_controls_wire_and_delivery(model, en
     class Audio(httpx.AsyncByteStream):
         async def __aiter__(self):
             yield b"ID3first"
-            if enabled:
-                await release.wait()
+            await release.wait()
             yield b"second"
 
     def respond(request):
@@ -78,7 +66,7 @@ async def test_siliconflow_streaming_switch_controls_wire_and_delivery(model, en
             200, headers={"Content-Type": "audio/mpeg"}, stream=Audio()
         )
 
-    client = SiliconflowTTSClient(model)
+    client = client_cls(model)
     client.client = AsyncOpenAI(
         api_key="test",
         base_url="https://example.test/v1",
@@ -87,9 +75,9 @@ async def test_siliconflow_streaming_switch_controls_wire_and_delivery(model, en
     try:
         stream = client.text_to_speech_stream("hi")
         first = await asyncio.wait_for(anext(stream), 2)
-        assert first == (b"ID3first" if enabled else b"ID3firstsecond")
+        assert first == b"ID3first"
         release.set()
-        assert [chunk async for chunk in stream] == ([b"second"] if enabled else [])
+        assert [chunk async for chunk in stream] == [b"second"]
     finally:
         await client.terminate()
     assert received == [
@@ -99,15 +87,13 @@ async def test_siliconflow_streaming_switch_controls_wire_and_delivery(model, en
             "input": "hi",
             "response_format": "mp3",
             "speed": 1.1,
-            "stream": enabled,
+            **expected,
         }
     ]
     assert model.model_config["section_advanced"]["extra_body"] == {"speed": 1.1}
     assert client._build_request_kwargs("hi")["extra_body"] == {"speed": 1.1}
-    request = client._build_request_kwargs(
-        "hi", True, extra_body={"stream": not enabled}
-    )
-    assert request["extra_body"]["stream"] is not enabled
+    request = client._build_request_kwargs("hi", True, extra_body={"stream": False})
+    assert request["extra_body"]["stream"] is False
 
 
 @pytest.mark.asyncio
@@ -212,23 +198,20 @@ def fake_speech(
 @pytest.mark.parametrize(
     "client_cls", [OpenAICompatibleTTSClient, SiliconflowTTSClient]
 )
-async def test_disabled_stream_keeps_per_call_merge_and_full_clip_replacement(
-    model, client_cls
-):
+async def test_stream_keeps_per_call_merge_and_full_clip_replacement(model, client_cls):
     async def fragments():
         yield b"abc"
         yield b"def"
 
     common = {"voice": "custom", "response_format": "wav", "speed": 1}
-    if client_cls is SiliconflowTTSClient:
-        common["stream"] = True
+    common["stream"] = False
     model.model_config = {
-        "streaming": False,
+        "send_stream_parameter": True,
         "section_advanced": {"extra_body": common},
     }
     client, _, _, create = fake_speech(model, fragments, client_cls=client_cls)
     stream = client.text_to_speech_stream("hi", extra_body={"speed": 1.2})
-    assert [c async for c in stream] == [b"abcdef"]
+    assert [c async for c in stream] == [b"abc", b"def"]
     assert create.call_args.kwargs["extra_body"] == {**common, "speed": 1.2}
     record = await client.text_to_speech("hi", extra_body={"speed": 1.2})
     assert base64.b64decode(await record.to_base64()) == b"abcdef"

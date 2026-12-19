@@ -39,18 +39,6 @@
   },
   "model_config": {
     "tts": {
-      "streaming": {
-        "name": "流式合成",
-        "type": "switch",
-        "default": true,
-        "hint": "请求流式 WAV 音频。关闭后通话将等待整句合成完成。",
-        "locales": {
-          "en": {
-            "name": "Streaming Synthesis",
-            "hint": "Request streaming WAV audio. Turn off to wait for the complete clip in calls."
-          }
-        }
-      },
       "ref_audio_path": {
         "name": "参考音频路径",
         "type": "string",
