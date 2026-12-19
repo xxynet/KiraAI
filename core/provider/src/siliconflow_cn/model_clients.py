@@ -68,7 +68,15 @@ class SiliconflowImageClient(ImageModelClient):
 
 
 class SiliconflowTTSClient(OpenAICompatibleTTSClient):
-    pass
+    def _build_request_kwargs(
+        self, text: str, streaming: bool = False, /, **overrides
+    ) -> dict:
+        request = super()._build_request_kwargs(text, streaming, **overrides)
+        if streaming:
+            request.setdefault("extra_body", {}).setdefault(
+                "stream", self.streaming_enabled
+            )
+        return request
 
 
 class SiliconflowSTTClient(STTModelClient):

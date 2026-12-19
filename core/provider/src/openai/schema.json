@@ -148,6 +148,18 @@
           }
         }
       },
+      "streaming": {
+        "name": "Streaming Synthesis",
+        "type": "switch",
+        "default": true,
+        "hint": "Forward audio as it arrives in calls. Turn off to wait for the complete clip. Requires a provider that streams raw audio.",
+        "locales": {
+          "zh": {
+            "name": "流式合成",
+            "hint": "通话时随接收随转发音频，关闭后等待整句合成完成。需要服务商支持原始音频流。"
+          }
+        }
+      },
       "section_advanced": {
         "type": "section",
         "name": "Advanced Settings",

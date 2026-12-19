@@ -1,7 +1,5 @@
-import base64
 import time
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
 from copy import deepcopy
 from pathlib import Path
 
@@ -17,8 +15,8 @@ from core.provider import (
     LLMModelClient,
     ModelInfo,
     ProviderAPIError,
+    StreamingTTSModelClient,
     STTModelClient,
-    TTSModelClient,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.token_usage import (
@@ -228,7 +226,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
                 yield LLMStreamChunk(usage=usage)
 
 
-class OpenAICompatibleTTSClient(TTSModelClient):
+class OpenAICompatibleTTSClient(StreamingTTSModelClient):
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
         self.client: AsyncOpenAI | None = None
@@ -319,17 +317,10 @@ class OpenAICompatibleTTSClient(TTSModelClient):
         and the SDK applies it over named fields.
         """
         request = self._build_request_kwargs(text, **kwargs)
-        audio = bytearray()
-        async with aclosing(self._iter_audio_bytes(request)) as chunks:
-            async for chunk in chunks:
-                audio.extend(chunk)
-        if not audio:
-            raise ValueError("Speech synthesis returned no audio")
-        return Record(record=base64.b64encode(audio).decode("ascii"))
+        audio = await self._collect_audio(self._iter_audio_bytes(request))
+        return self._audio_record(audio)
 
-    async def text_to_speech_stream(
-        self, text: str, **kwargs
-    ) -> AsyncGenerator[bytes, None]:
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
         """Yield nonempty raw audio byte chunks, or no chunks for an empty response.
 
         SSE and JSON responses are not supported. Per-call kwargs override configured
@@ -337,9 +328,7 @@ class OpenAICompatibleTTSClient(TTSModelClient):
         extra_body; the SDK applies the merged body over named fields.
         """
         request = self._build_request_kwargs(text, True, **kwargs)
-        async with aclosing(self._iter_audio_bytes(request)) as chunks:
-            async for chunk in chunks:
-                yield chunk
+        return self._iter_audio_bytes(request)
 
 
 class OpenAICompatibleSTTClient(STTModelClient):

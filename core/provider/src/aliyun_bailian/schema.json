@@ -137,11 +137,23 @@
         "name": "音色 ID",
         "type": "string",
         "default": "longanyang",
-        "hint": "系统音色（如 longanyang）或百炼控制台声音复刻完成后的音色 ID。注意：音色需与所选模型匹配，不可跨模型混用",
+        "hint": "音色需匹配模型。v3 可用 longanyang；v3.5 仅支持为对应模型复刻或设计的音色 ID。",
         "locales": {
           "en": {
             "name": "Voice ID",
-            "hint": "System voice (e.g. longanyang) or cloned voice ID. Voice must match the selected model"
+            "hint": "Match the voice to the model. v3 supports longanyang; v3.5 requires a voice cloned or designed for the exact model."
+          }
+        }
+      },
+      "streaming": {
+        "name": "流式合成",
+        "type": "switch",
+        "default": true,
+        "hint": "通话时分块接收音频，推荐 WAV。华北2（北京）支持 CosyVoice v2、v3、v3.5，新加坡支持 v3。关闭或不支持流式合成时，等待整句合成完成。",
+        "locales": {
+          "en": {
+            "name": "Streaming Synthesis",
+            "hint": "Stream call audio with CosyVoice v2, v3 or v3.5 in North China 2 (Beijing), or v3 in Singapore. WAV is recommended. When streaming is disabled or unsupported, wait for the complete clip."
           }
         }
       },

@@ -100,11 +100,23 @@
         "name": "声音ID",
         "type": "string",
         "default": "speech:xxxx:xxxx:xxxxxx",
-        "hint": "声音ID，可以在 https://docs.siliconflow.cn/cn/api-reference/audio/upload-voice 上传参考音频获取声音名称",
+        "hint": "填写与模型匹配的系统音色（如 FunAudioLLM/CosyVoice2-0.5B:alex）或已上传的音色 ID。",
         "locales": {
           "en": {
             "name": "Voice ID",
-            "hint": "Voice ID, upload reference audio at https://docs.siliconflow.cn/cn/api-reference/audio/upload-voice to get a voice name"
+            "hint": "Enter a matching preset voice (e.g. FunAudioLLM/CosyVoice2-0.5B:alex) or an uploaded voice ID."
+          }
+        }
+      },
+      "streaming": {
+        "name": "流式合成",
+        "type": "switch",
+        "default": true,
+        "hint": "通话时分块接收音频，关闭后等待整句合成完成。自定义请求体中的 stream 会覆盖发给服务商的值。",
+        "locales": {
+          "en": {
+            "name": "Streaming Synthesis",
+            "hint": "Stream audio during calls. Turn off to wait for the complete clip. The stream field in Extra Body overrides the value sent to the provider."
           }
         }
       },

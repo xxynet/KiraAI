@@ -3,16 +3,15 @@ import base64
 import contextlib
 import multiprocessing
 import os
-import queue as std_queue
 import re
 import tempfile
-import threading
 import time
 import wave
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from io import BytesIO
 from math import gcd, sqrt
-from typing import Any
+from multiprocessing.connection import Connection
 
 import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
@@ -25,114 +24,20 @@ from core.provider import (
     ModelInfo,
     ProviderAPIError,
     RerankModelClient,
+    StreamingTTSModelClient,
     STTModelClient,
-    TTSModelClient,
 )
 from core.provider.llm_model import RerankResult
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     build_llm_default_headers,
 )
+from core.utils.cosyvoice_worker import synthesize_cosyvoice
 
 logger = get_logger("provider", "purple")
 
-# CosyVoice non-streaming call limit (characters)
+# CosyVoice single input limit (characters)
 _MAX_TEXT_CHARS = 20000
-
-# Protect dashscope global api_key / websocket url mutation across concurrent calls
-_DASHSCOPE_LOCK = threading.Lock()
-
-
-def _cosyvoice_synth_worker(payload: dict, result_queue: multiprocessing.Queue) -> None:
-    """Child-process CosyVoice synthesis (process-isolated dashscope.api_key).
-
-    Isolation lets the parent enforce a hard wall-clock deadline (including SDK
-    connect/startup) by terminating this process. Parent process global api_key
-    is never mutated, so a timed-out worker cannot race later synthesis/STT.
-    """
-    try:
-        import inspect as _inspect
-
-        import dashscope
-        from dashscope.audio.tts_v2 import AudioFormat, SpeechSynthesizer
-
-        audio_format = (payload.get("audio_format") or "mp3").lower().strip()
-        fmt_map = {
-            "mp3": AudioFormat.MP3_22050HZ_MONO_256KBPS,
-            "wav": AudioFormat.WAV_22050HZ_MONO_16BIT,
-            "pcm": AudioFormat.PCM_22050HZ_MONO_16BIT,
-        }
-        fmt = fmt_map.get(audio_format, AudioFormat.MP3_22050HZ_MONO_256KBPS)
-
-        dashscope.api_key = payload["api_key"]
-        model_id = payload["model_id"]
-        kwargs = {
-            "model": model_id,
-            "voice": payload["voice"],
-            "format": fmt,
-            "volume": max(0, min(100, int(payload.get("volume", 50) or 50))),
-            "speech_rate": max(
-                0.5, min(2.0, float(payload.get("speech_rate", 1.0) or 1.0))
-            ),
-            "pitch_rate": max(
-                0.5, min(2.0, float(payload.get("pitch_rate", 1.0) or 1.0))
-            ),
-        }
-        language_hints = payload.get("language_hints") or []
-        mid = (model_id or "").lower()
-        if language_hints and not (
-            mid.startswith("cosyvoice-v1") or mid in ("cosyvoice-v1",)
-        ):
-            kwargs["language_hints"] = list(language_hints)[:1]
-        instruction = (payload.get("instruction") or "").strip()
-        if instruction:
-            kwargs["instruction"] = instruction
-        if payload.get("enable_markdown_filter"):
-            kwargs["additional_params"] = {"enable_markdown_filter": True}
-
-        synthesizer = SpeechSynthesizer(
-            **kwargs,
-            workspace=payload.get("workspace_id") or None,
-            url=payload["ws_url"],
-        )
-        timeout_ms = max(1, int(payload.get("timeout_ms") or 1000))
-        try:
-            sig = _inspect.signature(synthesizer.call)
-            if "timeout_millis" in sig.parameters:
-                audio = synthesizer.call(payload["text"], timeout_millis=timeout_ms)
-            else:
-                audio = synthesizer.call(payload["text"])
-        except (TypeError, ValueError):
-            audio = synthesizer.call(payload["text"])
-
-        if audio is None:
-            result_queue.put(("err", "CosyVoice returned empty audio"))
-        elif isinstance(audio, (bytes, bytearray)):
-            result_queue.put(("ok", bytes(audio)))
-        elif hasattr(audio, "get_audio_data"):
-            data = audio.get_audio_data()
-            if data:
-                result_queue.put(("ok", bytes(data)))
-            else:
-                result_queue.put(("err", "CosyVoice returned empty audio"))
-        else:
-            result_queue.put(("err", f"Unexpected CosyVoice audio type: {type(audio)}"))
-    except Exception as e:
-        try:
-            result_queue.put(("err", f"{type(e).__name__}: {e}"))
-        except Exception as put_err:
-            logger.debug(
-                f"Bailian CosyVoice worker: failed to enqueue error: {put_err}"
-            )
-    finally:
-        # Close the queue; do NOT call cancel_join_thread() — we rely on the
-        # normal feeder-thread flush so the parent can drain the result before
-        # join(). cancel_join_thread would risk dropping synthesized audio.
-        try:
-            result_queue.close()
-        except Exception as close_err:
-            logger.debug(f"Bailian CosyVoice worker: queue close failed: {close_err}")
-
 
 # region -> OpenAI compatible base_url (default public endpoints)
 _REGION_COMPAT_URL = {
@@ -1833,20 +1738,11 @@ class BailianSTTClient(STTModelClient):
 # ───────────────────────────── TTS (CosyVoice) ─────────────────────────────
 
 
-def _resolve_audio_format(audio_format: str) -> Any:
-    """Map config string to dashscope AudioFormat enum. Import lazily."""
-    from dashscope.audio.tts_v2 import AudioFormat
-
-    fmt = (audio_format or "mp3").lower().strip()
-    mapping = {
-        "mp3": AudioFormat.MP3_22050HZ_MONO_256KBPS,
-        "wav": AudioFormat.WAV_22050HZ_MONO_16BIT,
-        "pcm": AudioFormat.PCM_22050HZ_MONO_16BIT,
-    }
-    return mapping.get(fmt, AudioFormat.MP3_22050HZ_MONO_256KBPS)
+# Serialize SDK subprocesses without blocking the event loop.
+_COSYVOICE_LOCK = asyncio.Lock()
 
 
-def _resolve_mime(audio_format: str) -> str:
+def _resolve_mime(audio_format: str | None) -> str:
     fmt = (audio_format or "mp3").lower().strip()
     return {
         "mp3": "audio/mpeg",
@@ -2097,7 +1993,7 @@ def _resolve_language_hints(raw: str, text: str) -> list[str]:
     return [first]
 
 
-class BailianCosyVoiceTTSClient(TTSModelClient):
+class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
     """
     Alibaba Cloud Bailian (DashScope) CosyVoice TTS client.
 
@@ -2105,10 +2001,32 @@ class BailianCosyVoiceTTSClient(TTSModelClient):
     - voice: system voice (longanyang) or cloned voice ID from Bailian console
     """
 
-    def __init__(self, model: ModelInfo) -> None:
-        super().__init__(model)
+    @property
+    def streaming_enabled(self) -> bool:
+        if not super().streaming_enabled:
+            return False
+        region = _region(self.model.provider_config or {})
+        model = self.model.model_name
+        if model in ("cosyvoice-v3-flash", "cosyvoice-v3-plus"):
+            return region in ("beijing", "singapore")
+        return region == "beijing" and model in (
+            "cosyvoice-v2",
+            "cosyvoice-v3.5-flash",
+            "cosyvoice-v3.5-plus",
+        )
 
     async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        try:
+            mime = _resolve_mime((self.model.model_config or {}).get("audio_format"))
+            audio = await self._synthesize_clip(text, **kwargs)
+            return self._audio_record(audio, mime) if audio else None
+        except Exception as e:
+            logger.error(
+                f"Bailian CosyVoice TTS failed (model={self.model.model_name}): {e}"
+            )
+            return None
+
+    def _synthesis_options(self, text: str) -> dict | None:
         if not text or not str(text).strip():
             logger.warning("Bailian CosyVoice TTS: empty text, skip")
             return None
@@ -2137,7 +2055,9 @@ class BailianCosyVoiceTTSClient(TTSModelClient):
         region = _region(mp)
         workspace_id = _workspace_id(mp)
 
-        volume = int(mc.get("volume", 50) or 50)
+        volume = mc.get("volume")
+        if volume is None or volume == "":
+            volume = 50
         speech_rate = float(mc.get("speech_rate", 1.0) or 1.0)
         pitch_rate = float(mc.get("pitch_rate", 1.0) or 1.0)
         audio_format = (mc.get("audio_format") or "mp3").lower().strip()
@@ -2149,7 +2069,7 @@ class BailianCosyVoiceTTSClient(TTSModelClient):
         if not isinstance(section_advanced, dict):
             section_advanced = {}
         timeout = int(section_advanced.get("timeout", 60) or 60)
-        enable_markdown_filter = bool(
+        enable_markdown_filter = model_id != "cosyvoice-v2" and bool(
             section_advanced.get("enable_markdown_filter", False)
         )
 
@@ -2159,180 +2079,105 @@ class BailianCosyVoiceTTSClient(TTSModelClient):
             f"Bailian CosyVoice TTS language_hints resolved: config={language_hints_raw!r} -> {language_hints}; dialect={dialect_raw!r}; instruction={instruction!r}"
         )
 
+        options = {
+            "model": model_id,
+            "voice": voice,
+            "workspace": workspace_id or None,
+            "url": _resolve_ws_url(region, workspace_id),
+            "volume": max(0, min(100, int(volume))),
+            "speech_rate": max(0.5, min(2.0, speech_rate)),
+            "pitch_rate": max(0.5, min(2.0, pitch_rate)),
+        }
+        if language_hints and not _is_v1_model(model_id):
+            options["language_hints"] = language_hints
+        if instruction:
+            options["instruction"] = instruction
+        if enable_markdown_filter:
+            options["additional_params"] = {"enable_markdown_filter": True}
+        return {
+            "text": text,
+            "api_key": api_key,
+            "audio_format": audio_format,
+            "timeout": max(1, timeout),
+            "options": options,
+        }
+
+    async def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        """Forward SDK callbacks from one isolated worker for both delivery modes."""
+        payload = self._synthesis_options(text)
+        if not payload:
+            return
+        timeout = payload["timeout"]
+        deadline = time.monotonic() + timeout
+        async with self._synthesis_worker(payload) as receiver:
+            received = False
+            while True:
+                try:
+                    data = await asyncio.wait_for(
+                        asyncio.to_thread(receiver.recv), deadline - time.monotonic()
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise TimeoutError(
+                        f"CosyVoice synthesis timed out after {timeout}s"
+                    ) from exc
+                except (EOFError, OSError) as exc:
+                    raise ProviderAPIError(
+                        "CosyVoice worker stopped before completion"
+                    ) from exc
+                if data is None:
+                    if not received:
+                        raise ProviderAPIError("CosyVoice returned empty audio")
+                    return
+                if isinstance(data, str):
+                    raise ProviderAPIError(data)
+                received = True
+                # Exclude time spent delivering the chunk to the consumer.
+                paused_at = time.monotonic()
+                yield data
+                deadline += time.monotonic() - paused_at
+
+    @contextlib.asynccontextmanager
+    async def _synthesis_worker(
+        self, payload: dict
+    ) -> AsyncGenerator[Connection, None]:
+        """Keep SDK globals isolated and reap the worker even on an early hangup."""
+        timeout = payload["timeout"]
         try:
-            # Process-isolated synthesis: hard wall-clock timeout covers SDK
-            # connect/startup as well as the call itself. Parent never mutates
-            # dashscope.api_key, so a killed worker cannot race later TTS/STT.
-            loop = asyncio.get_running_loop()
-            audio_bytes = await loop.run_in_executor(
-                None,
-                lambda: self._synth_sync(
-                    text=text,
-                    api_key=api_key,
-                    model_id=model_id,
-                    voice=voice,
-                    region=region,
-                    workspace_id=workspace_id,
-                    volume=volume,
-                    speech_rate=speech_rate,
-                    pitch_rate=pitch_rate,
-                    audio_format=audio_format,
-                    language_hints=language_hints,
-                    instruction=instruction,
-                    enable_markdown_filter=enable_markdown_filter,
-                    timeout_sec=timeout,
-                ),
-            )
-        except Exception as e:
-            # Surface SDK/timeout failures; do not invent silent empty audio.
-            if isinstance(e, TimeoutError) or "timed out" in str(e).lower():
-                logger.error(
-                    f"Bailian CosyVoice TTS timed out after {timeout}s (model={model_id})"
-                )
-            else:
-                logger.error(f"Bailian CosyVoice TTS failed: {e}")
-            return None
-
-        if not audio_bytes:
-            logger.error("Bailian CosyVoice TTS returned empty audio")
-            return None
-
-        b64_str = base64.b64encode(audio_bytes).decode("utf-8")
-        return Record(record=b64_str, mime=_resolve_mime(audio_format))
-
-    def _synth_sync(
-        self,
-        text: str,
-        api_key: str,
-        model_id: str,
-        voice: str,
-        region: str,
-        workspace_id: str,
-        volume: int,
-        speech_rate: float,
-        pitch_rate: float,
-        audio_format: str,
-        language_hints: list[str],
-        instruction: str,
-        enable_markdown_filter: bool,
-        timeout_sec: int = 60,
-    ) -> bytes:
-        """Synchronous CosyVoice synthesis with process isolation + hard deadline.
-
-        SpeechSynthesizer.call() performs fixed connect/start waits that are not
-        fully covered by timeout_millis. Running synthesis in a child process
-        allows terminating the whole operation when the overall deadline expires,
-        without holding parent-process dashscope global state past the timeout.
-        """
-        call_timeout = max(1, int(timeout_sec or 60))
-        deadline = time.monotonic() + call_timeout
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+            await asyncio.wait_for(_COSYVOICE_LOCK.acquire(), timeout)
+        except asyncio.TimeoutError as exc:
             raise TimeoutError(
-                f"CosyVoice overall deadline exceeded before synthesis ({call_timeout}s)"
-            )
-        timeout_ms = max(1, int(remaining * 1000))
-
-        # Serialize CosyVoice workers so we do not spawn unbounded processes.
-        # Unlike the old lock-around-in-process-call path, parent api_key is not
-        # mutated; the lock only limits concurrent child processes.
-        lock_budget = max(0.01, deadline - time.monotonic())
-        acquired = _DASHSCOPE_LOCK.acquire(timeout=lock_budget)
-        if not acquired:
-            raise TimeoutError(
-                f"CosyVoice waiting for synthesis slot timed out after {call_timeout}s"
-            )
-        proc = None
-        queue: multiprocessing.Queue | None = None
+                f"CosyVoice waiting for synthesis slot timed out after {timeout}s"
+            ) from exc
         try:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(
-                    f"CosyVoice overall deadline exceeded after waiting for slot "
-                    f"({call_timeout}s)"
-                )
-            timeout_ms = max(1, int(remaining * 1000))
-
             ctx = multiprocessing.get_context("spawn")
-            queue = ctx.Queue(maxsize=1)
-            payload = {
-                "text": text,
-                "api_key": api_key,
-                "model_id": model_id,
-                "voice": voice,
-                "workspace_id": workspace_id or "",
-                "ws_url": _resolve_ws_url(region, workspace_id),
-                "audio_format": audio_format,
-                "volume": volume,
-                "speech_rate": speech_rate,
-                "pitch_rate": pitch_rate,
-                "language_hints": list(language_hints or []),
-                "instruction": instruction or "",
-                "enable_markdown_filter": bool(enable_markdown_filter),
-                "timeout_ms": timeout_ms,
-            }
-            proc = ctx.Process(
-                target=_cosyvoice_synth_worker,
-                args=(payload, queue),
-                daemon=True,
-            )
-            proc.start()
-
-            # IMPORTANT: drain the result queue BEFORE join().
-            # Large pickled audio in multiprocessing.Queue can keep the child
-            # feeder thread alive; joining first can deadlock and surface as
-            # a false TimeoutError after a successful synthesis.
-            get_timeout = max(0.01, deadline - time.monotonic())
-            try:
-                status, data = queue.get(timeout=get_timeout)
-            except std_queue.Empty as err:
-                self._terminate_cosyvoice_worker(proc)
-                raise TimeoutError(
-                    f"CosyVoice SpeechSynthesizer.call timed out after {call_timeout}s "
-                    f"(including connect/startup)"
-                ) from err
-
-            # Result already received — wait briefly for clean worker exit.
-            join_timeout = max(0.01, min(5.0, deadline - time.monotonic() + 0.5))
-            if proc.is_alive():
-                proc.join(timeout=join_timeout)
-            if proc.is_alive():
-                self._terminate_cosyvoice_worker(proc)
-
-            if status == "ok" and isinstance(data, (bytes, bytearray)):
-                return bytes(data)
-            raise RuntimeError(str(data) if data else "CosyVoice returned empty audio")
+            receiver, sender = ctx.Pipe(duplex=False)
+            with receiver, sender:
+                proc = ctx.Process(
+                    target=synthesize_cosyvoice, args=(payload, sender), daemon=True
+                )
+                proc.start()
+                sender.close()  # A worker crash must wake recv() with EOF.
+                try:
+                    yield receiver
+                    await asyncio.to_thread(proc.join, 0.5)
+                finally:
+                    if proc.is_alive():
+                        await self._terminate_cosyvoice_worker(proc)
         finally:
-            try:
-                if queue is not None:
-                    # Drain any leftover item so feeder can exit, then close.
-                    try:
-                        while True:
-                            queue.get_nowait()
-                    except Exception:
-                        pass
-                    with contextlib.suppress(Exception):
-                        queue.close()
-                    with contextlib.suppress(Exception):
-                        queue.join_thread()
-            finally:
-                if proc is not None and proc.is_alive():
-                    self._terminate_cosyvoice_worker(proc)
-                _DASHSCOPE_LOCK.release()
+            _COSYVOICE_LOCK.release()
 
     @staticmethod
-    def _terminate_cosyvoice_worker(proc: multiprocessing.Process | None) -> None:
+    async def _terminate_cosyvoice_worker(proc: multiprocessing.Process) -> None:
         """Best-effort terminate/kill for a CosyVoice child process."""
-        if proc is None or not proc.is_alive():
-            return
+        # Closing the last writer unblocks an outstanding recv() in the executor.
         try:
             proc.terminate()
         except Exception as e:
             logger.debug(f"Bailian CosyVoice: terminate worker failed: {e}")
-        proc.join(timeout=2.0)
+        await asyncio.to_thread(proc.join, 2.0)
         if proc.is_alive():
             try:
                 proc.kill()
             except Exception as e:
                 logger.debug(f"Bailian CosyVoice: kill worker failed: {e}")
-            proc.join(timeout=1.0)
+            await asyncio.to_thread(proc.join, 1.0)

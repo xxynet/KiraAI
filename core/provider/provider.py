@@ -2,7 +2,9 @@ import asyncio
 import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Literal
 from urllib.parse import unquote_to_bytes
 
@@ -121,8 +123,7 @@ class TTSModelClient(BaseModelClient):
         Chunks need not be independently decodable, and a stream may yield no
         chunks. Callers that stop consuming early should close the generator to
         release resources. This method's presence does not imply native streaming:
-        the default implementation waits for a complete clip and yields it once
-        if non-empty.
+        when disabled or unsupported, yield a single complete clip if non-empty.
         """
         record = await self.text_to_speech(text, **kwargs)
         if record is None:
@@ -141,6 +142,55 @@ class TTSModelClient(BaseModelClient):
             audio = base64.b64decode(encoded)
         if audio:
             yield audio
+
+
+class StreamingTTSModelClient(TTSModelClient, ABC):
+    """Stream audio to callers or buffer one complete clip before delivery."""
+
+    @property
+    def streaming_enabled(self) -> bool:
+        enabled = (self.model.model_config or {}).get("streaming")
+        if isinstance(enabled, str):
+            return enabled.strip().lower() != "false"
+        return enabled if isinstance(enabled, bool) else True
+
+    async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        """Collect a complete clip for providers that only implement streaming."""
+        return self._audio_record(await self._synthesize_clip(text, **kwargs))
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        if not self.streaming_enabled:
+            audio = await self._synthesize_clip(text, **kwargs)
+            if audio:
+                yield audio
+            return
+        async with aclosing(self._stream_audio(text, **kwargs)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    async def _synthesize_clip(self, text: str, **kwargs) -> bytes | None:
+        """Buffer the same request unless the provider has a separate clip API."""
+        return await self._collect_audio(self._stream_audio(text, **kwargs))
+
+    @staticmethod
+    async def _collect_audio(chunks: AsyncGenerator[bytes, None]) -> bytes:
+        audio = BytesIO()
+        async with aclosing(chunks):
+            async for chunk in chunks:
+                audio.write(chunk)
+        return audio.getvalue()
+
+    @staticmethod
+    def _audio_record(audio: bytes | None, mime: str | None = None) -> Record:
+        if not audio:
+            raise ValueError("Speech synthesis returned no audio")
+        return Record(record=base64.b64encode(audio).decode("ascii"), mime=mime)
+
+    @abstractmethod
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        """Yield audio fragments in playback order."""
 
 
 class STTModelClient(BaseModelClient):

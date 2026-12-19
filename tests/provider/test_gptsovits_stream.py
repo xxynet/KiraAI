@@ -76,6 +76,23 @@ async def test_first_nonempty_fragment_precedes_eof_and_full_record_matches(
     assert base64.b64decode(await record.to_base64()) == b"".join(chunks)
 
 
+async def test_disabled_streaming_sends_false_and_buffers_once(
+    start_client, client, transport
+):
+    async def fragments():
+        yield b"RIFF"
+        yield b"data"
+
+    client.model.model_config["streaming"] = False
+    _, session, _ = transport(fragments)
+    await start_client(client)
+    assert [chunk async for chunk in client.text_to_speech_stream("hello")] == [
+        b"RIFFdata"
+    ]
+    session.post.assert_called_once()
+    assert session.post.call_args.kwargs["json"]["streaming_mode"] is False
+
+
 async def test_empty_success_yields_no_chunks_and_full_raises(start_client, client, transport):
     async def fragments():
         yield b""
@@ -180,10 +197,14 @@ async def test_stream_releases_response_and_session(start_client, client, transp
         session.close.assert_not_awaited()
 
 
-async def test_http_failure_raises_on_stream_but_full_returns_none(start_client, client, transport):
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_http_failure_raises_on_stream_but_full_returns_none(
+    start_client, client, transport, enabled
+):
     async def fragments():
         yield b"not audio"
 
+    client.model.model_config["streaming"] = enabled
     _, session, response = transport(fragments, status=503)
     await start_client(client)
     async with aclosing(client.text_to_speech_stream("hello")) as stream:

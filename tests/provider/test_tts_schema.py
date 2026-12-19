@@ -81,3 +81,13 @@ def test_siliconflow_tts_keeps_voice_id_field():
     assert voice["default"] == "speech:xxxx:xxxx:xxxxxx"
     assert voice["name"] and voice["hint"]
     assert voice["locales"]["en"]["name"] and voice["locales"]["en"]["hint"]
+
+
+def test_streaming_control_is_a_localized_model_switch():
+    for provider in ("aliyun_bailian", "openai", "siliconflow_cn", "gptsovits"):
+        field = _tts_fields(provider)["streaming"]
+        assert field["type"] == "switch"
+        assert field["default"] is True
+        locale = "zh" if provider == "openai" else "en"
+        assert field["locales"][locale]["name"]
+        assert field["locales"][locale]["hint"]
