@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 from contextlib import aclosing, asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -10,9 +11,27 @@ import websockets
 
 from core.provider import ModelInfo, ModelType, ProviderAPIError
 from core.provider.src.aliyun_bailian import model_clients
-from core.provider.src.aliyun_bailian.model_clients import BailianCosyVoiceTTSClient
+from core.provider.src.aliyun_bailian.model_clients import (
+    BailianCosyVoiceTTSClient,
+    resolve_region,
+)
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.mark.parametrize(
+    ("saved_region", "expected"),
+    [
+        (None, "beijing"),
+        ("", "beijing"),
+        ("   ", "beijing"),
+        (" Singapore ", "singapore"),
+    ],
+)
+async def test_resolve_region_normalizes_blank_and_padded_values(
+    saved_region, expected
+):
+    assert resolve_region({"region": saved_region}) == expected
 
 
 @pytest_asyncio.fixture
@@ -308,6 +327,22 @@ async def test_cancel_or_timeout_waiting_for_slot_never_connects(
                 await asyncio.wait_for(task, 2)
             assert lock.locked()
         connect.assert_not_called()
+
+
+async def test_timeout_is_rechecked_after_acquiring_slot(client, monkeypatch):
+    payload = client._synthesis_options("hi", "wav")
+    payload["timeout"] = 1
+    monkeypatch.setattr(
+        model_clients,
+        "time",
+        SimpleNamespace(monotonic=iter([100.0, 101.1]).__next__),
+    )
+    with (
+        patch.object(client.client, "ws_connect") as connect,
+        pytest.raises(TimeoutError, match="timed out after 1s"),
+    ):
+        await client._produce_audio(payload, lambda _: None)
+    connect.assert_not_called()
 
 
 async def test_timeout_after_partial_audio_closes_socket(client, monkeypatch):

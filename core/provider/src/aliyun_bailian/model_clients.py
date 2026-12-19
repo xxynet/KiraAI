@@ -76,7 +76,7 @@ _REGION_WS_URL_WORKSPACE = {
 
 
 def resolve_region(mp: dict) -> str:
-    return (mp.get("region") or "beijing").lower().strip()
+    return (mp.get("region") or "").lower().strip() or "beijing"
 
 
 def _workspace_id(mp: dict) -> str:
@@ -2169,6 +2169,10 @@ class BailianCosyVoiceTTSClient(StreamingTTSModelClient):
         try:
             async with _COSYVOICE_LOCK:
                 acquired = time.monotonic()
+                if acquired >= start + timeout:
+                    raise TimeoutError(
+                        f"CosyVoice synthesis timed out after {timeout}s"
+                    )
                 if client is None or client.closed:
                     raise ProviderAPIError("CosyVoice client is no longer available")
                 async with client.ws_connect(
