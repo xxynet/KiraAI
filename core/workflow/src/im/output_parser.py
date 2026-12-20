@@ -3,6 +3,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Protocol, TypeAlias
+from xml.sax.saxutils import escape
 
 from core.chat.message_elements import BaseMessageElement
 from core.chat.message_utils import KiraIMSentResult, MessageChain
@@ -90,8 +91,9 @@ class XMLParsedOutput:
         try:
             if not len(self._root) and not self._root.text:
                 return ""
-            xml = ET.tostring(self._root, encoding="unicode")
-            return xml.removeprefix("<root>").removesuffix("</root>")
+            parts = [escape(self._root.text or "")]
+            parts.extend(ET.tostring(child, encoding="unicode") for child in self._root)
+            return "".join(parts)
         except Exception:
             logger.exception("Error serializing XML output")
             return self._raw_text

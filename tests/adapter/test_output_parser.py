@@ -85,6 +85,18 @@ async def test_deprecated_delivery_entry_points(tags):
         assert MessageDeliveryService.add_message_ids("<broken", []) == "<broken"
 
 
+def test_serialize_namespaces_and_mixed_text(tags):
+    parsed = XMLOutputParser().parse(
+        'A &amp; B<msg><x:tag xmlns:x="urn:u" /></msg> between <msg /> after', tags
+    )
+    root = ET.fromstring(f"<root>{parsed.serialize()}</root>")
+    assert root.text == "A & B"
+    first, second = root
+    assert first[0].tag == "{urn:u}tag"
+    assert first.tail == " between "
+    assert second.tail == " after"
+
+
 def test_malformed_xml_fails_before_tag_execution(tags):
     with pytest.raises(ET.ParseError):
         XMLOutputParser().parse("<msg><text>test</text></msg><broken", tags)
