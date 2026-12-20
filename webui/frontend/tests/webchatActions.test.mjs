@@ -44,7 +44,7 @@ function setup(code = compiled, props = { message, disabled: false }, api = {}) 
       if (id === '@/composables/useNotification') return { notify: (...args) => notifications.push(args) }
       if (id === './messageText' || id === '@/components/webchat/messageText') return textExports
       if (id === '@/api/webchat') return api
-      if (id === '@element-plus/icons-vue' || id.endsWith('.vue')) return {}
+      if (id === '@/components/icons' || id === '@element-plus/icons-vue' || id.endsWith('.vue')) return {}
       throw new Error(`Unexpected dependency: ${id}`)
     },
   }
@@ -289,4 +289,101 @@ test('registered resize listener closes menu without testing Window containment'
   state.opened.value = true
   documentListeners.get('scroll')({ type: 'scroll', target: outside })
   assert.equal(state.opened.value, false)
+})
+
+test('media menus download the selected attachment and omit copy for voice and files', async () => {
+  const clicks = []
+  const target = (type, href = type) => ({
+    closest: selector => selector === '[data-chat-media]' ? {
+      getAttribute: name => name === 'data-chat-media' ? type : null,
+      querySelector: query => {
+        if (query === 'a[download][href]') return { href, click: () => clicks.push(href) }
+        if (query === 'img' && ['image', 'sticker'].includes(type)) return {}
+        return null
+      },
+    } : null,
+  })
+  const chain = [{ type: 'record' }, { type: 'file' }, { type: 'image' }, { type: 'image' }, { type: 'sticker' }, ...message.chain]
+  const { state, fire } = setup(compiled, { message: { ...message, chain }, disabled: false })
+  await state.open(0, 0, target('record'))
+  assert.equal(state.canCopy.value, false)
+  state.downloadMedia()
+  assert.deepEqual(clicks, ['record'])
+  assert.equal(state.opened.value, false)
+  state.onPointerDown({ pointerType: 'touch', isPrimary: true, clientX: 1, clientY: 1, target: target('file') })
+  fire()
+  assert.equal(state.canCopy.value, false)
+  state.downloadMedia()
+  assert.deepEqual(clicks, ['record', 'file'])
+  const first = target('image', 'blob:first')
+  const second = target('image', 'blob:second')
+  for (const image of [second, first, target('sticker')]) {
+    await state.open(0, 0, image)
+    assert.equal(state.canCopy.value, true)
+    state.downloadMedia()
+  }
+  assert.deepEqual(clicks, ['record', 'file', 'blob:second', 'blob:first', 'sticker'])
+  await state.open(0, 0)
+  assert.equal(state.downloadLink.value, null)
+  assert.equal(state.canCopy.value, true)
+  for (const type of ['file', 'record']) {
+    const single = setup(compiled, { message: { ...message, chain: [{ type }] }, disabled: false })
+    await single.state.open(0, 0)
+    assert.equal(single.state.canCopy.value, false)
+  }
+})
+
+test('copy writes image pixels for photos and stickers without falling back to text', async () => {
+  for (const type of ['image', 'sticker']) {
+    const { state, context, copied, notifications } = setup(compiled, { message: { chain: [{ type }] }, disabled: false })
+    const image = { decode: async () => {}, naturalWidth: 600, naturalHeight: 400 }
+    const png = new Blob(['pixels'], { type: 'image/png' })
+    const canvas = {
+      getContext: () => ({ drawImage: source => assert.equal(source, image) }),
+      toBlob: (done, mime) => { assert.equal(mime, 'image/png'); done(png) },
+    }
+    context.document.createElement = () => canvas
+    context.ClipboardItem = class { constructor(data) { this.data = data } }
+    let result
+    context.navigator.clipboard.write = async ([item]) => { result = await item.data['image/png'] }
+    await state.open(0, 0, { closest: () => ({
+      getAttribute: () => type, querySelector: selector => selector === 'img' ? image : null,
+    }) })
+    await state.copy()
+    assert.equal(result, png)
+    assert.deepEqual([canvas.width, canvas.height], [600, 400])
+    context.navigator.clipboard = undefined
+    await state.copy()
+    assert.equal(notifications.at(-1)[0], 'webchat.copy_failed')
+    assert.deepEqual(copied, [])
+  }
+})
+
+test('file labels preserve long extensions independently of the icon abbreviation', () => {
+  const file = compile('../src/components/webchat/ChatFile.vue')
+  for (const [name, suffix] of [['very-long-project-configuration.properties', '.properties'], ['archive.tar.gz', '.gz'], ['.env', '']]) {
+    assert.equal(setup(file, { name }).state.extension.value, suffix)
+  }
+})
+
+test('late finite duration enables seeking and subsequent updates do not decode again', () => {
+  const voice = compile('../src/components/webchat/ChatVoice.vue')
+  let reads = 0
+  const blob = { size: 8, arrayBuffer: async () => { reads++; return new ArrayBuffer(8) } }
+  const { state, context } = setup(voice, { blob })
+  context.window.OfflineAudioContext = context.OfflineAudioContext = class {
+    async decodeAudioData() { return { getChannelData: () => new Float32Array(40) } }
+  }
+  state.audio.value = { duration: Infinity }
+  state.syncDuration()
+  assert.equal(state.duration.value, 0)
+  assert.equal(reads, 0)
+  for (const seconds of [9, 9, 12]) {
+    state.audio.value.duration = seconds
+    state.syncDuration()
+    assert.equal(state.duration.value, seconds)
+  }
+  state.seek({ target: { valueAsNumber: 10 } })
+  assert.equal(state.audio.value.currentTime, 10)
+  assert.equal(reads, 1)
 })
