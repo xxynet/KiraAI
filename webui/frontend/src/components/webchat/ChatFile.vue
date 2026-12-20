@@ -8,7 +8,7 @@
     </svg>
     <div class="min-w-0 flex-1">
       <div class="flex text-sm font-medium text-theme-strong">
-        <span class="truncate">{{ name.slice(0, name.length - extension.length) }}</span><span class="shrink-0">{{ extension }}</span>
+        <span class="truncate">{{ name.slice(0, name.length - extension.length) }}</span><span class="max-w-full shrink-0 truncate">{{ extension }}</span>
       </div>
       <p v-if="size" class="text-xs text-theme-subtle">{{ size }}</p>
     </div>
@@ -21,7 +21,7 @@ import { computed } from 'vue'
 import { IconDownload } from '@/components/icons'
 
 const props = defineProps<{ name: string; size: string; url: string; downloadName: string }>()
-const extension = computed(() => props.name.match(/.([.][a-z0-9]{1,8})$/i)?.[1] ?? '')
+const extension = computed(() => props.name.match(/.([.][a-z0-9]+)$/i)?.[1] ?? '')
 const color = computed(() => {
   const ext = extension.value.toLowerCase()
   if (ext === '.pdf') return 'text-red-500'

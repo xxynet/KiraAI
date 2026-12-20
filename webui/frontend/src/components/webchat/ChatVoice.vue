@@ -1,6 +1,6 @@
 <template>
   <div class="chat-media-link flex h-10 max-w-full items-center gap-2" :style="{ width: Math.min(254, 140 + duration * 3) + 'px' }">
-    <audio ref="audio" :src="url" preload="metadata" @loadedmetadata="loadWaveform"
+    <audio ref="audio" :src="url" preload="metadata" @loadedmetadata="syncDuration" @durationchange="syncDuration"
       @timeupdate="updateTime" @play="start" @pause="playing = false" @ended="position = 0" @error="emit('error')" />
     <button type="button" class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-current hover:opacity-85"
       :aria-label="$t(playing ? 'sessions.history.pause_voice' : 'sessions.history.play_voice')" @click="toggle">
@@ -73,10 +73,15 @@ function seek(event: Event) {
   position.value = audio.value.currentTime = (event.target as HTMLInputElement).valueAsNumber
 }
 
-async function loadWaveform() {
+function syncDuration() {
   const seconds = audio.value?.duration
-  if (!seconds || !Number.isFinite(seconds)) return
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return
+  const firstDuration = duration.value === 0
   duration.value = seconds
+  if (firstDuration) void loadWaveform(seconds)
+}
+
+async function loadWaveform(seconds: number) {
   // Bound decoding costs when opening long conversations.
   if (seconds > 120 || props.blob.size > 8 * 1024 * 1024 || !window.OfflineAudioContext) return
   try {
