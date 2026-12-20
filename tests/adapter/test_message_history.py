@@ -332,8 +332,8 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
     async def execute_tools(self, response, tool_set, *, config=None, **kwargs):
         response.tool_results = [{"role": "tool", "tool_call_id": "call-1", "content": "result"}]
 
-    async def parse(text, tag_set):
-        return [MessageChain([Text(value)]) for value in (["one", "two"] if "one" in text else ["three"])]
+    text_tag = SimpleNamespace(name="text", parent="msg", description="text", handle=AsyncMock(side_effect=Text))
+    monkeypatch.setattr("core.tag.tag_registry.get_all", lambda: [text_tag])
 
     instance.im_workflow.ctx.session_manager = history.session_manager
     instance.im_workflow.ctx.config = SimpleNamespace(get_config=lambda key, default=None: {"bot_config.agent.max_tool_loop": 2, "bot_config.bot.min_message_delay": 0, "bot_config.bot.max_message_delay": 0}.get(key, default))
@@ -346,7 +346,6 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
     instance.im_workflow.ctx.db = SimpleNamespace(add_telemetry_llm_usage=AsyncMock())
     instance.message_delivery.session_locks = {}
     instance.message_delivery.kira_config = instance.im_workflow.ctx.config
-    instance.message_delivery.parse_xml = parse
     event = KiraMessageBatchEvent(
         supported_elements=["text"], timestamp=1,
         adapter=AdapterInfo(True, "test", "adapter", "test"),

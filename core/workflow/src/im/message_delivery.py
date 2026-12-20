@@ -5,12 +5,15 @@ import xml.etree.ElementTree as ET
 from asyncio import Lock
 from typing import TYPE_CHECKING
 
+from deprecated import deprecated
+
 from core.adapter.capabilities import IMCapability
 from core.agent.message import OpenAIMessage
-from core.chat.message_elements import BaseMessageElement
 from core.chat.message_utils import KiraIMSentResult, MessageChain
 from core.chat.session import User
 from core.logging_manager import get_logger
+
+from .output_parser import XMLOutputParser
 
 if TYPE_CHECKING:
     from core.adapter import AdapterManager
@@ -23,7 +26,7 @@ logger = get_logger("message", "cyan")
 
 
 class MessageDeliveryService:
-    """Own message sending, delivery history, XML handling, and session send locks."""
+    """Own message sending, delivery history, and session send locks."""
 
     def __init__(
         self,
@@ -153,59 +156,23 @@ class MessageDeliveryService:
         return result
 
     @staticmethod
+    @deprecated("Use XMLOutputParser.parse() followed by await parsed.prepare()")
     async def parse_xml(
         xml_data, tag_set: TagSet
     ) -> list[MessageChain | RootTagAction]:
-        """Parse xml into an ordered list of MessageChain and RootTagAction."""
-        from core.tag import RootTagAction
-
-        root = ET.fromstring(f"<root>{xml_data}</root>")
-        actions: list[MessageChain | RootTagAction] = []
-
-        for element in root:
-            if element.tag == "msg":
-                message_elements = []
-                for child in element:
-                    tag = child.tag
-                    value = child.text.strip() if child.text else ""
-                    attrs = child.attrib
-
-                    if tag in tag_set:
-                        tag_inst = tag_set.get(name=tag)
-                        tag_res = await tag_inst.handle(value, **attrs)
-
-                        if isinstance(tag_res, BaseMessageElement):
-                            message_elements.append(tag_res)
-                        elif isinstance(tag_res, list):
-                            message_elements.extend(tag_res)
-
-                if message_elements:
-                    actions.append(MessageChain(message_elements))
-            elif element.tag in tag_set:
-                root_tag = tag_set.get(name=element.tag)
-                if root_tag and root_tag.parent is None:
-                    value = element.text.strip() if element.text else ""
-                    actions.append(
-                        RootTagAction(tag=root_tag, value=value, attrs=element.attrib)
-                    )
-
-        return actions
+        parsed = XMLOutputParser().parse(xml_data, tag_set)
+        await parsed.prepare()
+        return parsed.actions
 
     @staticmethod
+    @deprecated("Use ParsedOutput.attach_message_id() and serialize()")
     def add_message_ids(xml_data: str, message_results: list[KiraIMSentResult]) -> str:
-        """为XML响应添加消息ID"""
+        """Legacy callers only have positional receipts, without prepared chains."""
         try:
             root = ET.fromstring(f"<root>{xml_data}</root>")
-
-            for i, msg in enumerate(root.findall("msg")):
-                if i < len(message_results):
-                    message_id = message_results[i].message_id
-                    if not message_id:
-                        message_id = ""
-                    msg.set("message_id", message_id)
-
-            return ET.tostring(root, encoding="unicode", method="xml")[6:-7]
-
-        except Exception as e:
-            logger.error(f"Error adding message IDs: {e!s}")
+            for node, result in zip(root.findall("msg"), message_results, strict=False):
+                node.set("message_id", result.message_id or "")
+            return ET.tostring(root, encoding="unicode")[6:-7]
+        except Exception:
+            logger.exception("Error adding message IDs")
             return xml_data

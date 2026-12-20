@@ -68,7 +68,9 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                     delivery = services.message_delivery
 
                     try:
-                        actions = await delivery.parse_xml(text.strip(), tag_set)
+                        parsed = services.output_parser.parse(text, tag_set)
+                        await parsed.prepare()
+                        actions = parsed.actions
                         parse_handlers = event_handler_reg.get_handlers(
                             event_type=EventType.AFTER_XML_PARSE
                         )
@@ -81,6 +83,7 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                                 return False
                     except Exception as e:
                         logger.exception("Error parsing message: %s", e)
+                        parsed = None
                         actions = []
 
                     for action in actions:
@@ -118,6 +121,7 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                                     )
                                     stop_delivery = True
                                     break
+                            parsed.attach_message_id(action, result)
                             if stop_delivery:
                                 break
                             await asyncio.sleep(
@@ -136,9 +140,8 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                                     action.value,
                                     e,
                                 )
-                    raw_output = services.message_delivery.add_message_ids(
-                        text, message_results
-                    )
+                    if parsed is not None:
+                        raw_output = parsed.serialize()
                     logger.info(f"LLM -> {sid}: {raw_output}")
             step_result = KiraStepResult(
                 message_results=message_results, raw_output=raw_output
