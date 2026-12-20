@@ -13,6 +13,8 @@ from core.chat.message_utils import (
 from core.provider import LLMModelClient, LLMRequest
 from core.tag import TagSet
 
+from .output_parser import OutputParser, XMLOutputParser
+
 if TYPE_CHECKING:
     from core.agent.func_tool_manager import FuncToolManager
     from core.agent.mcp_mgr import MCPManager
@@ -54,6 +56,7 @@ class IMWorkflowContext:
     event_bus: EventBus
     message_history: MessageHistoryService | None = None
     main_agent_runs: MainAgentRuns = field(default_factory=MainAgentRuns)
+    output_parser: OutputParser = field(default_factory=XMLOutputParser)
 
 
 @dataclass(slots=True)
