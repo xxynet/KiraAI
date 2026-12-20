@@ -290,3 +290,63 @@ test('registered resize listener closes menu without testing Window containment'
   documentListeners.get('scroll')({ type: 'scroll', target: outside })
   assert.equal(state.opened.value, false)
 })
+
+test('media menus download the selected attachment and omit copy for voice and files', async () => {
+  let clicks = 0
+  const target = type => ({ closest: () => ({
+    getAttribute: () => type,
+    querySelector: () => ({ click: () => clicks++ }),
+  }) })
+  const chain = [{ type: 'record' }, { type: 'file' }, ...message.chain]
+  const { state, fire } = setup(compiled, { message: { ...message, chain }, disabled: false })
+  await state.open(0, 0, target('record'))
+  assert.equal(state.canCopy.value, false)
+  state.downloadMedia()
+  assert.equal(clicks, 1)
+  assert.equal(state.opened.value, false)
+  state.onPointerDown({ pointerType: 'touch', isPrimary: true, clientX: 1, clientY: 1, target: target('file') })
+  fire()
+  assert.equal(state.canCopy.value, false)
+  state.downloadMedia()
+  assert.equal(clicks, 2)
+  for (const type of ['image', 'sticker']) {
+    await state.open(0, 0, target(type))
+    assert.equal(state.canCopy.value, true)
+    state.downloadMedia()
+  }
+  assert.equal(clicks, 4)
+  await state.open(0, 0)
+  assert.equal(state.downloadLink.value, null)
+  assert.equal(state.canCopy.value, true)
+  for (const type of ['file', 'record']) {
+    const single = setup(compiled, { message: { ...message, chain: [{ type }] }, disabled: false })
+    await single.state.open(0, 0)
+    assert.equal(single.state.canCopy.value, false)
+  }
+})
+
+test('copy writes image pixels for photos and stickers without falling back to text', async () => {
+  for (const type of ['image', 'sticker']) {
+    const { state, context, copied, notifications } = setup(compiled, { message: { chain: [{ type }] }, disabled: false })
+    const image = { decode: async () => {}, naturalWidth: 600, naturalHeight: 400 }
+    const png = new Blob(['pixels'], { type: 'image/png' })
+    const canvas = {
+      getContext: () => ({ drawImage: source => assert.equal(source, image) }),
+      toBlob: (done, mime) => { assert.equal(mime, 'image/png'); done(png) },
+    }
+    context.document.createElement = () => canvas
+    context.ClipboardItem = class { constructor(data) { this.data = data } }
+    let result
+    context.navigator.clipboard.write = async ([item]) => { result = await item.data['image/png'] }
+    await state.open(0, 0, { closest: () => ({
+      getAttribute: () => type, querySelector: selector => selector === 'img' ? image : null,
+    }) })
+    await state.copy()
+    assert.equal(result, png)
+    assert.deepEqual([canvas.width, canvas.height], [600, 400])
+    context.navigator.clipboard = undefined
+    await state.copy()
+    assert.equal(notifications.at(-1)[0], 'webchat.copy_failed')
+    assert.deepEqual(copied, [])
+  }
+})
