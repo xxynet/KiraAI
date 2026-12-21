@@ -54,16 +54,18 @@ class SessionManager:
             limit=limit,
             offset=offset,
         )
-        return [
-            Session.from_record(row)
-            for row in rows
-            if len(row["session_key"].split(":", 2)) == 3
-        ]
+        sessions = []
+        for row in rows:
+            try:
+                sessions.append(Session.from_record(row))
+            except ValueError:
+                logger.exception("Invalid stored session key %r", row["session_key"])
+        return sessions
 
     @overload
     async def get_session(
         self,
-        session: str,
+        session: Session | str,
         *,
         ensure_session: Literal[True],
         include_content: bool = True,
@@ -72,7 +74,7 @@ class SessionManager:
     @overload
     async def get_session(
         self,
-        session: str,
+        session: Session | str,
         *,
         ensure_session: Literal[False] = False,
         include_content: bool = True,
@@ -81,7 +83,7 @@ class SessionManager:
     @overload
     async def get_session(
         self,
-        session: str,
+        session: Session | str,
         *,
         ensure_session: bool,
         include_content: bool = True,
@@ -89,15 +91,15 @@ class SessionManager:
 
     async def get_session(
         self,
-        session: str,
+        session: Session | str,
         *,
         ensure_session: bool = False,
         include_content: bool = True,
     ) -> Session | None:
         """Query a snapshot, optionally creating a missing session under the write lock."""
+        session = str(session)
         if ensure_session:
-            if len(session.split(":", 2)) != 3:
-                raise ValueError("Invalid session routing key")
+            Session.from_sid(session)
             async with self._write_lock:
                 row = await self.db.get_chat_session(
                     session, include_content=include_content
@@ -148,11 +150,9 @@ class SessionManager:
             if not isinstance(record.data, dict):
                 raise ValueError("Session data must be an object")
             return record
-        parts = target.split(":", maxsplit=2)
-        if len(parts) != 3 or any(not part for part in parts):
-            raise ValueError("Invalid session routing key")
+        fallback = Session.from_sid(target)
         record = await self.get_session(target, include_content=include_content)
-        return record if record is not None else Session(*parts)
+        return record if record is not None else fallback
 
     async def create_subagent_session(
         self,
@@ -180,12 +180,12 @@ class SessionManager:
         return Session.from_record(record)
 
     async def get_session_message_counts(
-        self, session: str | None = None
+        self, session: Session | str | None = None
     ) -> dict[str, int]:
         """Return chunk counts for one routing SID, or all sessions when omitted."""
         if session is None:
             return await self.db.get_chat_session_message_counts()
-        return await self.db.get_chat_session_message_counts(session)
+        return await self.db.get_chat_session_message_counts(str(session))
 
     async def _session_data(self, session: str) -> dict:
         row = await self.db.get_chat_session(session)
@@ -232,7 +232,7 @@ class SessionManager:
 
     async def update_session(
         self,
-        session: str,
+        session: Session | str,
         *,
         title=_FIELD_UNSET,
         description=_FIELD_UNSET,
@@ -242,6 +242,7 @@ class SessionManager:
         llm_model=_FIELD_UNSET,
     ) -> None:
         """Update supplied fields and apply session overrides in one write."""
+        session = str(session)
         changes = {
             name: value
             for name, value in (
@@ -326,8 +327,9 @@ class SessionManager:
         return merged
 
     async def get_effective_capabilities(
-        self, session: str, global_capabilities: dict
+        self, session: Session | str, global_capabilities: dict
     ) -> dict:
+        session = str(session)
         global_config = (
             copy.deepcopy(global_capabilities)
             if isinstance(global_capabilities, dict)
@@ -341,13 +343,13 @@ class SessionManager:
         return self._merge_capabilities(global_config, overrides)
 
     async def update_session_capabilities(
-        self, session: str, capabilities: dict | None
+        self, session: Session | str, capabilities: dict | None
     ):
         await self.update_session(session, capabilities=capabilities)
 
     async def update_memory(
         self,
-        session: str,
+        session: Session | str,
         new_chunk,
         *,
         metadata: dict | None = None,
@@ -356,6 +358,8 @@ class SessionManager:
     ) -> bool:
         """Append a memory chunk, optionally applying the configured retention limit."""
         from core.agent.message import OpenAIMessage
+
+        session = str(session)
 
         new_chunk = normalize_memory(
             [
@@ -433,8 +437,9 @@ class SessionManager:
                 "Unable to publish session lifecycle event outside a running event loop"
             )
 
-    async def delete_session(self, session: str) -> None:
+    async def delete_session(self, session: Session | str) -> None:
         """Delete context and notify archive/media subscribers after committing."""
+        session = str(session)
         async with self._write_lock:
             row = await self.db.get_chat_session(session)
             old_memory = (

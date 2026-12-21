@@ -65,6 +65,7 @@ async def test_colon_and_underscore_sessions_have_separate_workspaces(workspace_
     colon_event = SimpleNamespace(sid=colon_sid)
     underscore_event = SimpleNamespace(sid=underscore_sid)
     colon_root = workspace.get_workspace_root(colon_sid)
+    assert workspace.get_workspace_root(Session.from_sid(colon_sid)) == colon_root
     underscore_root = workspace.get_workspace_root(underscore_sid)
     assert colon_root.name == "test_dm_a%3Ab"
     assert underscore_root.name == "test_dm_a%5Fb"

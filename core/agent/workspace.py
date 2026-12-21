@@ -3,10 +3,11 @@
 import re
 from pathlib import Path
 
+from core.chat.session import Session
 from core.utils.path_utils import get_data_path
 
 
-def get_workspace_root(sid: str, *, data_root: Path | None = None) -> Path:
+def get_workspace_root(sid: Session | str, *, data_root: Path | None = None) -> Path:
     """Return a stable workspace derived from the complete permission session ID."""
     if not sid:
         raise ValueError("A session ID is required to resolve a workspace")
@@ -19,7 +20,7 @@ def get_workspace_root(sid: str, *, data_root: Path | None = None) -> Path:
             ),
             part,
         )
-        for part in sid.split(":", 2)
+        for part in str(sid).split(":", 2)
     )
     root = data_root if data_root is not None else get_data_path()
     # Keep the root lexical so containment checks detect redirected session roots.
@@ -27,7 +28,7 @@ def get_workspace_root(sid: str, *, data_root: Path | None = None) -> Path:
 
 
 def resolve_workspace_path(
-    sid: str, path: str, *, data_root: Path | None = None
+    sid: Session | str, path: str, *, data_root: Path | None = None
 ) -> Path:
     """Resolve relative paths in the workspace, preserving explicit data paths."""
     root = data_root if data_root is not None else get_data_path()
@@ -41,7 +42,7 @@ def resolve_workspace_path(
     )
 
 
-def build_workspace_prompt(sid: str) -> str:
+def build_workspace_prompt(sid: Session | str) -> str:
     """Describe the shared path conventions for main agents and subagents."""
     return (
         f"Current workspace: data/workspaces/{get_workspace_root(sid).name}\n"

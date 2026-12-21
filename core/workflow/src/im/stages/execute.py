@@ -86,20 +86,19 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                         parsed = None
                         actions = []
 
+                    history = services.message_history
+                    llm_message_id = None
                     for action in actions:
                         if isinstance(action, MessageChain):
                             if not action.is_empty():
-                                session = (
-                                    await services.session_manager.resolve_session(
-                                        event.sid
-                                    )
+                                # Hooks can redirect a reply to a different session.
+                                target = (
+                                    session if event.sid == session.sid else event.sid
                                 )
                                 result = (
                                     await services.message_router.send_message_chain(
-                                        session,
+                                        target,
                                         action,
-                                        memory_message=memory_message,
-                                        bot=event.bot,
                                     )
                                 )
                                 if not result.ok and result.err:
@@ -109,6 +108,26 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                                     ok=False, err="Blank message list detected"
                                 )
                             message_results.append(result)
+                            if (
+                                history is not None
+                                and result.history_id
+                                and memory_message is not None
+                            ):
+                                try:
+                                    if llm_message_id is None:
+                                        stored = memory_message.to_memory_dict()
+                                        llm_message_id = stored["_extra"][
+                                            "llm_message_id"
+                                        ]
+                                    await history.link_outgoing(
+                                        sid, llm_message_id, result.history_id
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "Unable to link outgoing message %s in session %s",
+                                        result.history_id,
+                                        sid,
+                                    )
                             stop_delivery = False
                             sent_handlers = event_handler_reg.get_handlers(
                                 event_type=EventType.ON_MESSAGE_SENT

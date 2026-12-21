@@ -8,11 +8,10 @@ from .message_utils import (
     KiraMessageEvent,
     MessageChain,
 )
-from .session import Session, User
+from .session import Session
 
 if TYPE_CHECKING:
     from core.adapter import AdapterManager
-    from core.agent.message import OpenAIMessage
     from core.workflow import IMWorkflow
     from core.workflow.src.im.message_delivery import MessageDeliveryService
 
@@ -52,14 +51,6 @@ class IMMessageRoute:
         self,
         session: Session,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult:
         """Keep outgoing archival, bot identity, and adapter results unchanged."""
-        return await self.delivery.send_message_chain(
-            session.sid,
-            chain,
-            memory_message=memory_message,
-            bot=bot,
-        )
+        return await self.delivery.send_message_chain(session, chain)

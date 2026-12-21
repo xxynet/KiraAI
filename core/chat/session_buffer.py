@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from core.chat.message_utils import KiraMessageEvent
+from core.chat.session import Session
 
 
 class SessionBuffer:
@@ -65,14 +66,15 @@ class SessionBufferManager:
         self.buffers: dict[str, SessionBuffer] = {}
         self.max_count = max_count
 
-    def get_buffer(self, session: str) -> SessionBuffer:
+    def get_buffer(self, session: Session | str) -> SessionBuffer:
+        session = str(session)
         if session not in self.buffers:
             self.buffers[session] = SessionBuffer(self.max_count)
         return self.buffers[session]
 
     async def flush_messages(
         self,
-        sid: str,
+        sid: Session | str,
         extra_event: KiraMessageEvent | None = None,
         filter_fn: Callable[[KiraMessageEvent], bool] | None = None,
     ) -> list[KiraMessageEvent]:

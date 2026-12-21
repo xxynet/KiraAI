@@ -30,6 +30,11 @@ class WeixinOCIMCapability(IMCapability["WeixinOCAdapter"]):
 
     _SUPPORTED_ELEMENTS = ["text", "img", "video", "file", "record"]
 
+    @property
+    def bot(self) -> User | None:
+        uid = self.adapter.account_id
+        return User(uid) if uid else None
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements)
 
@@ -351,7 +356,7 @@ class WeixinOCIMCapability(IMCapability["WeixinOCAdapter"]):
                 sender=User(user_id=from_user_id, nickname=from_user_id),
                 is_mentioned=True,
                 self_id=self.adapter.account_id or "",
-                bot=User(self.adapter.account_id or ""),
+                bot=self.bot,
                 chain=MessageChain(components),
                 extra=msg,
             ),

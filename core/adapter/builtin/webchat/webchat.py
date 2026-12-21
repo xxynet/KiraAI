@@ -20,6 +20,7 @@ class WebChatAdapter(BaseAdapter):
         self.config.setdefault("allow_file_tools", True)
         self.config.setdefault("allow_exec", False)
         self.store = store
+        self.peer_nickname: str | None = None
         self._stopped = asyncio.Event()
         self.register_capability(IMCapability, WebChatIMCapability(self))
         self.access.set_policy(

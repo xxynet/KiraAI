@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING
 from deprecated import deprecated
 
 from core.adapter.capabilities import IMCapability
-from core.agent.message import OpenAIMessage
 from core.chat.message_utils import KiraIMSentResult, MessageChain
-from core.chat.session import User
+from core.chat.session import Session
 from core.logging_manager import get_logger
 
 from .output_parser import XMLOutputParser
@@ -57,36 +56,27 @@ class MessageDeliveryService:
     def max_message_delay(self) -> float:
         return self._read_delay("bot_config.bot.max_message_delay", 1.5)
 
-    def get_session_lock(self, sid: str) -> Lock:
+    def get_session_lock(self, sid: Session | str) -> Lock:
         """get session lock to avoid sending message simultaneously"""
+        sid = str(sid)
         if sid not in self.session_locks:
             self.session_locks[sid] = asyncio.Lock()
         return self.session_locks[sid]
 
     async def send_message_chain(
         self,
-        session: str,
+        session: Session | str,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult:
-        """
-        Send a MessageChain to target.
-
-        :param session: adapter_name:dm|gm:session_id
-        :param chain: MessageChain instance
-        :return: KiraIMSentResult instance
-        """
-        parts = session.split(":", maxsplit=2)
-        if len(parts) != 3 or any(not part for part in parts):
-            raise ValueError("invalid target, must follow <adapter>:<dm|gm>:<id>")
-
-        adapter_name, chat_type, pid = parts
-        adapter = self.adapter_mgr.get_adapter(adapter_name)
+        """Deliver to an IM session. Routing SIDs are accepted for direct callers."""
+        if isinstance(session, str):
+            session = Session.from_sid(session)
+        if not session.adapter_name or not session.peer_id:
+            raise ValueError("Invalid session routing key")
+        adapter = self.adapter_mgr.get_adapter(session.adapter_name)
         if adapter is None:
-            raise ValueError(f"Adapter '{adapter_name}' is not available")
-        if chat_type not in {"dm", "gm"}:
+            raise ValueError(f"Adapter '{session.adapter_name}' is not available")
+        if session.session_type not in {"dm", "gm"}:
             raise ValueError("chat_type must be 'dm' or 'gm'")
         target = adapter.get_capability(IMCapability)
 
@@ -94,6 +84,7 @@ class MessageDeliveryService:
         record_id = None
         if history is not None and chain:
             try:
+                bot = target.bot
                 bot_id = bot.user_id if bot is not None else None
                 sender_name = bot.nickname if bot is not None else None
                 if not isinstance(sender_name, str) or not sender_name.strip():
@@ -109,17 +100,11 @@ class MessageDeliveryService:
                                 "Unable to resolve persona name (%s)",
                                 type(exc).__name__,
                             )
-                llm_message_id = None
-                if memory_message is not None:
-                    llm_message_id = memory_message.to_memory_dict()["_extra"][
-                        "llm_message_id"
-                    ]
                 record_id = await history.record_outgoing(
-                    session,
+                    session.sid,
                     chain,
                     platform=adapter.info.platform,
                     self_id=str(bot_id) if bot_id is not None else None,
-                    llm_message_id=llm_message_id,
                     sender_name=sender_name,
                 )
             except Exception as exc:
@@ -142,10 +127,10 @@ class MessageDeliveryService:
                     )
 
         try:
-            if chat_type == "dm":
-                result = await target.send_direct_message(pid, chain)
+            if session.session_type == "dm":
+                result = await target.send_direct_message(session.peer_id, chain)
             else:
-                result = await target.send_group_message(pid, chain)
+                result = await target.send_group_message(session.peer_id, chain)
         except BaseException as exc:
             await finish("unknown", error_type=type(exc).__name__)
             raise

@@ -72,6 +72,7 @@ def processor(monkeypatch):
         message_history=SimpleNamespace(
             record_incoming_safely=AsyncMock(side_effect=lambda msg, *_: msg.message_id),
             link_incoming_messages=AsyncMock(),
+            link_outgoing=AsyncMock(),
         ),
     )
     text_tag = SimpleNamespace(name="text", parent="msg", description="text", handle=AsyncMock(side_effect=Text))
@@ -559,8 +560,8 @@ async def test_automatic_im_reply_uses_the_session_route_and_keeps_result_hooks(
     assert target is session
     assert target.content[0][0]["content"] == "previous instruction"
     assert chain[0].text == "reply"
-    assert route.send_message_chain.await_args.kwargs["memory_message"] is not None
-    assert route.send_message_chain.await_args.kwargs["bot"].user_id == "bot"
+    assert "memory_message" not in route.send_message_chain.await_args.kwargs
+    assert not route.send_message_chain.await_args.kwargs
     services.message_delivery.send_message_chain.assert_not_awaited()
     sent.assert_awaited_once()
     assert sent.await_args.args[2] is receipt
@@ -759,7 +760,7 @@ async def test_execution_continues_after_invalid_runtime_delay_update(processor,
 
 
 @pytest.mark.anyio
-async def test_execution_passes_history_provenance(processor):
+async def test_execution_omits_bot_and_skips_link_without_archive(processor):
     instance, _ = processor
     event = batch("channel/123")
     event.bot.nickname = "Kira"
@@ -769,11 +770,12 @@ async def test_execution_passes_history_provenance(processor):
 
     await instance.im_workflow.handle_batch_event(event)
 
-    memory = instance.im_workflow.ctx.session_manager.update_memory.call_args.args[1]
-    instance.message_delivery.send_message_chain.assert_awaited_once_with(
-        event.sid, chain, memory_message=memory[-1], bot=event.bot,
-    )
-    assert instance.message_delivery.send_message_chain.await_args.kwargs["memory_message"] is memory[-1]
+    sent = instance.message_delivery.send_message_chain
+    sent.assert_awaited_once()
+    session = sent.await_args.args[0]
+    assert isinstance(session, Session) and session.sid == event.sid
+    sent.assert_awaited_once_with(session, chain)
+    instance.im_workflow.ctx.message_history.link_outgoing.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -784,7 +786,12 @@ async def test_message_sent_stop_skips_remaining_actions_and_preserves_results(p
     sleep = AsyncMock()
     monkeypatch.setattr("core.workflow.src.im.stages.execute.asyncio.sleep", sleep)
 
+    link = instance.im_workflow.ctx.message_history.link_outgoing
+    instance.message_delivery.send_message_chain.return_value.history_id = "first-record"
+    observed = []
+
     async def stop(event, *args):
+        observed.append(link.await_count)
         event.stop()
 
     callbacks = {EventType.ON_MESSAGE_SENT: stop, EventType.ON_FINAL_RESULT: final}
@@ -807,7 +814,31 @@ async def test_message_sent_stop_skips_remaining_actions_and_preserves_results(p
     final.assert_awaited_once()
     results = final.await_args.args[1].step_results[0].message_results
     assert [result.message_id for result in results] == ["sent-id"]
-    instance.im_workflow.ctx.session_manager.update_memory.assert_called_once()
+    assert observed == [1]
+    update = instance.im_workflow.ctx.session_manager.update_memory
+    update.assert_called_once()
+    sid, memory = update.call_args.args[:2]
+    link.assert_awaited_once_with(sid, memory[-1].extra["llm_message_id"], "first-record")
+
+
+@pytest.mark.anyio
+async def test_link_failure_does_not_retry_or_block_next_send(processor, monkeypatch):
+    instance, _ = processor
+    link = instance.im_workflow.ctx.message_history.link_outgoing
+    link.side_effect = [RuntimeError("database unavailable"), None]
+    send = instance.message_delivery.send_message_chain
+    send.side_effect = [KiraIMSentResult("p1", history_id="a"), KiraIMSentResult("p2", history_id="b")]
+    chains = [MessageChain([Text("one")]), MessageChain([Text("two")])]
+    _stub_output(instance).actions = chains
+    log = Mock()
+    monkeypatch.setattr("core.workflow.src.im.stages.execute.logger.exception", log)
+
+    await instance.im_workflow.handle_batch_event(batch())
+
+    assert [c.args[1] for c in send.await_args_list] == chains
+    assert [c.args[2] for c in link.await_args_list] == ["a", "b"]
+    assert link.await_args_list[0].args[1] == link.await_args_list[1].args[1]
+    log.assert_called_once()
 
 
 @pytest.mark.anyio

@@ -33,6 +33,7 @@ class WebChatService:
             await self._apply_profile(profile)
 
     async def _apply_profile(self, profile) -> None:
+        self.adapter.peer_nickname = profile["peer_nickname"]
         await self.sessions.update_session(
             self.adapter.SID,
             title=profile["nickname"],
