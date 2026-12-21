@@ -822,6 +822,33 @@ async def test_message_sent_stop_skips_remaining_actions_and_preserves_results(p
 
 
 @pytest.mark.anyio
+async def test_redirected_reply_links_destination_and_keeps_source_memory(processor, monkeypatch):
+    instance, _ = processor
+    services = instance.im_workflow.ctx
+    event = batch()
+    source_sid = event.sid
+    destination = Session("adapter", "dm", "other")
+    send = services.message_delivery.send_message_chain
+    send.return_value.history_id = "redirected-record"
+
+    async def redirect(event, actions):
+        event.session = destination
+
+    monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
+        [SimpleNamespace(exec_handler=redirect)] if event_type == EventType.AFTER_XML_PARSE else []
+    ))
+
+    await instance.im_workflow.handle_batch_event(event)
+
+    assert send.await_args.args[0].sid == destination.sid
+    sid, memory = services.session_manager.update_memory.await_args.args[:2]
+    assert sid == source_sid
+    services.message_history.link_outgoing.assert_awaited_once_with(
+        destination.sid, memory[-1].extra["llm_message_id"], "redirected-record"
+    )
+
+
+@pytest.mark.anyio
 async def test_link_failure_does_not_retry_or_block_next_send(processor, monkeypatch):
     instance, _ = processor
     link = instance.im_workflow.ctx.message_history.link_outgoing

@@ -90,10 +90,11 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                     llm_message_id = None
                     for action in actions:
                         if isinstance(action, MessageChain):
+                            target_sid = event.sid
                             if not action.is_empty():
                                 # Hooks can redirect a reply to a different session.
                                 target = (
-                                    session if event.sid == session.sid else event.sid
+                                    session if target_sid == session.sid else target_sid
                                 )
                                 result = (
                                     await services.message_router.send_message_chain(
@@ -120,13 +121,13 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                                             "llm_message_id"
                                         ]
                                     await history.link_outgoing(
-                                        sid, llm_message_id, result.history_id
+                                        target_sid, llm_message_id, result.history_id
                                     )
                                 except Exception:
                                     logger.exception(
                                         "Unable to link outgoing message %s in session %s",
                                         result.history_id,
-                                        sid,
+                                        target_sid,
                                     )
                             stop_delivery = False
                             sent_handlers = event_handler_reg.get_handlers(
