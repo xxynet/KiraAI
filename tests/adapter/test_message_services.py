@@ -14,7 +14,7 @@ from core.chat.message_utils import (
     KiraMessageEvent,
     MessageChain,
 )
-from core.chat.session import User
+from core.chat.session import Session, User
 from core.chat.session_buffer import SessionBufferManager
 from core.config.config_loader import KiraConfig
 from core.image_desc_cache import ImageDescCache
@@ -31,6 +31,29 @@ from tests.im_workflow_helpers import (
     make_workflow_context,
 )
 from tests.image_samples import PNG_BYTES, PNG_DATA_URL
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["dm", "gm"])
+async def test_delivery_accepts_sessions_and_legacy_sids(kind):
+    target = SimpleNamespace(
+        send_direct_message=AsyncMock(return_value=KiraIMSentResult("dm-id")),
+        send_group_message=AsyncMock(return_value=KiraIMSentResult("gm-id")),
+    )
+    adapters = Mock()
+    adapters.get_adapter.return_value.get_capability.return_value = target
+    delivery = MessageDeliveryService(Mock(), adapters, None)
+    session = Session("adapter", kind, "peer:123")
+    chain = MessageChain([Text("hello")])
+    assert delivery.get_session_lock(session) is delivery.get_session_lock(session.sid)
+    for address in (session, session.sid):
+        receipt = await delivery.send_message_chain(address, chain)
+        assert receipt.message_id == f"{kind}-id"
+    send = target.send_direct_message if kind == "dm" else target.send_group_message
+    assert [call.args for call in send.await_args_list] == [("peer:123", chain)] * 2
+    for invalid in ("adapter:dm", "adapter::user", Session("adapter", kind, "")):
+        with pytest.raises(ValueError):
+            await delivery.send_message_chain(invalid, chain)
 
 
 def test_delivery_delays_follow_config_changes():
@@ -98,7 +121,7 @@ async def test_plugin_context_exposes_services_without_processor_dependency():
 
     first, second = make_event("first"), make_event("second")
     sid = first.session.sid
-    buffer = context.get_buffer(sid)
+    buffer = context.get_buffer(first.session)
     assert buffer is context.session_buffer_mgr.get_buffer(sid)
     buffer.add(first)
     buffer.add(second)
@@ -125,13 +148,12 @@ async def test_plugin_context_exposes_services_without_processor_dependency():
     context.message_delivery.send_message_chain = AsyncMock(return_value=result)
     assert await context.send_message_chain(sid, first.message.chain) is result
     context.message_delivery.send_message_chain.assert_awaited_once_with(
-        sid, first.message.chain, memory_message=None, bot=None,
+        Session.from_sid(sid), first.message.chain,
     )
     context.message_delivery.send_message_chain.reset_mock()
-    bot = User("bot", "Kira")
-    assert await context.send_message_chain(sid, first.message.chain, bot=bot) is result
+    assert await context.send_message_chain(Session.from_sid(sid), first.message.chain) is result
     context.message_delivery.send_message_chain.assert_awaited_once_with(
-        sid, first.message.chain, memory_message=None, bot=bot,
+        Session.from_sid(sid), first.message.chain,
     )
 
 

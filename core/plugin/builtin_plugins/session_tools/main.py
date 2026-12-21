@@ -7,6 +7,7 @@ from core.adapter.capabilities import IMCapability
 from core.chat import MessageChain
 from core.chat.message_elements import Text
 from core.chat.message_utils import KiraMessageBatchEvent
+from core.chat.session import Session
 from core.plugin import BasePlugin, Priority, logger, on, register
 from core.provider import LLMRequest
 from core.utils.time_utils import format_timestamp
@@ -114,17 +115,19 @@ class SessionPlugin(BasePlugin):
             tool_name = "get_message_history"
         return self.plugin_cfg.get(f"enable_{tool_name}", True)
 
-    def _read_target(self, event: KiraMessageBatchEvent, target: str | None) -> str:
+    def _read_target(
+        self, event: KiraMessageBatchEvent, target: Session | str | None
+    ) -> str:
         """Require caller, target-session and adapter permission for cross-session reads."""
         target = event.sid if target is None else target
-        if not isinstance(target, str):
+        if not isinstance(target, (Session, str)):
             raise TypeError("target must be a session routing identifier")
-        parts = target.split(":", 2)
-        if (
-            len(parts) != 3
-            or any(not part for part in parts)
-            or parts[1] not in {"dm", "gm"}
-        ):
+        try:
+            session = Session.from_sid(target) if isinstance(target, str) else target
+        except ValueError as exc:
+            raise ValueError("target must use adapter_name:dm/gm:session_id") from exc
+        target = session.sid
+        if session.session_type not in {"dm", "gm"}:
             raise ValueError("target must use adapter_name:dm/gm:session_id")
         if target == event.sid:
             return target
@@ -161,15 +164,17 @@ class SessionPlugin(BasePlugin):
                 "Cross-session read target permission denied; configure cross_session_read for the target session"
             )
 
-        adapter = self.ctx.adapter_mgr.get_adapter(parts[0])
+        adapter = self.ctx.adapter_mgr.get_adapter(session.adapter_name)
         if adapter is None:
             raise ValueError("Target adapter is not available")
         try:
             capability = adapter.get_capability(IMCapability)
         except ValueError:
             raise ValueError("Target session is not allowed by its adapter") from None
-        permission = "im.direct.receive" if parts[1] == "dm" else "im.group.receive"
-        if not capability.is_allowed(parts[2], permission=permission):
+        permission = (
+            "im.direct.receive" if session.session_type == "dm" else "im.group.receive"
+        )
+        if not capability.is_allowed(session.peer_id, permission=permission):
             raise ValueError("Target session is not allowed by its adapter")
         return target
 
@@ -302,7 +307,8 @@ class SessionPlugin(BasePlugin):
         content = self._history_chain_text(message.to_dict()["chain"])
         if message.direction == "outgoing" and message.status != "sent":
             content = f"[发送状态:{message.status}] " + content
-        _, session_type, session_id = message.session_id.split(":", 2)
+        session = Session.from_sid(message.session_id)
+        session_type, session_id = session.session_type, session.peer_id
         if message.is_notice:
             identity = (
                 f"group_id: {session_id}, user_id: {user_id}"

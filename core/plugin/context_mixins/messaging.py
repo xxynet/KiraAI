@@ -37,11 +37,11 @@ class MessagingMixin:
     adapter_mgr: AdapterManager
     message_router: MessageRouter
 
-    def get_buffer(self, sid: str) -> SessionBuffer:
+    def get_buffer(self, sid: Session | str) -> SessionBuffer:
         buffer = self.session_buffer_mgr.get_buffer(sid)
         return buffer
 
-    async def get_session_capabilities(self, sid: str) -> dict:
+    async def get_session_capabilities(self, sid: Session | str) -> dict:
         global_capabilities = self.config.get_config("bot_config.capabilities", {})
         return await self.session_mgr.get_effective_capabilities(
             sid, global_capabilities
@@ -49,7 +49,7 @@ class MessagingMixin:
 
     async def flush_session_messages(
         self,
-        sid: str,
+        sid: Session | str,
         filter_fn: Callable[[KiraMessageEvent], bool] | None = None,
     ) -> bool:
         """Publish matching buffered events, leaving unmatched events buffered.
@@ -132,18 +132,13 @@ class MessagingMixin:
         await self.event_bus.publish(event)
 
     async def send_message_chain(
-        self, session: Session | str, chain: MessageChain, *, bot: User | None = None
+        self, session: Session | str, chain: MessageChain
     ) -> KiraIMSentResult:
         """
         Send a message chain to the specified session.
         :param session: Full Session object, stored internal ID, or routing SID.
         :param chain: MessageChain object
-        :param bot: Bot identity to include in outgoing history.
         :return: KiraIMSentResult object
         """
         target = await self.session_mgr.resolve_session(session)
-        return await self.message_router.send_message_chain(
-            target,
-            chain,
-            bot=bot,
-        )
+        return await self.message_router.send_message_chain(target, chain)

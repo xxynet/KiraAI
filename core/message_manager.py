@@ -3,7 +3,6 @@ from collections.abc import Callable
 
 from deprecated import deprecated
 
-from core.agent.message import OpenAIMessage
 from core.chat.message_router import MessageRouter
 from core.chat.message_utils import (
     KiraCommentEvent,
@@ -11,7 +10,7 @@ from core.chat.message_utils import (
     KiraMessageEvent,
     MessageChain,
 )
-from core.chat.session import Session, User
+from core.chat.session import Session
 from core.chat.session_buffer import SessionBufferManager
 from core.logging_manager import get_logger
 from core.plugin.handlers import EventType, event_handler_reg
@@ -44,19 +43,19 @@ class MessageProcessor:
     def session_buffer(self) -> SessionBufferManager:
         return self.im_workflow.ctx.message_buffer
 
-    def get_session_lock(self, sid: str) -> Lock:
+    def get_session_lock(self, sid: Session | str) -> Lock:
         return self.message_delivery.get_session_lock(sid)
 
-    def get_session_buffer_length(self, sid: str) -> int:
+    def get_session_buffer_length(self, sid: Session | str) -> int:
         return self.session_buffer.get_buffer(sid).get_length()
 
-    async def pop_session_messages(self, sid: str, count: int = 1) -> None:
+    async def pop_session_messages(self, sid: Session | str, count: int = 1) -> None:
         self.session_buffer.get_buffer(sid).pop(count)
 
     @deprecated("Use PluginContext.flush_session_messages instead")
     async def flush_session_messages(
         self,
-        sid: str,
+        sid: Session | str,
         extra_event: KiraMessageEvent | None = None,
         filter_fn: Callable[[KiraMessageEvent], bool] | None = None,
     ) -> bool:
@@ -74,17 +73,9 @@ class MessageProcessor:
         self,
         session: Session | str,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult:
         target = await self.im_workflow.ctx.session_manager.resolve_session(session)
-        return await self.message_router.send_message_chain(
-            target,
-            chain,
-            memory_message=memory_message,
-            bot=bot,
-        )
+        return await self.message_router.send_message_chain(target, chain)
 
     @deprecated(
         "Publish the event with await PluginContext.event_bus.publish(event) instead"

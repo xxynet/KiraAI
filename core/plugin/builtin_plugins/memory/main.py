@@ -844,15 +844,17 @@ class MemoryPlugin(BasePlugin):
             for item in stored["contexts"]:
                 sid = item["session_id"]
                 sessions.setdefault(sid, {"id": sid, "name": sid})
+            im_sessions = []
+            for sid, item in sessions.items():
+                try:
+                    webui.recall_session(sid)
+                except MemoryInputError:
+                    continue
+                im_sessions.append(item)
             return {
                 "personas": list(personas.values()),
                 "active_persona": active.id if active else None,
-                "sessions": [
-                    item
-                    for sid, item in sessions.items()
-                    if len(sid.split(":", 2)) == 3
-                    and sid.split(":", 2)[1] in {"dm", "gm"}
-                ],
+                "sessions": im_sessions,
             }
 
         return await self._admin(load)
@@ -860,15 +862,9 @@ class MemoryPlugin(BasePlugin):
     @register.api(method="GET", path="/memory/recall-context")
     async def api_recall_context(self, session_id: str) -> Any:
         async def load() -> dict[str, Any]:
-            parts = session_id.split(":", 2)
-            if (
-                len(session_id) > 512
-                or len(parts) != 3
-                or parts[1] not in {"dm", "gm"}
-                or not parts[0]
-                or not parts[2]
-            ):
+            if len(session_id) > 512:
                 raise MemoryInputError("invalid_recall")
+            session = webui.recall_session(session_id)
             page = await self.ctx.message_history.get_messages(
                 session_id=session_id, direction="incoming", limit=50
             )
@@ -884,11 +880,15 @@ class MemoryPlugin(BasePlugin):
                 speakers.setdefault(uid, {"id": uid, "name": uid})
             return {
                 "session_id": session_id,
-                "adapter": parts[0],
-                "group": parts[1] == "gm",
-                "speakers": list(speakers.values()) if parts[1] == "gm" else [],
+                "adapter": session.adapter_name,
+                "group": session.session_type == "gm",
+                "speakers": list(speakers.values())
+                if session.session_type == "gm"
+                else [],
                 "default_user_ids": (
-                    [parts[2]] if parts[1] == "dm" else list(speakers)[:1]
+                    [session.peer_id]
+                    if session.session_type == "dm"
+                    else list(speakers)[:1]
                 ),
             }
 

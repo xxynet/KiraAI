@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Literal
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -417,7 +418,12 @@ class MessageHistoryMixin:
         ]
 
     async def link_message_records(
-        self, session_id: str, llm_message_id: str, message_ids: list[str]
+        self,
+        session_id: str,
+        llm_message_id: str,
+        message_ids: list[str],
+        *,
+        direction: Literal["incoming", "outgoing"] = "incoming",
     ) -> None:
         """Persist source links in the database without adding reverse links to memory."""
         if not message_ids:
@@ -427,7 +433,7 @@ class MessageHistoryMixin:
                 update(MessageRecord)
                 .where(
                     MessageRecord.session_id == session_id,
-                    MessageRecord.direction == "incoming",
+                    MessageRecord.direction == direction,
                     MessageRecord.id.in_(message_ids),
                 )
                 .values(llm_message_id=llm_message_id)

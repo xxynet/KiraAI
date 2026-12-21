@@ -117,6 +117,11 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
         "video",
     ]
 
+    @property
+    def bot(self) -> User | None:
+        user = self.adapter.bot.user if self.adapter.bot else None
+        return User(str(user.id), user.display_name) if user else None
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements, emojis={})
 
@@ -248,9 +253,7 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
                 is_mentioned=is_mentioned,
                 message_id=str(message.id),
                 self_id=str(self.adapter.bot.user.id),
-                bot=User(
-                    str(self.adapter.bot.user.id), self.adapter.bot.user.display_name
-                ),
+                bot=self.bot,
                 chain=message_chain,
                 raw_message={"id": str(message.id), "content": message.content},
             ),
@@ -287,9 +290,7 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
                 is_mentioned=True,
                 message_id=str(message.id),
                 self_id=str(self.adapter.bot.user.id),
-                bot=User(
-                    str(self.adapter.bot.user.id), self.adapter.bot.user.display_name
-                ),
+                bot=self.bot,
                 chain=message_chain,
                 raw_message={"id": str(message.id), "content": message.content},
             ),

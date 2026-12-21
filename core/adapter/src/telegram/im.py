@@ -85,6 +85,18 @@ class TelegramIMCapability(IMCapability["TelegramAdapter"]):
             emojis=load_emoji_mapping(Path(__file__).with_name("emoji.json")),
         )
 
+    @property
+    def bot(self) -> User | None:
+        uid = self.adapter.config.get("bot_pid")
+        if not uid:
+            return None
+        try:
+            name = self.adapter.app.bot.bot.full_name
+        except RuntimeError:
+            # The SDK has not initialized the bot profile yet.
+            name = None
+        return User(uid, name)
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(
             self._supported_elements, emojis=self._metadata.emojis
@@ -197,10 +209,7 @@ class TelegramIMCapability(IMCapability["TelegramAdapter"]):
                     is_mentioned=is_mentioned,
                     message_id=str(msg.id),
                     self_id=self.adapter.config["bot_pid"],
-                    bot=User(
-                        self.adapter.config["bot_pid"],
-                        self.adapter.app.bot.bot.full_name,
-                    ),
+                    bot=self.bot,
                     chain=message_chain,
                 ),
                 timestamp=int(msg.date.timestamp() or time.time()),
@@ -226,10 +235,7 @@ class TelegramIMCapability(IMCapability["TelegramAdapter"]):
                     is_mentioned=True,
                     message_id=str(msg.id),
                     self_id=self.adapter.config["bot_pid"],
-                    bot=User(
-                        self.adapter.config["bot_pid"],
-                        self.adapter.app.bot.bot.full_name,
-                    ),
+                    bot=self.bot,
                     chain=message_chain,
                 ),
                 timestamp=int(msg.date.timestamp() or time.time()),
