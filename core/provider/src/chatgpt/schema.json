@@ -1,0 +1,17 @@
+{
+  "provider_config": {},
+  "model_config": {
+    "llm": {
+      "timeout": {
+        "name": "Timeout",
+        "type": "integer",
+        "default": 120,
+        "min": 1,
+        "hint": "Request timeout in seconds",
+        "locales": {
+          "zh": { "name": "超时", "hint": "请求超时秒数" }
+        }
+      }
+    }
+  }
+}

@@ -271,7 +271,7 @@ export default {
   provider: {
     oauth: {
       start: 'Sign in with OAuth',
-      open: 'Open authorization page ↗',
+      open: 'Open authorization page',
       wait: 'The form will update automatically after authorization. If the browser cannot connect to the local address, copy the full URL from the address bar and paste it below.',
       manual: 'If the form does not update after authorization, copy the full callback URL from the address bar and paste it below.',
       callback: 'Callback URL',

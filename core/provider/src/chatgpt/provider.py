@@ -1,0 +1,37 @@
+import httpx
+
+from core.provider import BaseProvider, ModelType, RemoteModelInfo
+from core.provider.model_sources import models_dev_client
+
+from .model_clients import ChatGPTLLMClient
+from .oauth import RESOURCE, ChatGPTLoginHandler, access_token
+
+
+class ChatGPTProvider(BaseProvider):
+    models = {ModelType.LLM: ChatGPTLLMClient}
+
+    @classmethod
+    def create_oauth_login_handler(cls, config: dict) -> ChatGPTLoginHandler:
+        return ChatGPTLoginHandler(config)
+
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        if model_type not in self.models:
+            return []
+        token = await access_token(self.provider_config)
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{RESOURCE}/models", headers={"Authorization": f"Bearer {token}"}
+            )
+            response.raise_for_status()
+            models = [
+                RemoteModelInfo(
+                    id=item["slug"],
+                    name=item.get("display_name"),
+                    model_type=model_type,
+                )
+                for item in response.json()["models"]
+                if item.get("visibility") == "list" and item.get("slug")
+            ]
+        return await models_dev_client.enrich_models(
+            models, base_url=RESOURCE, provider_id="openai"
+        )

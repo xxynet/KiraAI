@@ -1,28 +1,54 @@
 <template>
-  <div class="space-y-3 text-sm mb-4">
-    <UiButton v-if="!busy" variant="secondary" @click="start">{{ t('provider.oauth.start') }}</UiButton>
-    <template v-else>
+  <LoginPanel
+    :title="localize(loginUi, 'title', t('provider.oauth.start'))"
+    :hint="localize(loginUi, 'hint')"
+    :action="busy ? '' : localize(loginUi, 'start', t('provider.oauth.start'))"
+    @start="start()"
+  >
+    <template v-if="loginUi?.link_url?.startsWith('https://') && localize(loginUi, 'link')" #hint>
+      <a class="whitespace-nowrap text-status-info underline" :href="loginUi.link_url" target="_blank" rel="noopener noreferrer">
+        <IconExternalLink class="inline-block h-[1em] w-[1em] align-[-0.125em]" aria-hidden="true" />
+        {{ localize(loginUi, 'link') }}
+      </a>
+    </template>
+    <p v-if="account && !busy" class="mt-3 break-all text-sm text-theme-body">
+      {{ localize(loginUi, 'account', '{account}').replace('{account}', () => account) }}
+    </p>
+    <Modal v-if="welcome" v-model="welcome" content-class="max-w-md" :title="localize(loginUi, 'welcome')">
+      <p class="px-6 py-4 text-sm leading-6 text-theme-body">{{ localize(loginUi, 'hint') }}</p>
+      <template #footer>
+        <UiButton @click="welcome = false">{{ localize(loginUi, 'dismiss', t('provider.cancel')) }}</UiButton>
+      </template>
+    </Modal>
+    <div v-if="busy" class="mt-4 space-y-3 text-sm">
       <template v-if="session">
-        <a :href="session.authorization_url" target="_blank" rel="noopener noreferrer" class="text-status-info underline">
+        <a :href="session.authorization_url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-status-info underline">
+          <IconExternalLink class="h-4 w-4" aria-hidden="true" />
           {{ t('provider.oauth.open') }}
         </a>
         <p class="text-theme-subtle">{{ t(session.listening ? 'provider.oauth.wait' : 'provider.oauth.manual') }}</p>
         <label class="block">
-          {{ t('provider.oauth.callback') }}
-          <UiInput v-model="callback" class="w-full mt-1" autocomplete="off" spellcheck="false" @keydown.enter.prevent="submit" />
+          <span class="block text-sm font-medium text-theme-body mb-2">{{ t('provider.oauth.callback') }}</span>
+          <UiInput v-model="callback" class="w-full rounded-lg px-3 py-2" autocomplete="off" spellcheck="false" @keydown.enter.prevent="submit" />
         </label>
-        <UiButton :disabled="!callback.trim() || polling" @click="submit">{{ t('provider.oauth.submit') }}</UiButton>
       </template>
-      <UiButton variant="secondary" @click="cancel">{{ t('provider.cancel') }}</UiButton>
-    </template>
-    <p v-if="message" role="status" :class="success ? 'text-status-success' : 'text-status-danger'">{{ message }}</p>
-  </div>
+      <div class="flex flex-wrap gap-3">
+        <UiButton v-if="session" :disabled="!callback.trim() || polling" @click="submit">{{ t('provider.oauth.submit') }}</UiButton>
+        <UiButton variant="secondary" @click="cancel">{{ t('provider.cancel') }}</UiButton>
+      </div>
+    </div>
+    <p v-if="message" class="mt-2 text-xs" role="status" :class="success ? 'text-status-success' : 'text-status-danger'">{{ message }}</p>
+  </LoginPanel>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
+import { useLocalized } from '@/composables/useLocalized'
+import { IconExternalLink } from '@/components/icons'
+import LoginPanel from '@/components/common/LoginPanel.vue'
+import Modal from '@/components/common/Modal.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import {
@@ -30,13 +56,28 @@ import {
   type OAuthLoginSession,
 } from '@/api/provider'
 
-const props = defineProps<{ providerType: string }>()
+const props = defineProps<{
+  providerType: string
+  loginUi?: {
+    account_field?: string
+    required_field?: string
+    link_url?: string
+    locales?: Record<string, Record<string, string>>
+  } | null
+}>()
+const { localize } = useLocalized()
 const config = defineModel<Record<string, unknown>>({ required: true })
 const busy = defineModel<boolean>('busy', { required: true })
 const { t } = useI18n()
+const account = computed(() => {
+  const field = props.loginUi?.account_field
+  const id = props.loginUi?.required_field
+  return String((field && config.value[field]) || (id && config.value[id]) || '')
+})
 const session = ref<OAuthLoginSession>()
 const callback = ref('')
 const message = ref('')
+const welcome = ref(false)
 const success = ref(false)
 const polling = ref(false)
 let generation = 0
@@ -64,7 +105,10 @@ async function start() {
   const attempt = generation
   busy.value = true
   try {
-    const { data } = await startProviderOAuthLogin(props.providerType, config.value)
+    const loginConfig = { ...config.value }
+    if (props.loginUi?.required_field) delete loginConfig[props.loginUi.required_field]
+    if (props.loginUi?.account_field) delete loginConfig[props.loginUi.account_field]
+    const { data } = await startProviderOAuthLogin(props.providerType, loginConfig)
     if (attempt !== generation) return release(data.session_id)
     session.value = data
     schedule()
@@ -90,6 +134,7 @@ async function poll(url?: string) {
     if (data.status === 'pending') return schedule()
     cancel()
     if (data.status === 'confirmed') {
+      welcome.value = !account.value && !!localize(props.loginUi, 'welcome')
       config.value = { ...config.value, ...data.config_patch }
       success.value = true
     }

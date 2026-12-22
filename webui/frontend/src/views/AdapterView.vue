@@ -154,26 +154,14 @@
           </div>
         </div>
         <div v-if="adapterSchema">
-          <div
+          <LoginPanel
             v-if="supportsQRCodeLogin"
-            class="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-950/30"
+            :title="$t('adapter.qrcode_login')"
+            :hint="$t('adapter.qrcode_login_hint')"
+            :action="['idle', 'expired', 'denied', 'error'].includes(qrLoginStatus)
+              ? $t(qrLoginStatus === 'idle' ? 'adapter.qrcode_start' : 'adapter.qrcode_retry') : ''"
+            @start="startQRCodeLogin"
           >
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <h4 class="text-sm font-semibold text-theme-strong">{{ $t('adapter.qrcode_login') }}</h4>
-                <p class="mt-1 text-xs text-theme-subtle">{{ $t('adapter.qrcode_login_hint') }}</p>
-              </div>
-              <button
-                v-if="['idle', 'expired', 'denied', 'error'].includes(qrLoginStatus)"
-                type="button"
-                class="shrink-0 rounded-md bg-[var(--color-button-primary-bg)] px-3 py-1.5 text-sm text-[var(--color-button-primary-text)] transition-colors hover:bg-[var(--color-button-primary-hover-bg)] disabled:opacity-50"
-                :disabled="qrLoginLoading"
-                @click="startQRCodeLogin"
-              >
-                {{ qrLoginStatus === 'idle' ? $t('adapter.qrcode_start') : $t('adapter.qrcode_retry') }}
-              </button>
-            </div>
-
             <div v-if="qrLoginStatus === 'starting'" class="mt-4 flex items-center justify-center gap-2 py-6 text-sm text-theme-subtle">
               <span class="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></span>
               {{ $t('adapter.qrcode_starting') }}
@@ -196,7 +184,7 @@
             <p v-if="qrLoginMessage && qrLoginStatus !== 'confirmed'" class="mt-2 text-xs text-status-danger">
               {{ te(qrLoginMessage) ? t(qrLoginMessage) : qrLoginMessage }}
             </p>
-          </div>
+          </LoginPanel>
           <h4 class="text-sm font-semibold text-theme-body mb-2">{{ $t('adapter.config') }}</h4>
           <ConfigForm ref="configFormRef" v-model="form.config" :schema="adapterSchema" />
         </div>
@@ -234,6 +222,7 @@ import {
   createAdapter, updateAdapter, deleteAdapter,
   startAdapterQRCodeLogin, pollAdapterQRCodeLogin, cancelAdapterQRCodeLogin,
 } from '@/api/adapter'
+import LoginPanel from '@/components/common/LoginPanel.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
@@ -294,7 +283,6 @@ const selectedPlatformDetails = computed(() =>
 const supportsQRCodeLogin = computed(() =>
   selectedPlatformDetails.value?.login_method === 'qrcode'
 )
-const qrLoginLoading = computed(() => qrLoginStatus.value === 'starting')
 const qrLoginStatusText = computed(() => {
   switch (qrLoginStatus.value) {
     case 'starting': return t('adapter.qrcode_starting')

@@ -124,7 +124,9 @@ async def test_provider_oauth_api(redirect):
     providers = SimpleNamespace(
         get_provider_class=lambda name: Provider,
         get_manifest=lambda name: (
-            {"login_method": "oauth"} if name == "example" else {}
+            {"login_method": "oauth", "login_ui": {"start": "Continue"}}
+            if name == "example"
+            else {}
         ),
         get_schema=lambda name: {"provider_config": []},
     )
@@ -145,6 +147,7 @@ async def test_provider_oauth_api(redirect):
             app.dependency_overrides[require_auth] = lambda: True
             schema = (await client.get("/api/providers/schema/example")).json()
             assert schema["login_method"] == "oauth"
+            assert schema["login_ui"] == {"start": "Continue"}
             assert (await client.post(base + "/other", json={})).status_code == 400
             data = (
                 await client.post(

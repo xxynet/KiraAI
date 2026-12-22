@@ -2,26 +2,27 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/components/ProviderOAuthLogin.vue', import.meta.url), 'utf8')
 const script = source.split('<script setup lang="ts">')[1].split('</script>')[0]
-const { outputText } = ts.transpileModule(script + '\nexport { start, poll, busy, config, message };', {
+const { outputText } = ts.transpileModule(script + '\nexport { start, poll, busy, config, message, welcome };', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 })
 
-function setup(api = {}) {
+function setup(api = {}, loginUi) {
   const canceled = []
   const exports = {}
   let unmount
   runInNewContext(outputText, {
     exports, clearTimeout() {}, setTimeout() {},
-    defineProps: () => ({ providerType: 'example' }),
+    defineProps: () => ({ providerType: 'example', loginUi }),
     defineModel: name => ref(name === 'busy' ? false : { region: 'old' }),
     require(id) {
-      if (id === 'vue') return { ref, onBeforeUnmount(fn) { unmount = fn } }
+      if (id === 'vue') return { computed, ref, onBeforeUnmount(fn) { unmount = fn } }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
+      if (id === '@/composables/useLocalized') return { useLocalized: () => ({ localize: (ui, key) => ui?.[key] }) }
       if (id === 'axios') return { isAxiosError: () => true }
       if (id === '@/api/provider') return {
         startProviderOAuthLogin: async () => ({ data: { session_id: 'id' } }),
@@ -72,4 +73,32 @@ test('leaving while starting also releases the late session', async () => {
   await pending
   assert.deepEqual(ctx.canceled, ['id'])
   assert.equal(ctx.busy.value, false)
+})
+
+test('OAuth keeps the selected account until an alternate login succeeds', async () => {
+  const sent = []
+  const ctx = setup({
+    async startProviderOAuthLogin(type, config) {
+      assert.equal(type, 'example')
+      sent.push({ ...config })
+      return { data: { session_id: 'id' } }
+    },
+    async pollProviderOAuthLogin() {
+      const uid = sent.length === 1 ? 'first' : 'second'
+      return { data: { status: 'confirmed', config_patch: { uid, name: uid } } }
+    },
+  }, { required_field: 'uid', account_field: 'name', welcome: 'Signed in' })
+  await ctx.start()
+  await ctx.poll()
+  assert.equal(ctx.welcome.value, true)
+  ctx.welcome.value = false
+  await ctx.start()
+  assert.equal(ctx.config.value.uid, 'first')
+  assert.equal(ctx.config.value.name, 'first')
+  await ctx.poll()
+  assert.equal(ctx.welcome.value, false)
+  assert.deepEqual(sent, [{ region: 'old' }, { region: 'old' }])
+  assert.equal(ctx.config.value.uid, 'second')
+  assert.equal(ctx.config.value.name, 'second')
+  assert.equal(ctx.config.value.region, 'old')
 })

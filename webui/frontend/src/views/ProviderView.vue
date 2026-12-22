@@ -80,6 +80,7 @@
             v-model="providerConfigValues"
             v-model:busy="editingLogin"
             :provider-type="selectedProvider.type"
+            :login-ui="providerSchema.login_ui"
           />
           <div v-if="providerSchema && Object.keys(providerSchema.provider_config || providerSchema).length > 0">
             <ConfigForm
@@ -215,13 +216,14 @@
             v-model="createForm.config"
             v-model:busy="creatingLogin"
             :provider-type="createForm.type"
+            :login-ui="createSchema.login_ui"
           />
           <ConfigForm ref="createConfigFormRef" v-model="createForm.config" :schema="createSchema" />
         </div>
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
-        <UiButton :disabled="creatingLogin || creating" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
+        <UiButton :disabled="creatingLogin || creating || !createSchema || loginRequired" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
       </template>
     </Modal>
 
@@ -449,6 +451,10 @@ let createTypeChangeId = 0
 const createDialogVisible = ref(false)
 const createForm = ref({ name: '', nameEdited: false, type: '', config: {} as Record<string, any> })
 const createSchema = ref<any>(null)
+const loginRequired = computed(() => {
+  const field = createSchema.value?.login_ui?.required_field
+  return !!field && !createForm.value.config[field]
+})
 const creating = ref(false)
 
 // Add model
@@ -665,7 +671,7 @@ async function onCreateTypeChange(type: string) {
 async function handleCreate() {
   const name = createForm.value.name.trim()
   const type = createForm.value.type.trim()
-  if (!name || !type) {
+  if (!name || !type || !createSchema.value || loginRequired.value) {
     notify(t('provider.fill_required_fields'), 'warning')
     return
   }

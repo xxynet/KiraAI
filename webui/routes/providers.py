@@ -320,10 +320,10 @@ class ProvidersRoutes(Routes):
             for model_type, fields in model_fields_root.items()
         }
 
+        manifest = self.lifecycle.provider_manager.get_manifest(provider_type)
         return {
-            "login_method": self.lifecycle.provider_manager.get_manifest(
-                provider_type
-            ).get("login_method"),
+            "login_method": manifest.get("login_method"),
+            "login_ui": manifest.get("login_ui"),
             "provider_config": provider_config_dict,
             "model_config": model_config_dict,
         }

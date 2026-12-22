@@ -54,10 +54,13 @@ class OAuthLoginHandler(BaseLoginHandler[OAuthLoginStartResult]):
         self._verifier = secrets.token_urlsafe(48)
         self._runner: web.AppRunner | None = None
         self._code = ""
+        self.callback_params: dict[str, list[str]] = {}
         self._result: LoginPollResult | None = None
         self._closed = False
 
     async def start(self) -> OAuthLoginStartResult:
+        if self._listen_locally:
+            await self._start_local_listener()
         digest = hashlib.sha256(self._verifier.encode("ascii")).digest()
         params = {
             **self._extra_params,
@@ -71,8 +74,6 @@ class OAuthLoginHandler(BaseLoginHandler[OAuthLoginStartResult]):
             .decode("ascii"),
             "code_challenge_method": "S256",
         }
-        if self._listen_locally:
-            await self._start_local_listener()
         return OAuthLoginStartResult(
             authorization_url=f"{self._endpoint}?{urlencode(params)}",
             listening=self._runner is not None,
@@ -83,7 +84,7 @@ class OAuthLoginHandler(BaseLoginHandler[OAuthLoginStartResult]):
         if (
             redirect.scheme != "http"
             or redirect.hostname not in ("127.0.0.1", "localhost")
-            or not redirect.port
+            or redirect.port is None
         ):
             raise ValueError("Local listener requires an HTTP loopback URI with a port")
         app = web.Application()
@@ -92,10 +93,17 @@ class OAuthLoginHandler(BaseLoginHandler[OAuthLoginStartResult]):
         await self._runner.setup()
         try:
             await web.TCPSite(self._runner, "127.0.0.1", redirect.port).start()
+            if redirect.port == 0:
+                port = self._runner.addresses[0][1]
+                self.redirect_uri = redirect._replace(
+                    netloc=f"{redirect.hostname}:{port}"
+                ).geturl()
         except OSError as exc:
             logger.warning(f"OAuth callback listener unavailable: {exc}")
             await self._runner.cleanup()
             self._runner = None
+            if redirect.port == 0:
+                raise
 
     async def _receive(self, request: web.Request) -> web.Response:
         try:
@@ -128,6 +136,7 @@ class OAuthLoginHandler(BaseLoginHandler[OAuthLoginStartResult]):
                 message=query.get("error_description", errors)[0],
             )
         else:
+            self.callback_params = query
             self._code = codes[0]
 
     async def poll(self, *, callback_url: str | None = None) -> LoginPollResult:
