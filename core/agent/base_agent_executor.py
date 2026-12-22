@@ -758,6 +758,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                     role="assistant",
                     content=assistant_content,
                     reasoning_content=reasoning,
+                    _extra=llm_resp.message_extra,
                 )
                 self._append_messages(ctx, run_state, msg)
                 yield AgentStepResult(
@@ -797,6 +798,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                 content=assistant_content,
                 tool_calls=answered_tool_calls,
                 reasoning_content=reasoning,
+                _extra=llm_resp.message_extra,
             )
             tool_msgs = self._build_tool_messages(llm_resp.tool_results)
             self._append_messages(ctx, run_state, msg, *tool_msgs)

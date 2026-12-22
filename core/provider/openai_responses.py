@@ -5,7 +5,7 @@ from contextlib import aclosing
 
 from openai import NOT_GIVEN
 
-from core.provider import ProviderAPIError
+from core.provider import ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import OpenAICompatibleLLMClient
 from core.provider.token_usage import extract_openai_usage
@@ -26,9 +26,11 @@ def _content_part(part: dict) -> dict:
     return part
 
 
-def _response_input(messages: list[dict]) -> list[dict]:
+def _response_input(
+    messages: list[dict], originals: list, model: ModelInfo
+) -> list[dict]:
     items = []
-    for message in messages:
+    for index, message in enumerate(messages):
         role = message["role"]
         content = message.get("content")
         if isinstance(content, list):
@@ -49,6 +51,27 @@ def _response_input(messages: list[dict]) -> list[dict]:
         calls = message.get("tool_calls") or []
         if content or not calls:
             items.append({"role": role, "content": content})
+        if role == "assistant" and calls and index < len(originals):
+            original = originals[index]
+            extra = (
+                original.get("_extra", {})
+                if isinstance(original, dict)
+                else original.extra
+            )
+            state = (extra or {}).get("openai_responses") or {}
+            if (
+                isinstance(state, dict)
+                and state.get("provider_id") == model.provider_id
+                and state.get("model") == model.model_name
+                and state.get("call_ids") == [call["id"] for call in calls]
+            ):
+                items.extend(
+                    item
+                    for item in state.get("reasoning", [])
+                    if isinstance(item, dict)
+                    and item.get("type") == "reasoning"
+                    and item.get("encrypted_content")
+                )
         for call in calls:
             function = call["function"]
             items.append(
@@ -62,12 +85,13 @@ def _response_input(messages: list[dict]) -> list[dict]:
     return items
 
 
-def _parse_response(response) -> LLMResponse:
+def _parse_response(response, model: ModelInfo) -> LLMResponse:
     if getattr(response, "status", None) != "completed" or not isinstance(
         getattr(response, "output", None), list
     ):
         raise ProviderAPIError(f"Invalid or unfinished OpenAI response: {response!r}")
     result = LLMResponse("")
+    reasoning = []
     result.usage = extract_openai_usage(response.usage)
     for item in response.output:
         if item.type == "message":
@@ -77,7 +101,9 @@ def _parse_response(response) -> LLMResponse:
                 elif part.type == "refusal":
                     result.text_response += part.refusal
         elif item.type == "reasoning":
-            result.reasoning_content += "".join(s.text for s in item.summary)
+            reasoning.append(item.model_dump(mode="json", exclude_none=True))
+            parts = getattr(item, "content", None) or item.summary or []
+            result.reasoning_content += "".join(part.text for part in parts)
         elif item.type == "function_call":
             result.tool_calls.append(
                 {
@@ -86,6 +112,13 @@ def _parse_response(response) -> LLMResponse:
                     "function": {"name": item.name, "arguments": item.arguments},
                 }
             )
+    if reasoning:
+        result.message_extra["openai_responses"] = {
+            "provider_id": model.provider_id,
+            "model": model.model_name,
+            "call_ids": [call["id"] for call in result.tool_calls],
+            "reasoning": reasoning,
+        }
     return result
 
 
@@ -105,8 +138,13 @@ class OpenAICompatibleResponsesClient(OpenAICompatibleLLMClient):
 
     def _responses_kwargs(self, request: LLMRequest, **kwargs) -> dict:
         params = self._build_request_kwargs(request, **kwargs)
-        params["input"] = _response_input(params.pop("messages"))
+        params["input"] = _response_input(
+            params.pop("messages"), request.messages, self.model
+        )
         params.setdefault("store", False)
+        extra = params.get("extra_body") or {}
+        if "include" not in extra:
+            params.setdefault("include", ["reasoning.encrypted_content"])
         if params["tools"] is not NOT_GIVEN:
             params["tools"] = [
                 {"type": "function", "strict": False, **tool["function"]}
@@ -130,7 +168,7 @@ class OpenAICompatibleResponsesClient(OpenAICompatibleLLMClient):
         params = self._responses_kwargs(request, **kwargs)
         start = time.perf_counter()
         response = await self.client.responses.create(**params)
-        result = _parse_response(response)
+        result = _parse_response(response, self.model)
         result.time_consumed = round(time.perf_counter() - start, 2)
         return result
 
@@ -143,21 +181,42 @@ class OpenAICompatibleResponsesClient(OpenAICompatibleLLMClient):
                     yield chunk
             return
         params = self._responses_kwargs(request, stream=True, **kwargs)
+        start = time.perf_counter()
         stream = await self.client.responses.create(**params)
         if not hasattr(stream, "__aiter__"):
             raise ProviderAPIError(f"Invalid OpenAI response stream: {stream!r}")
+        text_parts = []
+        reasoning_parts = []
+        summary_parts = []
         async with stream:
             async for event in stream:
                 if event.type in (
                     "response.output_text.delta",
                     "response.refusal.delta",
                 ):
+                    text_parts.append(event.delta)
                     yield LLMStreamChunk(delta_text=event.delta)
-                elif event.type == "response.reasoning_summary_text.delta":
+                elif event.type in (
+                    "response.reasoning_summary_text.delta",
+                    "response.reasoning_text.delta",
+                ):
+                    if event.type == "response.reasoning_text.delta":
+                        reasoning_parts.append(event.delta)
+                    else:
+                        summary_parts.append(event.delta)
                     yield LLMStreamChunk(delta_reasoning=event.delta)
                 elif event.type == "response.completed":
-                    result = _parse_response(event.response)
+                    result = _parse_response(event.response, self.model)
+                    # Some compatible endpoints omit streamed content from the final snapshot.
+                    result.text_response = result.text_response or "".join(text_parts)
+                    result.reasoning_content = (
+                        "".join(reasoning_parts)
+                        or result.reasoning_content
+                        or "".join(summary_parts)
+                    )
+                    result.time_consumed = round(time.perf_counter() - start, 2)
                     yield LLMStreamChunk(
+                        response=result,
                         tool_calls_delta=result.tool_calls,
                         usage=result.usage,
                         is_final=True,

@@ -4,9 +4,17 @@ import httpx
 import pytest
 from openai import AsyncOpenAI
 
+from core.agent.base_agent_executor import (
+    AgentStepResult,
+    BaseAgentExecutionContext,
+    BaseAgentExecutor,
+)
+from core.agent.message import OpenAIMessage, provider_message_dict
+from core.agent.tool import ToolSet
 from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError
 from core.provider.openai_responses import OpenAICompatibleResponsesClient
 from core.provider.src.openai.provider import OpenAIProvider
+from tests.agent.test_base_agent_executor import ProbeTool
 
 
 @pytest.fixture
@@ -112,6 +120,128 @@ CALL = {
     "type": "function",
     "function": {"name": "lookup", "arguments": "{}"},
 }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("full_text", [False, True])
+async def test_reasoning_tool_round_trip(make_client, streaming, full_text):
+    requests = []
+    reasoning = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "encrypted_content": "opaque-state",
+        "summary": [{"type": "summary_text", "text": "summary"}],
+    }
+    if full_text:
+        reasoning["content"] = [{"type": "reasoning_text", "text": "provider text"}]
+    call = {
+        "type": "function_call",
+        "id": "fc_1",
+        "name": "probe",
+        "call_id": "call_1",
+        "arguments": '{"value":"input"}',
+    }
+
+    def handler(req):
+        requests.append(json.loads(req.content))
+        output = [reasoning, call] if len(requests) == 1 else [RESPONSE["output"][1]]
+        response = {"status": "completed", "output": output, "usage": RESPONSE["usage"]}
+        if not streaming:
+            return httpx.Response(200, json=response)
+        event = {"type": "response.completed", "response": response}
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=f"data: {json.dumps(event)}\n\n",
+        )
+
+    client = make_client({"endpoint": "v1/responses"}, handler)
+    try:
+        runner = BaseAgentExecutor(
+            [client],
+            context=BaseAgentExecutionContext(
+                messages=[OpenAIMessage(role="user", content="hi")]
+            ),
+            request=LLMRequest(tool_set=ToolSet([ProbeTool()])),
+        )
+        events = runner.run_stream() if streaming else runner.run()
+        steps = [step async for step in events if isinstance(step, AgentStepResult)]
+        assert len(requests) == len(steps) == 2
+        assert requests[0]["include"] == ["reasoning.encrypted_content"]
+        assert requests[0]["store"] is False
+        assert requests[1]["input"][-3:] == [
+            reasoning,
+            {k: v for k, v in call.items() if k != "id"},
+            {
+                "type": "function_call_output",
+                "call_id": "call_1",
+                "output": "result: input",
+            },
+        ]
+        saved = steps[0].assistant_message.to_memory_dict()
+        assert saved["reasoning_content"] == (
+            "provider text" if full_text else "summary"
+        )
+        assert saved["_extra"]["openai_responses"]["reasoning"] == [reasoning]
+        assert "opaque-state" not in str(provider_message_dict(saved))
+        replay = LLMRequest(messages=[saved])
+        assert client._responses_kwargs(replay)["input"][0] == reasoning
+        client.model.provider_id = "another-provider"
+        assert "opaque-state" not in str(client._responses_kwargs(replay))
+    finally:
+        await client.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["reasoning_text", "reasoning_summary_text"])
+async def test_stream_preserves_delta_only_reasoning(make_client, kind):
+    def handler(req):
+        body = json.loads(req.content)
+        assert body["reasoning"]["summary"] == "auto"
+        events = [
+            {"type": f"response.{kind}.delta", "delta": "visible"},
+            {"type": "response.output_text.delta", "delta": "answer"},
+            {
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [],
+                    "usage": RESPONSE["usage"],
+                },
+            },
+        ]
+        data = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=data
+        )
+
+    client = make_client(
+        {
+            "endpoint": "v1/responses",
+            "section_advanced": {"extra_body": {"reasoning": {"summary": "auto"}}},
+        },
+        handler,
+    )
+    try:
+        runner = BaseAgentExecutor(
+            [client],
+            context=BaseAgentExecutionContext(
+                messages=[OpenAIMessage(role="user", content="hi")]
+            ),
+        )
+        steps = [
+            event
+            async for event in runner.run_stream()
+            if isinstance(event, AgentStepResult)
+        ]
+        saved = steps[0].assistant_message.to_memory_dict()
+        assert saved["reasoning_content"] == "visible"
+        assert saved["content"] == "answer"
+    finally:
+        await client.terminate()
+
+
 RESPONSE = {
     "status": "completed",
     "output": [
