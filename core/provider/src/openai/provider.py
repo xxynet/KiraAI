@@ -1,10 +1,10 @@
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
 from core.provider.model_sources import fetch_openai_models, models_dev_client
 from core.provider.openai_compatible import (
-    OpenAICompatibleLLMClient,
     OpenAICompatibleSTTClient,
     OpenAICompatibleTTSClient,
 )
+from core.provider.openai_responses import OpenAICompatibleResponsesClient
 
 from .model_clients import OpenAIEmbeddingClient, OpenAIImageClient
 
@@ -13,7 +13,7 @@ DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 class OpenAIProvider(BaseProvider):
     models = {
-        ModelType.LLM: OpenAICompatibleLLMClient,
+        ModelType.LLM: OpenAICompatibleResponsesClient,
         ModelType.TTS: OpenAICompatibleTTSClient,
         ModelType.STT: OpenAICompatibleSTTClient,
         ModelType.IMAGE: OpenAIImageClient,

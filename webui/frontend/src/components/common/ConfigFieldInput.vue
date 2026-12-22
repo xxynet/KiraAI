@@ -17,7 +17,7 @@
     <CustomSelect
       v-else-if="hasOptions(field)"
       :model-value="value ?? ''"
-      :options="optionsFor(field).map((opt: any) => ({ value: opt, label: String(opt) }))"
+      :options="optionsFor(field).map((opt: any) => ({ value: opt, label: localize(field, `option.${opt}`, String(opt)) }))"
       :placeholder="hint || 'Select...'"
       @update:model-value="update($event)"
     />

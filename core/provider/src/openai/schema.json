@@ -18,6 +18,19 @@
         "zh": { "name": "API 密钥", "hint": "你的 API 密钥" }
       }
     },
+    "endpoint": {
+      "name": "Default LLM Endpoint",
+      "type": "string",
+      "default": "v1/chat",
+      "options": ["v1/chat", "v1/responses"],
+      "hint": "Used by language models that follow the provider settings.",
+      "locales": {
+        "zh": {
+          "name": "默认 LLM 端点",
+          "hint": "选择“跟随提供商配置”的语言模型将使用此端点。"
+        }
+      }
+    },
     "section_advanced": {
       "type": "section",
       "name": "Advanced Settings",
@@ -44,6 +57,23 @@
   },
   "model_config": {
     "llm": {
+      "endpoint": {
+        "name": "Endpoint",
+        "type": "string",
+        "default": "inherit",
+        "options": ["inherit", "v1/chat", "v1/responses"],
+        "hint": "Follow the provider settings or select an endpoint for this model.",
+        "locales": {
+          "en": {
+            "option.inherit": "Follow provider settings"
+          },
+          "zh": {
+            "name": "端点",
+            "hint": "跟随提供商配置，或为此模型单独选择端点。",
+            "option.inherit": "跟随提供商配置"
+          }
+        }
+      },
       "timeout": {
         "name": "Timeout",
         "type": "integer",
