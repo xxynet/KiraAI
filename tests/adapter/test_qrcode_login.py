@@ -3,18 +3,22 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from fastapi import HTTPException
 
 from core.adapter.adapter_info import AdapterInfo
 from core.adapter.context import AdapterContext
-from core.adapter.qr_login import (
-    QRCodeLoginHandler,
-    QRCodeLoginPollResult,
-    QRCodeLoginStartResult,
-)
+from core.adapter.src.bilibili import qr_login as bili
 from core.adapter.src.qq_official.qr_login import QQOfficialQRCodeLoginHandler
 from core.adapter.src.weixin_oc.qr_login import WeixinOCQRCodeLoginHandler
 from core.adapter.src.weixin_oc.weixin_oc import WeixinOCAdapter
+from core.auth import (
+    LoginPollResult,
+    LoginSessionManager,
+    QRCodeLoginHandler,
+    QRCodeLoginStartResult,
+)
 from webui.models import QRCodeLoginStartRequest
 from webui.routes.adapters import AdaptersRoutes
 
@@ -101,16 +105,18 @@ async def test_weixin_oc_qrcode_handler_returns_config_patch(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_weixin_oc_empty_token_does_not_start_adapter(monkeypatch):
-    adapter = WeixinOCAdapter(AdapterContext(
-        info=AdapterInfo(
-            adapter_id="weixin-oc-test",
-            enabled=True,
-            name="weixin_oc",
-            platform="weixin_oc",
-            config={},
-        ),
-        event_queue=asyncio.Queue(),
-    ))
+    adapter = WeixinOCAdapter(
+        AdapterContext(
+            info=AdapterInfo(
+                adapter_id="weixin-oc-test",
+                enabled=True,
+                name="weixin_oc",
+                platform="weixin_oc",
+                config={},
+            ),
+            event_queue=asyncio.Queue(),
+        )
+    )
     run_loop_started = False
 
     async def fake_run_loop():
@@ -140,7 +146,7 @@ class _FakeQRCodeLoginHandler(QRCodeLoginHandler):
         )
 
     async def poll(self):
-        return QRCodeLoginPollResult(
+        return LoginPollResult(
             status="confirmed",
             config_patch={"token": "filled"},
         )
@@ -172,7 +178,10 @@ async def test_adapter_routes_manage_qrcode_login_session():
 
     routes = AdaptersRoutes(
         None,
-        SimpleNamespace(adapter_manager=FakeAdapterManager()),
+        SimpleNamespace(
+            adapter_manager=FakeAdapterManager(),
+            login_session_manager=LoginSessionManager(),
+        ),
     )
 
     started = await routes.start_qrcode_login(
@@ -189,6 +198,11 @@ async def test_adapter_routes_manage_qrcode_login_session():
         "message": "",
     }
     assert handler.closed
+    assert await routes.poll_qrcode_login(started["session_id"]) == polled
+    await routes.cancel_qrcode_login(started["session_id"])
+    with pytest.raises(HTTPException) as error:
+        await routes.poll_qrcode_login(started["session_id"])
+    assert error.value.status_code == 404
 
 
 @pytest.mark.parametrize("platform", ["qq_official", "weixin_oc", "bilibili"])
@@ -197,3 +211,60 @@ def test_qrcode_login_manifest_matches_adapter_factory(platform):
     manifest = json.loads((adapter_root / "manifest.json").read_text(encoding="utf-8"))
 
     assert manifest["login_method"] == "qrcode"
+
+
+@pytest.mark.asyncio
+async def test_bilibili_qrcode_login(monkeypatch):
+    async def get_buvid():
+        return "device", "device4"
+
+    def respond(request):
+        if request.url.path.endswith("/generate"):
+            return httpx.Response(
+                200, json={"code": 0, "data": {"qrcode_key": "key", "url": "scan"}}
+            )
+        assert request.url.params["qrcode_key"] == "key"
+        return httpx.Response(
+            200,
+            headers=[
+                ("set-cookie", "SESSDATA=session"),
+                ("set-cookie", "bili_jct=csrf"),
+            ],
+            json={"code": 0, "data": {"code": 0, "refresh_token": "refresh"}},
+        )
+
+    monkeypatch.setattr(bili, "get_bilibili_client", lambda: None)
+    monkeypatch.setattr(bili.network, "get_buvid", get_buvid)
+    manager = LoginSessionManager()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        handler = bili.BiliBiliQRCodeLoginHandler(http_client=client)
+        session_id, started = await manager.start(handler)
+        result = await manager.poll(session_id)
+        await manager.close()
+        assert not client.cookies
+    assert started.qr_content == "scan"
+    assert result.status == "confirmed"
+    assert result.config_patch["sessdata"] == "session"
+    assert result.config_patch["bili_jct"] == "csrf"
+    assert result.config_patch["ac_time_value"] == "refresh"
+
+
+@pytest.mark.asyncio
+async def test_routes_preserve_local_and_platform_expiry_messages():
+    manager = LoginSessionManager()
+    routes = AdaptersRoutes(None, SimpleNamespace(login_session_manager=manager))
+    session_id, _ = await manager.start(_FakeQRCodeLoginHandler())
+    manager._sessions[session_id].expires_at = 0
+    assert await routes.poll_qrcode_login(session_id) == {
+        "status": "expired",
+        "config_patch": {},
+        "message": "QR code expired",
+    }
+
+    class ExpiredHandler(_FakeQRCodeLoginHandler):
+        async def poll(self):
+            return LoginPollResult(status="expired")
+
+    session_id, _ = await manager.start(ExpiredHandler())
+    assert (await routes.poll_qrcode_login(session_id))["message"] == ""
+    await manager.close()

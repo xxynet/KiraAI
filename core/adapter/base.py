@@ -11,7 +11,7 @@ from .access import AccessController
 from .context import AdapterContext
 
 if TYPE_CHECKING:
-    from .qr_login import QRCodeLoginHandler
+    from core.auth import QRCodeLoginHandler
 
 
 AdapterTargetId: TypeAlias = int | str
