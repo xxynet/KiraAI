@@ -1,6 +1,7 @@
 """Interactive login handlers and session management."""
 
 from .base import BaseLoginHandler, LoginPollResult, LoginStartResult, LoginStatus
+from .oauth import OAuthLoginHandler, OAuthLoginStartResult
 from .qr_login import QRCodeLoginHandler, QRCodeLoginStartResult
 from .session import (
     LoginSessionExpired,
@@ -18,6 +19,8 @@ __all__ = [
     "LoginSessionNotFound",
     "LoginStartResult",
     "LoginStatus",
+    "OAuthLoginHandler",
+    "OAuthLoginStartResult",
     "QRCodeLoginHandler",
     "QRCodeLoginStartResult",
 ]

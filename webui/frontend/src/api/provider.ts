@@ -80,3 +80,27 @@ export function healthCheck(providerId: string, modelType: string, modelId: stri
     `/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelType)}/${encodeURIComponent(modelId)}/health-check`
   )
 }
+
+export interface OAuthLoginSession {
+  session_id: string
+  authorization_url: string
+  listening: boolean
+  poll_interval: number
+  expires_in: number
+}
+
+export function startProviderOAuthLogin(type: string, config: Record<string, unknown>) {
+  return apiClient.post<OAuthLoginSession>(`/providers/login/oauth/${encodeURIComponent(type)}`, { config })
+}
+
+export function pollProviderOAuthLogin(id: string, callback_url?: string) {
+  return apiClient.post<{
+    status: 'pending' | 'confirmed' | 'expired' | 'denied' | 'error'
+    config_patch: Record<string, unknown>
+    message: string
+  }>(`/providers/login/oauth/session/${encodeURIComponent(id)}`, { callback_url })
+}
+
+export function cancelProviderOAuthLogin(id: string) {
+  return apiClient.delete(`/providers/login/oauth/session/${encodeURIComponent(id)}`)
+}

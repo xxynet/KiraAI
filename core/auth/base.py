@@ -21,6 +21,10 @@ class LoginPollResult:
 StartResultT = TypeVar("StartResultT", bound=LoginStartResult, covariant=True)
 
 
+class LoginInputError(ValueError):
+    """Invalid user input that can be corrected in the same login session."""
+
+
 class BaseLoginHandler(ABC, Generic[StartResultT]):
     """Handle a single interactive login attempt."""
 
@@ -29,7 +33,7 @@ class BaseLoginHandler(ABC, Generic[StartResultT]):
         """Start login and return the interaction details."""
 
     @abstractmethod
-    async def poll(self) -> LoginPollResult:
+    async def poll(self, **kwargs: Any) -> LoginPollResult:
         """Check the current login state once."""
 
     async def close(self) -> None:

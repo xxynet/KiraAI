@@ -3,6 +3,11 @@ from urllib.parse import quote
 from fastapi import Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
+from core.auth import (
+    LoginSessionExpired,
+    LoginSessionLimitExceeded,
+    LoginSessionNotFound,
+)
 from core.config import ConfigError
 from core.logging_manager import get_logger
 from core.provider import ModelType, RemoteModelInfo
@@ -11,6 +16,8 @@ from webui.models import (
     ModelCreateRequest,
     ModelSyncRequest,
     ModelUpdateRequest,
+    OAuthLoginPollRequest,
+    OAuthLoginStartRequest,
     ProviderBase,
     ProviderResponse,
     ProviderStatusUpdateRequest,
@@ -40,6 +47,27 @@ class ProvidersRoutes(Routes):
                 path="/api/provider-types/{provider_type}/icon",
                 methods=["GET"],
                 endpoint=self.get_provider_type_icon,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/login/oauth/{provider_type}",
+                methods=["POST"],
+                endpoint=self.start_oauth_login,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/login/oauth/session/{session_id}",
+                methods=["POST"],
+                endpoint=self.poll_oauth_login,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/login/oauth/session/{session_id}",
+                methods=["DELETE"],
+                endpoint=self.cancel_oauth_login,
                 tags=["providers"],
                 dependencies=[Depends(require_auth)],
             ),
@@ -293,9 +321,64 @@ class ProvidersRoutes(Routes):
         }
 
         return {
+            "login_method": self.lifecycle.provider_manager.get_manifest(
+                provider_type
+            ).get("login_method"),
             "provider_config": provider_config_dict,
             "model_config": model_config_dict,
         }
+
+    async def start_oauth_login(
+        self, provider_type: str, payload: OAuthLoginStartRequest
+    ):
+        providers = getattr(self.lifecycle, "provider_manager", None)
+        provider_cls = providers and providers.get_provider_class(provider_type)
+        if not provider_cls:
+            raise HTTPException(status_code=404, detail="Provider type not found")
+        if providers.get_manifest(provider_type).get("login_method") != "oauth":
+            raise HTTPException(
+                status_code=400, detail="Provider does not support OAuth login"
+            )
+        try:
+            handler = provider_cls.create_oauth_login_handler(payload.config)
+            if handler is None:
+                raise HTTPException(
+                    status_code=500, detail="OAuth login handler is unavailable"
+                )
+            session_id, result = await self.lifecycle.login_session_manager.start(
+                handler
+            )
+        except LoginSessionLimitExceeded as exc:
+            raise HTTPException(
+                status_code=429, detail="Too many login sessions"
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "session_id": session_id,
+            "authorization_url": result.authorization_url,
+            "listening": result.listening,
+            "poll_interval": result.poll_interval,
+            "expires_in": result.expires_in,
+        }
+
+    async def poll_oauth_login(self, session_id: str, payload: OAuthLoginPollRequest):
+        try:
+            return await self.lifecycle.login_session_manager.poll(
+                session_id, callback_url=payload.callback_url
+            )
+        except LoginSessionExpired:
+            return {"status": "expired", "config_patch": {}, "message": ""}
+        except LoginSessionNotFound as exc:
+            raise HTTPException(
+                status_code=404, detail="OAuth login session not found"
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async def cancel_oauth_login(self, session_id: str):
+        await self.lifecycle.login_session_manager.cancel(session_id)
+        return {"success": True}
 
     async def list_providers(self):
         if not self.lifecycle or not self.lifecycle.provider_manager:

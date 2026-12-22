@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 
 from core.logging_manager import get_logger
 
-from .base import BaseLoginHandler, LoginPollResult, StartResultT
+from .base import BaseLoginHandler, LoginInputError, LoginPollResult, StartResultT
 
 logger = get_logger("auth", "blue")
 
@@ -98,7 +98,7 @@ class LoginSessionManager:
         finally:
             self._sessions.pop(session_id, None)
 
-    async def poll(self, session_id: str) -> LoginPollResult:
+    async def poll(self, session_id: str, **kwargs) -> LoginPollResult:
         session = self._sessions.get(session_id)
         if session is None:
             if session_id in self._expired:
@@ -116,7 +116,9 @@ class LoginSessionManager:
                 return session.terminal_result
             assert session.handler is not None
             try:
-                result = await session.handler.poll()
+                result = await session.handler.poll(**kwargs)
+            except LoginInputError:
+                raise
             except Exception as exc:
                 logger.error(f"Failed to poll login: {exc}")
                 result = LoginPollResult(status="error", message=str(exc))

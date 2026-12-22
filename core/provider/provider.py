@@ -8,6 +8,7 @@ from io import BytesIO
 from typing import Literal
 from urllib.parse import unquote_to_bytes
 
+from core.auth import OAuthLoginHandler
 from core.chat.message_elements import Image, Record, Video
 
 from .decision_model import ChoiceResponse, DecisionContent, NoulResponse, ScoreResponse
@@ -316,6 +317,11 @@ class BaseProvider(ABC):
         self._config_updater: Callable[[BaseProvider, dict], Awaitable[None]] | None = (
             None
         )
+
+    @classmethod
+    def create_oauth_login_handler(cls, config: dict) -> OAuthLoginHandler | None:
+        """Create an OAuth attempt for a provider declaring login_method=oauth."""
+        return None
 
     async def update_config(self, patch: dict) -> None:
         """Persist a partial provider configuration and refresh managed clients."""

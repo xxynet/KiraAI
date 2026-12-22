@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { runInNewContext } from 'node:vm'
+import { ref } from 'vue'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../src/components/ProviderOAuthLogin.vue', import.meta.url), 'utf8')
+const script = source.split('<script setup lang="ts">')[1].split('</script>')[0]
+const { outputText } = ts.transpileModule(script + '\nexport { start, poll, busy, config, message };', {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+})
+
+function setup(api = {}) {
+  const canceled = []
+  const exports = {}
+  let unmount
+  runInNewContext(outputText, {
+    exports, clearTimeout() {}, setTimeout() {},
+    defineProps: () => ({ providerType: 'example' }),
+    defineModel: name => ref(name === 'busy' ? false : { region: 'old' }),
+    require(id) {
+      if (id === 'vue') return { ref, onBeforeUnmount(fn) { unmount = fn } }
+      if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
+      if (id === 'axios') return { isAxiosError: () => true }
+      if (id === '@/api/provider') return {
+        startProviderOAuthLogin: async () => ({ data: { session_id: 'id' } }),
+        cancelProviderOAuthLogin: async id => canceled.push(id),
+        ...api,
+      }
+      return {}
+    },
+  })
+  return { ...exports, unmount, canceled }
+}
+
+const confirmed = { data: { status: 'confirmed', config_patch: { access_token: 'new' } } }
+
+test('invalid pasted callback can be corrected without losing edits', async () => {
+  const ctx = setup({
+    async pollProviderOAuthLogin(id, url) {
+      if (url === 'bad') throw { response: { status: 400 } }
+      return confirmed
+    },
+  })
+  await ctx.start()
+  await ctx.poll('bad')
+  assert.equal(ctx.busy.value, true)
+  assert.equal(ctx.message.value, 'provider.oauth.invalid')
+  ctx.config.value.region = 'updated'
+  await ctx.poll('corrected')
+  assert.equal(ctx.config.value.region, 'updated')
+  assert.equal(ctx.config.value.access_token, 'new')
+  assert.equal(ctx.busy.value, false)
+  assert.deepEqual(ctx.canceled, ['id'])
+})
+
+test('leaving the form discards late credentials and releases the session', async () => {
+  const ctx = setup({ pollProviderOAuthLogin: async () => confirmed })
+  await ctx.start()
+  const pending = ctx.poll()
+  ctx.unmount()
+  await pending
+  assert.equal(ctx.config.value.access_token, undefined)
+  assert.deepEqual(ctx.canceled, ['id'])
+})
+
+test('leaving while starting also releases the late session', async () => {
+  const ctx = setup()
+  const pending = ctx.start()
+  ctx.unmount()
+  await pending
+  assert.deepEqual(ctx.canceled, ['id'])
+  assert.equal(ctx.busy.value, false)
+})
