@@ -157,6 +157,32 @@ class ProviderManager:
         cls._schemas.pop(provider_format, None)
         return True
 
+    async def delete_provider(self, provider_id: str) -> bool:
+        configs = self.kira_config.get("providers", {})
+        config = configs.pop(provider_id, None)
+        if config is None and provider_id not in self._providers:
+            return False
+        if config is not None:
+            try:
+                await self.kira_config.save_config_async()
+            except (config_loader.ConfigError, OSError):
+                configs[provider_id] = config
+                raise
+
+        self._providers.pop(provider_id, None)
+        self.reload_model_clients(provider_id, remove=True)
+        await self.wait_for_client_cleanup()
+        if config is None:
+            return True
+
+        provider_cls = self.get_provider_class(config.get("format"))
+        if provider_cls:
+            try:
+                await provider_cls.on_delete(config.get("provider_config") or {})
+            except Exception:
+                logger.exception("Failed to clean up deleted provider %s", provider_id)
+        return True
+
     def remove_provider_instances_by_format(self, provider_format: str) -> int:
         """Remove runtime instances while preserving their stored configuration."""
         removed = 0

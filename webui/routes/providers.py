@@ -620,20 +620,16 @@ class ProvidersRoutes(Routes):
 
     async def delete_provider(self, provider_id: str):
         if self.lifecycle and self.lifecycle.provider_manager:
-            found = False
-            if provider_id in self.lifecycle.provider_manager._providers:
-                del self.lifecycle.provider_manager._providers[provider_id]
-                found = True
-            if provider_id in self.lifecycle.kira_config.get("providers", {}):
-                del self.lifecycle.kira_config["providers"][provider_id]
-                self.lifecycle.kira_config.save_config()
-                found = True
+            try:
+                found = await self.lifecycle.provider_manager.delete_provider(
+                    provider_id
+                )
+            except (ConfigError, OSError) as e:
+                raise HTTPException(
+                    status_code=500, detail="Failed to save provider configuration"
+                ) from e
             if not found:
                 raise HTTPException(status_code=404, detail="Provider not found")
-            self.lifecycle.provider_manager.reload_model_clients(
-                provider_id, remove=True
-            )
-            await self.lifecycle.provider_manager.wait_for_client_cleanup()
             return
         if provider_id not in self._providers:
             raise HTTPException(status_code=404, detail="Provider not found")

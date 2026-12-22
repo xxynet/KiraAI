@@ -323,6 +323,10 @@ class BaseProvider(ABC):
         """Create an OAuth attempt for a provider declaring login_method=oauth."""
         return None
 
+    @classmethod
+    async def on_delete(cls, config: dict) -> None:
+        """Release persistent resources after deletion, including for inactive providers."""
+
     async def update_config(self, patch: dict) -> None:
         """Persist a partial provider configuration and refresh managed clients."""
         if self._config_updater is None:

@@ -10,7 +10,14 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError
+from core.config import KiraConfig, config_loader
+from core.provider import (
+    LLMRequest,
+    ModelInfo,
+    ModelType,
+    ProviderAPIError,
+    ProviderManager,
+)
 from core.provider.src.chatgpt import oauth
 from core.provider.src.chatgpt.provider import ChatGPTProvider
 
@@ -115,6 +122,49 @@ async def test_registration_and_reauthorization(monkeypatch):
                     sock.connect_ex(("127.0.0.1", urlsplit(handler.redirect_uri).port))
                     != 0
                 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["active", "inactive"])
+async def test_delete_chatgpt_credentials(monkeypatch, tmp_path, status):
+    monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(ProviderManager, "_registry", {"ChatGPT": ChatGPTProvider})
+    manager = object.__new__(ProviderManager)
+    manager._providers = {}
+    manager.kira_config = KiraConfig({"providers": {}})
+    configs = manager.kira_config["providers"]
+    host = oauth._host_id()
+    account = {"account_id": str(uuid4())}
+    path = oauth._path(account)
+    oauth._save(path, {"test": True})
+    configs["provider"] = {
+        "format": "ChatGPT",
+        "status": status,
+        "provider_config": account,
+    }
+    manager.set_provider("provider", configs["provider"])
+
+    assert await manager.delete_provider("provider")
+    assert not await manager.delete_provider("provider")
+    assert not path.exists()
+    assert oauth._host_id() == host
+    assert not json.loads(config_loader.CONFIG_PATH.read_text())["providers"]
+
+
+@pytest.mark.asyncio
+async def test_delete_waits_for_credential_write():
+    oauth._host_id()
+    account = {"account_id": str(uuid4())}
+    path = oauth._path(account)
+    async with oauth._account_locks[path]:
+        deletion = asyncio.create_task(ChatGPTProvider.on_delete(account))
+        await asyncio.sleep(0)
+        assert not deletion.done()
+        oauth._save(path, {"test": True})
+    await deletion
+    assert not path.exists()
+    await ChatGPTProvider.on_delete(account)
+    await ChatGPTProvider.on_delete({})
 
 
 def test_missing_plan_permission_and_invalid_registration():

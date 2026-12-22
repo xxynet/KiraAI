@@ -4,7 +4,7 @@ from core.provider import BaseProvider, ModelType, RemoteModelInfo
 from core.provider.model_sources import models_dev_client
 
 from .model_clients import ChatGPTLLMClient
-from .oauth import RESOURCE, ChatGPTLoginHandler, access_token
+from .oauth import RESOURCE, ChatGPTLoginHandler, access_token, delete_credentials
 
 
 class ChatGPTProvider(BaseProvider):
@@ -13,6 +13,10 @@ class ChatGPTProvider(BaseProvider):
     @classmethod
     def create_oauth_login_handler(cls, config: dict) -> ChatGPTLoginHandler:
         return ChatGPTLoginHandler(config)
+
+    @classmethod
+    async def on_delete(cls, config: dict) -> None:
+        await delete_credentials(config)
 
     async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
         if model_type not in self.models:

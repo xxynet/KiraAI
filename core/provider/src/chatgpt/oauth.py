@@ -118,6 +118,14 @@ def _credentials(tokens: dict, previous: dict) -> dict:
     }
 
 
+async def delete_credentials(config: dict) -> None:
+    if not config.get("account_id"):
+        return
+    path = _path(config)
+    async with _account_locks[path]:
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+
+
 async def access_token(config: dict) -> str:
     path = _path(config)
     record = await asyncio.to_thread(_read, path)
@@ -224,5 +232,7 @@ class ChatGPTLoginHandler(OAuthLoginHandler):
         )
         path = self._path or _directory() / f"{uuid4()}.json"
         async with _account_locks[path]:
+            if self._path and not await asyncio.to_thread(path.exists):
+                raise ProviderAPIError("ChatGPT credentials missing. Sign in again.")
             await asyncio.to_thread(_save, path, record)
         return {"account_id": path.stem, "account_email": record["email"]}
