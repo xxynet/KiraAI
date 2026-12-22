@@ -516,13 +516,28 @@ class ProviderManager:
         if provider_name in self._registry:
             provider_id = uuid.uuid4().hex[:8]
             provider_config = self.generate_provider_config(provider_name, provider_id)
-            provider_inst = self._registry[provider_name](
-                provider_id, name, provider_config
-            )
-            self._providers[provider_id] = provider_inst
-            return True
+            if provider_config is None:
+                return False
+            self.set_provider(provider_id, {**provider_config, "name": name})
+            return provider_id in self._providers
         else:
             return False
+
+    async def update_provider_config(self, provider: BaseProvider, patch: dict) -> None:
+        provider_id = provider.provider_id
+
+        if self.get_provider(provider_id) is not provider:
+            raise ProviderAPIError("Provider is no longer active")
+
+        def publish(config: dict) -> None:
+            provider.provider_config = config
+            self.reload_model_clients(provider_id)
+
+        await self.kira_config.update_config(
+            ("providers", provider_id, "provider_config"),
+            patch,
+            on_update=publish,
+        )
 
     def _save_provider_models(self, provider_id: str, provider_config: dict):
         """Persist model changes without replacing the provider instance."""
@@ -1042,6 +1057,7 @@ class ProviderManager:
                 )
 
         if provider_inst:
+            provider_inst._config_updater = self.update_provider_config
             self._providers[provider_id] = provider_inst
         else:
             self._providers.pop(provider_id, None)

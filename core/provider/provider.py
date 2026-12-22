@@ -1,7 +1,7 @@
 import asyncio
 import base64
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from io import BytesIO
@@ -313,6 +313,15 @@ class BaseProvider(ABC):
         self.provider_id: str = provider_id
         self.provider_name: str = provider_name
         self.provider_config: dict = provider_config
+        self._config_updater: Callable[[BaseProvider, dict], Awaitable[None]] | None = (
+            None
+        )
+
+    async def update_config(self, patch: dict) -> None:
+        """Persist a partial provider configuration and refresh managed clients."""
+        if self._config_updater is None:
+            raise ProviderAPIError("Provider is not managed by a ProviderManager")
+        await self._config_updater(self, patch)
 
     def get_model_client(self, model_type: ModelType) -> BaseModelClient:
         if model_type not in self.models:

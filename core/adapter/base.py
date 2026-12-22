@@ -36,6 +36,12 @@ class BaseAdapter(ABC):
         self.access = AccessController()
         self._capabilities: dict[type[BaseCapability[Any]], BaseCapability[Any]] = {}
 
+    async def update_config(self, patch: dict) -> None:
+        """Persist adapter-owned state without restarting this instance."""
+        if self.ctx.config_updater is None:
+            raise RuntimeError("Adapter is not managed by an AdapterManager")
+        await self.ctx.config_updater(self, patch)
+
     @property
     @deprecated(
         "message_types is deprecated; use IMCapability.get_message_metadata().supported_elements instead"

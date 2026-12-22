@@ -2,10 +2,8 @@
 
 import asyncio
 import base64
-import copy
 import hashlib
 from pathlib import Path
-from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -71,7 +69,7 @@ class FakeClient:
         return "fake-download"
 
 
-def make_adapter(config=None, name="wechat"):
+def make_adapter(config=None, name="wechat", *, config_updater=None):
     settings = {
         "weixin_oc_token": "test-token",
         "weixin_oc_account_id": "test-account",
@@ -82,7 +80,9 @@ def make_adapter(config=None, name="wechat"):
         enabled=True, adapter_id=f"{name}-test", name=name,
         platform="weixin_oc", config=settings,
     )
-    adapter = WeixinOCAdapter(AdapterContext(info, asyncio.Queue()))
+    adapter = WeixinOCAdapter(
+        AdapterContext(info, asyncio.Queue(), config_updater=config_updater)
+    )
     adapter.client = FakeClient()
     return adapter
 
@@ -334,16 +334,20 @@ async def test_successful_poll_does_not_back_off(monkeypatch):
 async def test_expired_session_clears_credentials_and_persists_state(monkeypatch):
     adapter = make_adapter({"weixin_oc_sync_buf": "previous"})
     adapter._context_tokens["123"] = "old-context"
-    saved = []
-    monkeypatch.setattr(adapter, "_persist_account_state", lambda config: saved.append(config))
+    save = AsyncMock()
+    monkeypatch.setattr(adapter, "update_config", save)
     adapter.client.responses.append({"ret": 0, "errcode": -14, "errmsg": "secret-response"})
     await adapter._poll_inbound_updates()
     assert adapter.token is None
     assert adapter.client.token is None
     assert adapter._sync_buf == ""
     assert not adapter._context_tokens
-    assert saved[0]["weixin_oc_token"] == ""
-    assert saved[0]["weixin_oc_sync_buf"] == ""
+    save.assert_awaited_once_with({
+        "weixin_oc_token": "",
+        "weixin_oc_sync_buf": "",
+        "weixin_oc_account_id": "test-account",
+        "weixin_oc_base_url": adapter.base_url,
+    })
     assert "secret-response" not in adapter._last_inbound_error
 
 
@@ -681,7 +685,7 @@ async def test_denied_media_message_does_not_download_or_cache_context():
 
 async def test_invalidated_account_stops_runner_and_closes_once(monkeypatch):
     adapter = make_adapter()
-    monkeypatch.setattr(adapter, "_persist_account_state", Mock())
+    monkeypatch.setattr(adapter, "update_config", AsyncMock())
     adapter.client.responses.append({"errcode": -14})
     task = await start_adapter(adapter)
     with pytest.raises(RuntimeError, match="no longer valid"):
@@ -733,64 +737,52 @@ async def test_stop_interrupts_error_backoff_without_logging_raw_exception(monke
     assert adapter.client.close_count == 1
 
 
-async def test_account_state_save_failure_keeps_client_in_sync(monkeypatch):
-    adapter = make_adapter()
+async def test_account_state_save_failure_keeps_client_in_sync(monkeypatch, tmp_path):
+    from core.adapter import AdapterManager
+    from core.config import KiraConfig, config_loader
+
+    monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
+    manager = object.__new__(AdapterManager)
+    adapter = make_adapter(config_updater=manager.update_adapter_config)
+    manager._adapters = {adapter.info.name: adapter}
+    manager.kira_config = KiraConfig({
+        "adapters": {adapter.info.adapter_id: {"config": adapter.config}},
+    })
+    before = config_loader.CONFIG_PATH.read_bytes()
     adapter.token = None
     adapter.logger = Mock()
-    monkeypatch.setattr(
-        adapter, "_persist_account_state", Mock(side_effect=RuntimeError("secret-response")),
-    )
+    monkeypatch.setattr(config_loader.os, "replace", Mock(side_effect=OSError("disk full")))
     await adapter._save_account_state()
     assert adapter.client.token is None
     assert adapter.info.config["weixin_oc_token"] == ""
-    assert "secret-response" not in str(adapter.logger.mock_calls)
+    assert adapter.config is manager.kira_config["adapters"][adapter.info.adapter_id]["config"]
+    assert config_loader.CONFIG_PATH.read_bytes() == before
+    adapter.logger.error.assert_called_once()
 
 
-async def test_concurrent_account_saves_preserve_both_accounts(monkeypatch):
-    from core.config import config_loader
+async def test_concurrent_account_saves_preserve_both_accounts(monkeypatch, tmp_path):
+    from core.adapter import AdapterManager
+    from core.config import KiraConfig, config_loader
 
-    first, second = make_adapter(), make_adapter(name="other")
-    stored = {"adapters": {
-        first.info.adapter_id: {"config": {}},
-        second.info.adapter_id: {"config": {}},
-    }}
-    first_loaded, release = Event(), Event()
-    second_entered, second_loaded = Event(), Event()
+    monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
+    manager = object.__new__(AdapterManager)
+    first = make_adapter(config_updater=manager.update_adapter_config)
+    second = make_adapter(name="other", config_updater=manager.update_adapter_config)
+    manager.kira_config = KiraConfig({"adapters": {}})
+    manager._adapters = {a.info.name: a for a in (first, second)}
+    for adapter in (first, second):
+        manager.kira_config["adapters"][adapter.info.adapter_id] = {
+            "config": {**adapter.config, "unrelated": adapter.info.name},
+        }
+        adapter.token = adapter.info.name
 
-    class FakeConfig(dict):
-        def __init__(self):
-            super().__init__(copy.deepcopy(stored))
-            if first_loaded.is_set():
-                second_loaded.set()
-            else:
-                first_loaded.set()
-                if not release.wait(5):
-                    raise RuntimeError("test save timed out")
-
-        def save_config(self):
-            stored.update(copy.deepcopy(self))
-
-    monkeypatch.setattr(config_loader, "KiraConfig", FakeConfig)
-    persist_second = second._persist_account_state
-
-    def second_worker(config):
-        second_entered.set()
-        persist_second(config)
-
-    monkeypatch.setattr(second, "_persist_account_state", second_worker)
-    first_task = asyncio.create_task(first._save_account_state())
-    second_task = None
-    try:
-        assert await asyncio.to_thread(first_loaded.wait, 1)
-        second_task = asyncio.create_task(second._save_account_state())
-        assert await asyncio.to_thread(second_entered.wait, 1)
-        assert not second_loaded.is_set()
-    finally:
-        release.set()
-        await asyncio.gather(*[task for task in (first_task, second_task) if task])
-    assert second_loaded.is_set()
-    assert stored["adapters"][first.info.adapter_id]["config"] == first.info.config
-    assert stored["adapters"][second.info.adapter_id]["config"] == second.info.config
+    await asyncio.gather(first._save_account_state(), second._save_account_state())
+    stored = KiraConfig({"adapters": {}})
+    for adapter in (first, second):
+        config = stored["adapters"][adapter.info.adapter_id]["config"]
+        assert config == adapter.info.config == adapter.config
+        assert config["weixin_oc_token"] == config["unrelated"] == adapter.info.name
+        assert adapter.client.token == adapter.info.name
 
 
 @pytest.mark.parametrize("element", [Image, Sticker, Video, File])
