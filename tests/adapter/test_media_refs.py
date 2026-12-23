@@ -134,6 +134,27 @@ async def test_native_mode_keeps_each_image_and_its_path(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_native_mode_redownloads_evicted_image_before_persistence(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr("core.utils.path_utils._data_dir", tmp_path)
+
+    async def download(_url, path):
+        Path(path).write_bytes(PNG_BYTES)
+        return SimpleNamespace(headers={"Content-Type": "image/png"})
+
+    monkeypatch.setattr("core.chat.message_elements.download_file", download)
+    image = Image("https://example.org/photo.png", name="photo.png")
+    await MessageFormatter(Mock()).format_to_text(
+        MessageChain([image]), capabilities={"image_recognition": {"mode": "native"}}
+    )
+    (tmp_path / "temp/photo.png").unlink()
+
+    reference = await media_refs.store_session_media(image, "session", "message")
+    assert (tmp_path / reference["path"]).read_bytes() == PNG_BYTES
+
+
+@pytest.mark.asyncio
 async def test_native_mode_keeps_attachment_marker_on_path_failure():
     image = Image(PNG_DATA_URL)
     image.to_path = AsyncMock(side_effect=OSError("unavailable"))

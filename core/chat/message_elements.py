@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -352,7 +353,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
     async def to_path(self) -> str:
         if self.file_type == "path" and self.file:
             return os.path.abspath(self.file)
-        if self._temp_path:
+        if self._temp_path and await asyncio.to_thread(os.path.isfile, self._temp_path):
             return self._temp_path
         if not self.name:
             guessed_name = self.guess_name()
