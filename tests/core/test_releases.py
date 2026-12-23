@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -346,3 +347,27 @@ def test_apply_failure_logs_rollback_errors(tmp_path: Path, monkeypatch, caplog)
     with caplog.at_level(logging.ERROR, logger="core.utils.update_transaction"), pytest.raises(ValueError, match="missing.py"):
         tx.apply()
     assert "Update recovery could not restore 'x': locked" in caplog.messages
+
+
+def test_rollback_preserves_original_dangling_symlink(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    link = root / "dangling"
+    try:
+        link.symlink_to("nonexistent-target")
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable on this host: {exc}")
+
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    staged_dir = stage / "dangling"
+    staged_dir.mkdir()
+    (staged_dir / "file.txt").write_text("new", encoding="utf-8")
+
+    tx = UpdateTransaction(root, stage, ["dangling", "missing.py"])
+    assert tx.data["actions"][0]["had_original"] is True
+    with pytest.raises(ValueError, match="missing.py"):
+        tx.apply()
+
+    assert link.is_symlink()
+    assert os.readlink(link) == "nonexistent-target"
+    assert not (root / JOURNAL_NAME).exists()

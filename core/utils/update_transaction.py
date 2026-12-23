@@ -78,7 +78,7 @@ class UpdateTransaction:
             "actions": [
                 {
                     "name": name,
-                    "had_original": (self.root / name).exists(),
+                    "had_original": os.path.lexists(self.root / name),
                     "state": "pending",
                 }
                 for name in names
