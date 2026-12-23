@@ -429,9 +429,7 @@ class SkillsRoutes(Routes):
         try:
             skills_manager = self.lifecycle.skills_manager
             async with self._content_lock:
-                success = await asyncio.to_thread(
-                    skills_manager.set_skill_enabled, skill_name, enabled
-                )
+                success = skills_manager.set_skill_enabled(skill_name, enabled)
             if not success:
                 raise HTTPException(
                     status_code=404, detail=f"Skill '{skill_name}' not found"
