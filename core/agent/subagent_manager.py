@@ -1047,6 +1047,10 @@ class SubAgentManager:
         self._changed()
         return self._info(session, agent)
 
+    async def delete_agent(self, agent_id: str, *, caller_id: str) -> None:
+        session = await self._session(agent_id, caller_id)
+        await self.session_manager.delete_session(session.sid)
+
     async def interrupt(
         self, target: str | Session, *, caller_id: str | None = None
     ) -> dict:

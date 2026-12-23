@@ -420,39 +420,20 @@ class ProvidersRoutes(Routes):
             self._providers[provider_id] = provider
             return provider
 
-        provider_id = _generate_id()
-        provider_type = payload.type
         try:
-            generated_config = self.lifecycle.provider_manager.generate_provider_config(
-                provider_type, provider_id
+            provider_id = await self.lifecycle.provider_manager.create_provider(
+                payload.type, payload.name, payload.config, payload.status
             )
-            if not generated_config:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Failed to generate config for type {provider_type}",
-                )
-            if payload.config:
-                generated_config["provider_config"].update(payload.config)
-            if payload.name:
-                generated_config["name"] = payload.name
-            generated_config["status"] = payload.status
-            self.lifecycle.kira_config["providers"][provider_id] = generated_config
-            self.lifecycle.kira_config.save_config()
-            config_for_instantiation = generated_config.copy()
-            self.lifecycle.provider_manager.set_provider(
-                provider_id, config_for_instantiation
+        except (ConfigError, OSError) as e:
+            raise HTTPException(
+                status_code=500, detail="Failed to save provider configuration"
+            ) from e
+        if not provider_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to generate config for type {payload.type}",
             )
-            provider_info = self.lifecycle.provider_manager.get_provider_info(
-                provider_id
-            )
-            if not provider_info:
-                raise HTTPException(
-                    status_code=500, detail="Failed to read created provider"
-                )
-            return await self.get_provider(provider_id)
-        except Exception as e:
-            logger.error(f"Error creating provider: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+        return await self.get_provider(provider_id)
 
     async def get_provider(self, provider_id: str):
         if self.lifecycle and self.lifecycle.provider_manager:
@@ -477,29 +458,21 @@ class ProvidersRoutes(Routes):
 
     async def update_provider(self, provider_id: str, payload: ProviderBase):
         if self.lifecycle and self.lifecycle.provider_manager:
-            config = self.lifecycle.kira_config.get("providers", {}).get(provider_id)
-            if not config:
-                raise HTTPException(status_code=404, detail="Provider not found")
-            if payload.config:
-                config["provider_config"].update(payload.config)
-            if payload.name:
-                config["name"] = payload.name
-            if "status" in payload.model_fields_set:
-                config["status"] = payload.status
-            self.lifecycle.kira_config["providers"][provider_id] = config
-            self.lifecycle.kira_config.save_config()
-            config_for_instantiation = config.copy()
-            self.lifecycle.provider_manager.set_provider(
-                provider_id, config_for_instantiation
-            )
-            await self.lifecycle.provider_manager.wait_for_client_cleanup()
-            provider_info = self.lifecycle.provider_manager.get_provider_info(
-                provider_id
-            )
-            if not provider_info:
-                raise HTTPException(
-                    status_code=500, detail="Failed to read updated provider"
+            try:
+                found = await self.lifecycle.provider_manager.update_provider(
+                    provider_id,
+                    name=payload.name,
+                    settings=payload.config,
+                    status=payload.status
+                    if "status" in payload.model_fields_set
+                    else None,
                 )
+            except (ConfigError, OSError) as e:
+                raise HTTPException(
+                    status_code=500, detail="Failed to save provider configuration"
+                ) from e
+            if not found:
+                raise HTTPException(status_code=404, detail="Provider not found")
             return await self.get_provider(provider_id)
         provider = self._providers.get(provider_id)
         if not provider:
@@ -512,24 +485,16 @@ class ProvidersRoutes(Routes):
         self, provider_id: str, payload: ProviderStatusUpdateRequest
     ):
         if self.lifecycle and self.lifecycle.provider_manager:
-            config = self.lifecycle.kira_config.get("providers", {}).get(provider_id)
-            if not config:
-                raise HTTPException(status_code=404, detail="Provider not found")
-            had_status = "status" in config
-            previous_status = config.get("status")
-            config["status"] = payload.status
             try:
-                self.lifecycle.kira_config.save_config(raise_on_error=True)
+                found = await self.lifecycle.provider_manager.update_provider(
+                    provider_id, status=payload.status
+                )
             except (ConfigError, OSError) as e:
-                if had_status:
-                    config["status"] = previous_status
-                else:
-                    config.pop("status", None)
                 raise HTTPException(
                     status_code=500, detail="Failed to save provider status"
                 ) from e
-            self.lifecycle.provider_manager.set_provider(provider_id, config)
-            await self.lifecycle.provider_manager.wait_for_client_cleanup()
+            if not found:
+                raise HTTPException(status_code=404, detail="Provider not found")
             return await self.get_provider(provider_id)
         provider = self._providers.get(provider_id)
         if not provider:

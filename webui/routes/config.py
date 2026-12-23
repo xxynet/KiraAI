@@ -78,17 +78,11 @@ class ConfigRoutes(Routes):
         if not self.lifecycle or not getattr(self.lifecycle, "kira_config", None):
             raise HTTPException(status_code=500, detail="Configuration not available")
         config = self.lifecycle.kira_config
-        # Replace-on-send semantics are intentional: each section sent by the
-        # client fully replaces the stored section so the WebUI can delete items
-        # (e.g. remove an adapter) by omitting them. To avoid type-confusion
-        # corruption, validate that every section *present* in the payload is an
-        # object/dict and reject with HTTP 400 otherwise; sections the client did
-        # not send are left untouched (present-only assignment).
+        # Older clients send full snapshots. Only AdapterManager may change adapters.
         for section in (
             "bot_config",
             "models",
             "logging",
-            "adapters",
             "network",
             "locale",
         ):
@@ -123,7 +117,6 @@ class ConfigRoutes(Routes):
                     )
         models = payload.get("models")
         logging_config = payload.get("logging")
-        adapters_config = payload.get("adapters")
         network_config = payload.get("network")
         updated = False
         if "bot_config" in payload:
@@ -158,9 +151,6 @@ class ConfigRoutes(Routes):
                     logger.info("Logging configuration applied")
                 except Exception as e:
                     logger.error(f"Failed to apply logging config, not saving: {e}")
-        if "adapters" in payload:
-            config["adapters"] = adapters_config
-            updated = True
         if "network" in payload:
             config["network"] = network_config
             updated = True

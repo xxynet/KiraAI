@@ -1066,3 +1066,43 @@ async def test_readiness_checked_after_media_resolution(manager, monkeypatch, st
             pending.cancel()
         await asyncio.gather(pending, return_exceptions=True)
         await manager.terminate()
+
+
+def test_create_saves_complete_provider_once(api, manager, monkeypatch):
+    writes = []
+    write = KiraConfig._write_config
+
+    def capture(self, data, revision, **kwargs):
+        writes.append(data)
+        return write(self, data, revision, **kwargs)
+
+    monkeypatch.setattr(KiraConfig, "_write_config", capture)
+    response = api.post("/api/providers", json={
+        "name": "New", "type": "stub", "status": "inactive", "config": {"key": "value"},
+    })
+    assert response.status_code == 201
+    assert len(writes) == 1
+    config = writes[0]["providers"][response.json()["id"]]
+    assert config["name"] == "New"
+    assert config["status"] == "inactive"
+    assert config["provider_config"]["key"] == "value"
+
+
+@pytest.mark.parametrize("method,path", [("post", ""), ("put", "/provider")])
+def test_user_provider_write_failure_preserves_state(api, manager, monkeypatch, method, path):
+    from copy import deepcopy
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    before = deepcopy(manager.kira_config["providers"])
+    instances = manager.get_all_providers()
+    disk = config_loader.CONFIG_PATH.read_bytes()
+    monkeypatch.setattr(KiraConfig, "_write_config", fail)
+    response = api.request(method, "/api/providers" + path, json={
+        "name": "Changed", "type": "stub", "config": {"key": "new"},
+    })
+    assert response.status_code == 500
+    assert manager.kira_config["providers"] == before
+    assert manager.get_all_providers() == instances
+    assert config_loader.CONFIG_PATH.read_bytes() == disk

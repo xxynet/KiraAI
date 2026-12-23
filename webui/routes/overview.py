@@ -66,12 +66,10 @@ class OverviewRoutes(Routes):
             try:
                 providers_config = self.lifecycle.kira_config.get("providers", {}) or {}
                 total_providers = len(providers_config)
-                active_providers = len(
-                    [
-                        provider_id
-                        for provider_id in providers_config
-                        if provider_id in self.lifecycle.provider_manager._providers
-                    ]
+                active_providers = sum(
+                    self.lifecycle.provider_manager.get_provider(provider_id)
+                    is not None
+                    for provider_id in providers_config
                 )
             except Exception as e:
                 logger.error(f"Failed to collect provider stats for overview: {e}")

@@ -6,7 +6,7 @@ import json
 import os
 import time
 import uuid
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
 from functools import cached_property, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -536,10 +536,12 @@ class ProviderManager:
         """
         if provider_name in self._registry:
             provider_id = uuid.uuid4().hex[:8]
-            provider_config = self.generate_provider_config(provider_name, provider_id)
+            provider_config = self.generate_provider_config(
+                provider_name, provider_id, name=name
+            )
             if provider_config is None:
                 return False
-            self.set_provider(provider_id, {**provider_config, "name": name})
+            self.set_provider(provider_id, provider_config)
             return provider_id in self._providers
         else:
             return False
@@ -1016,12 +1018,7 @@ class ProviderManager:
         if need_save:
             self.kira_config.save_config()
 
-    def generate_provider_config(self, provider_format: str, provider_id: str):
-        """
-        Generate provider config file from schema.json.
-        Saves to data/config/provider_{provider_id}.json.
-        """
-
+    def _build_provider_config(self, provider_format: str, provider_id: str):
         schema = self.get_schema(provider_format)
         if not schema:
             logger.error(f"No schema found for provider format: {provider_format}")
@@ -1043,13 +1040,81 @@ class ProviderManager:
             if isinstance(field, BaseConfigField):
                 generated_config["provider_config"][field.key] = field.default
 
-        try:
-            self.kira_config["providers"][provider_id] = generated_config
-            self.kira_config.save_config()
-            logger.info(f"Generated config for provider {provider_id}")
-        except Exception as e:
-            logger.error(f"Failed to save generated config for {provider_id}: {e}")
         return generated_config
+
+    @contextmanager
+    def _pending_provider_config(self, provider_id: str, config: dict):
+        configs = self.kira_config["providers"]
+        original = configs.get(provider_id)
+        configs[provider_id] = config
+        try:
+            yield
+        except Exception:
+            if configs.get(provider_id) is config:
+                if original is None:
+                    del configs[provider_id]
+                else:
+                    configs[provider_id] = original
+            raise
+
+    def generate_provider_config(
+        self, provider_format: str, provider_id: str, *, name: str | None = None
+    ):
+        config = self._build_provider_config(provider_format, provider_id)
+        if config is None:
+            return None
+        config["name"] = name or provider_id
+        with self._pending_provider_config(provider_id, config):
+            self.kira_config.save_config(raise_on_error=True)
+        return config
+
+    async def _save_provider(self, provider_id: str, config: dict) -> None:
+        with self._pending_provider_config(provider_id, config):
+            await self.kira_config.save_config_async()
+        configs = self.kira_config["providers"]
+        if configs.get(provider_id) is config:
+            self.set_provider(provider_id, config)
+        await self.wait_for_client_cleanup()
+
+    async def create_provider(
+        self, provider_format: str, name: str, settings: dict | None, status: str
+    ) -> str | None:
+        provider_id = uuid.uuid4().hex[:12]
+        config = self._build_provider_config(provider_format, provider_id)
+        if config is None:
+            return None
+        config["name"] = name or provider_id
+        config["status"] = status
+        config["provider_config"].update(settings or {})
+        await self._save_provider(provider_id, config)
+        return provider_id
+
+    @cached_property
+    def _edit_lock(self) -> asyncio.Lock:
+        return asyncio.Lock()
+
+    async def update_provider(
+        self,
+        provider_id: str,
+        *,
+        name: str | None = None,
+        settings: dict | None = None,
+        status: str | None = None,
+    ) -> bool:
+        """User edits replace the instance only after a successful save."""
+        async with self._edit_lock:
+            original = self.kira_config["providers"].get(provider_id)
+            if original is None:
+                return False
+            config = copy.deepcopy(original)
+            if settings:
+                config["provider_config"].update(settings)
+            if name:
+                config["name"] = name
+            if status is not None:
+                config["status"] = status
+            await self._save_provider(provider_id, config)
+        return True
 
     def set_provider(self, provider_id: str, provider: dict):
         if provider.get("status", "active") != "active":
