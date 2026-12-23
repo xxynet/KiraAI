@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
 const view = readFileSync(new URL('../src/views/ProviderView.vue', import.meta.url), 'utf8')
-const handlers = view.slice(view.indexOf('function matchesProviderType'), view.indexOf('async function handleCreate()'))
+const handlers = view.slice(view.indexOf('function openCreateDialog'), view.indexOf('async function handleCreate()'))
 const names = readFileSync(new URL('../src/utils/availableName.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(names + handlers, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
@@ -56,16 +56,19 @@ test('automatic names follow type until edited and resume after clearing or reop
   assert.equal(ctx.createForm.value.name, 'Alpha-2')
 })
 
-test('provider search matches names, descriptions and IDs across languages', () => {
-  const ctx = openDialog()
+test('card search matches names, descriptions and IDs across languages', () => {
+  const picker = readFileSync(new URL('../src/components/common/TypeCardPicker.vue', import.meta.url), 'utf8')
+  const source = picker.slice(picker.indexOf('function matchesType'), picker.indexOf('</script>'))
+  const ctx = {}
+  runInNewContext(ts.transpile(source, { target: ts.ScriptTarget.ES2020 }), ctx)
   const type = {
     id: 'cloud_cn', display_name: 'CloudAI', description: 'Text generation',
     locales: { zh: { display_name: '云服务', description: '生成文本' } },
   }
   for (const query of ['_cn', 'cloudai', 'generation', '云服务', '生成']) {
-    assert.equal(ctx.matchesProviderType(type, query), true)
+    assert.equal(ctx.matchesType(type, query), true)
   }
-  assert.equal(ctx.matchesProviderType(type, 'other'), false)
+  assert.equal(ctx.matchesType(type, 'other'), false)
 })
 
 test('returning to cards keeps the search and ignores a late schema response', async () => {

@@ -190,43 +190,18 @@
 
     <!-- Create Provider Dialog -->
     <Modal v-model="createDialogVisible" :content-class="createForm.type ? 'max-w-md' : 'max-w-3xl'" :title="$t('provider.add')">
-      <template v-if="!createForm.type">
-        <UiSearchInput
-          v-model="providerSearch"
-          class="mx-5 my-4 shrink-0 text-sm"
-          :placeholder="$t('provider.search_type')"
-        />
-        <div class="overflow-y-auto px-5 pb-5">
-          <div v-if="loadingTypes" class="flex justify-center py-12 text-theme-subtle">
-            <IconSpinner class="w-6 h-6 animate-spin" />
-          </div>
-          <div v-else-if="filteredProviderTypes.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              v-for="type in filteredProviderTypes"
-              :key="type.id"
-              type="button"
-              class="flex items-center gap-3 rounded-xl border border-control bg-[var(--color-surface-raised)] p-3 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[var(--color-hover)] focus-visible:outline-[var(--color-accent)]"
-              :disabled="pendingCreateType === type.id"
-              :aria-busy="pendingCreateType === type.id"
-              @click="onCreateTypeChange(type.id)"
-            >
-              <span class="grid place-items-center shrink-0 w-10 h-10 rounded-lg border border-divider bg-[var(--color-surface)]">
-                <img v-if="type.icon || (isDark && type.icon_dark)" :src="(isDark && type.icon_dark) || type.icon || undefined" alt="" class="w-6 h-6 object-contain" />
-                <IconCpu v-else class="w-6 h-6 text-theme-subtle" />
-              </span>
-              <span class="min-w-0">
-                <span class="block truncate text-sm font-semibold text-theme-strong">{{ localize(type, 'display_name', type.id) }}</span>
-                <span class="block truncate text-xs mt-1 text-theme-subtle" :title="localize(type, 'description', type.id)">{{ localize(type, 'description', type.id) }}</span>
-              </span>
-              <IconSpinner v-if="showCreateSpinner && pendingCreateType === type.id" class="ml-auto w-5 h-5 shrink-0 animate-spin text-theme-subtle" aria-hidden="true" />
-            </button>
-          </div>
-          <div v-else role="status" class="text-center py-12 text-sm text-theme-subtle">
-            <IconSearch class="w-10 h-10 mx-auto mb-3 text-theme-faint" aria-hidden="true" />
-            <p>{{ $t('provider.no_matching_types') }}</p>
-          </div>
-        </div>
-      </template>
+      <TypeCardPicker
+        v-if="!createForm.type"
+        v-model="providerSearch"
+        :types="providerTypes"
+        :loading="loadingTypes"
+        :pending="createDialogVisible ? pendingCreateType : ''"
+        :placeholder="$t('provider.search_type')"
+        :empty-text="$t('provider.no_matching_types')"
+        @select="onCreateTypeChange"
+      >
+        <template #fallback><IconCpu class="w-6 h-6 text-theme-subtle" /></template>
+      </TypeCardPicker>
       <div v-else class="px-6 py-4 flex-1 overflow-y-auto">
         <button type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-accent)]" :disabled="creating || creatingLogin" @click="onCreateTypeChange('')">
           <IconChevronDown class="w-4 h-4 rotate-90" />
@@ -399,7 +374,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
@@ -416,10 +391,10 @@ import ProviderOAuthLogin from '@/components/ProviderOAuthLogin.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
-import UiSearchInput from '@/components/ui/UiSearchInput.vue'
+import TypeCardPicker from '@/components/common/TypeCardPicker.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { IconSearch, IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
+import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
 import ModelSettings from '@/components/ModelSettings.vue'
 import ModelCapabilityIcons from '@/components/ModelCapabilityIcons.vue'
 import type { ModelMetadata, ConfiguredModel, ProviderModels, ProviderResponse, ProviderType, RemoteModelInfo } from '@/types'
@@ -480,23 +455,9 @@ const createDialogVisible = ref(false)
 const createForm = ref({ name: '', nameEdited: false, type: '', config: {} as Record<string, any> })
 const createSchema = ref<any>(null)
 const pendingCreateType = ref('')
-const showCreateSpinner = ref(false)
-
-watch([pendingCreateType, createDialogVisible], ([type, visible], _, onCleanup) => {
-  showCreateSpinner.value = false
-  if (!type || !visible) return
-  const timer = window.setTimeout(() => { showCreateSpinner.value = true }, 150)
-  onCleanup(() => window.clearTimeout(timer))
-})
-
 const providerSearch = ref('')
 const loadingTypes = ref(false)
 const selectedCreateType = computed(() => providerTypes.value.find(type => type.id === createForm.value.type))
-const filteredProviderTypes = computed(() => {
-  const query = providerSearch.value.trim().toLowerCase()
-  if (!query) return providerTypes.value
-  return providerTypes.value.filter(type => matchesProviderType(type, query))
-})
 const loginRequired = computed(() => {
   const field = createSchema.value?.login_ui?.required_field
   return !!field && !createForm.value.config[field]
@@ -669,12 +630,6 @@ async function selectProvider(id: string) {
       providerModels.value = {}
     }
   }
-}
-
-function matchesProviderType(type: ProviderType, query: string) {
-  return type.id.toLowerCase().includes(query) || [type, ...Object.values(type.locales ?? {})].some(
-    item => item.display_name?.toLowerCase().includes(query) || item.description?.toLowerCase().includes(query),
-  )
 }
 
 function openCreateDialog() {
