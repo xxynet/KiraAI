@@ -2,6 +2,7 @@ import asyncio
 import json
 import socket
 import time
+from functools import partial
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from core.provider import (
     ProviderAPIError,
     ProviderManager,
 )
-from core.provider.src.chatgpt import oauth
+from core.provider.src.chatgpt import model_clients, oauth
 from core.provider.src.chatgpt.provider import ChatGPTProvider
 
 
@@ -231,6 +232,9 @@ async def test_catalog_and_rotating_credentials_during_stream(
                     ]
                 },
             )
+        pytest.fail(f"Unexpected HTTP request: {request.url.path}")
+
+    async def respond(request):
         assert str(request.url) == oauth.RESOURCE + "/responses"
         requests.append(request.headers["authorization"])
         payload = json.loads(request.content)
@@ -291,6 +295,14 @@ async def test_catalog_and_rotating_credentials_during_stream(
         }
     ]
     request.tool_choice = "auto"
+    monkeypatch.setattr(
+        model_clients,
+        "AsyncOpenAI",
+        partial(
+            model_clients.AsyncOpenAI,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ),
+    )
     await client.initialize()
     stream = client.chat_stream(
         request, temperature=1, top_p=1, max_tokens=10, previous_response_id="x"
