@@ -232,7 +232,7 @@ async def test_native_render_during_cache_lookup_preserves_caption(visual, monke
     label = visual.type.name
 
     async def cache_miss(key):
-        assert await visual.to_text(native) == f"[{label} attached]"
+        assert await visual.to_text(native) == f"[{label} attached, file_path: data/test.png]"
         return None
 
     cache = SimpleNamespace(get=cache_miss, set=AsyncMock())
@@ -244,7 +244,7 @@ async def test_native_render_during_cache_lookup_preserves_caption(visual, monke
     )
     describe.assert_awaited_once()
     cache.set.assert_awaited_once_with("hash", "description")
-    assert await visual.to_text(native) == f"[{label} attached]"
+    assert await visual.to_text(native) == f"[{label} attached, file_path: data/test.png]"
     assert visual.caption == "description"
 
 

@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -243,12 +244,13 @@ async def test_buffer_filter_preserves_remaining_events_and_uses_last_matched_me
 
 
 @pytest.mark.anyio
-async def test_formatter_native_mode_recurses_without_calling_vlm():
+async def test_formatter_native_mode_recurses_without_calling_vlm(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.utils.path_utils._data_dir", tmp_path)
     config = SimpleNamespace(get_config=lambda key, default=None: default)
     provider = Mock()
     cache = SimpleNamespace(get=AsyncMock(), set=AsyncMock())
     formatter = MessageFormatter(config, provider_mgr=provider, image_desc_cache=cache)
-    image, sticker = Image("data:image/png;base64,aGVsbG8="), Sticker(sticker="data:image/png;base64,aGVsbG8=")
+    image, sticker = Image(PNG_DATA_URL), Sticker(sticker=PNG_DATA_URL)
     chain = MessageChain([
         Reply("quoted", chain=MessageChain([image])),
         Forward(chains=[MessageChain([sticker])]),
@@ -256,8 +258,11 @@ async def test_formatter_native_mode_recurses_without_calling_vlm():
 
     result = await formatter.format_to_text(chain, capabilities={"image_recognition": {"mode": "native"}})
 
-    assert "[Reply ID: quoted content: [Image attached]]" in result
-    assert "[Forward [Sticker attached]]" in result
+    image_path = Path(await image.to_path()).relative_to(tmp_path)
+    sticker_path = Path(await sticker.to_path()).relative_to(tmp_path)
+    assert image_path != sticker_path
+    assert f"[Reply ID: quoted content: [Image attached, file_path: data/{image_path}]]" in result
+    assert f"[Forward [Sticker attached, file_path: data/{sticker_path}]]" in result
     provider.get_default_vlm.assert_not_called()
     cache.get.assert_not_awaited()
 

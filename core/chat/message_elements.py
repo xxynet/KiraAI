@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -352,7 +353,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
     async def to_path(self) -> str:
         if self.file_type == "path" and self.file:
             return os.path.abspath(self.file)
-        if self._temp_path:
+        if self._temp_path and await asyncio.to_thread(os.path.isfile, self._temp_path):
             return self._temp_path
         if not self.name:
             guessed_name = self.guess_name()
@@ -559,7 +560,7 @@ class BaseImageElement(BaseMediaElement):
             recognition = {}
         label = self.type.name
         if recognition.get("mode") == "native":
-            return f"[{label} attached]"
+            return await self._format_with_path("attached")
 
         caption = self.caption
         cache = ctx.image_desc_cache
@@ -602,6 +603,10 @@ class BaseImageElement(BaseMediaElement):
                 logger.warning(f"Failed to cache {label.lower()} desc: {exc}")
         if not supplied:
             self.caption = caption
+        return await self._format_with_path(caption)
+
+    async def _format_with_path(self, caption: str) -> str:
+        label = self.type.name
         try:
             path = await self._model_file_path()
         except Exception as exc:
