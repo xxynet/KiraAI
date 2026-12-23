@@ -1,13 +1,14 @@
 import asyncio
 import base64
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal
 from urllib.parse import unquote_to_bytes
 
+from core.auth import OAuthLoginHandler
 from core.chat.message_elements import Image, Record, Video
 
 from .decision_model import ChoiceResponse, DecisionContent, NoulResponse, ScoreResponse
@@ -313,6 +314,29 @@ class BaseProvider(ABC):
         self.provider_id: str = provider_id
         self.provider_name: str = provider_name
         self.provider_config: dict = provider_config
+        self._config_updater: Callable[[BaseProvider, dict], Awaitable[None]] | None = (
+            None
+        )
+
+    @classmethod
+    async def get_login_ui(cls) -> dict | None:
+        """Return optional login fields and localized text for the WebUI schema."""
+        return None
+
+    @classmethod
+    def create_oauth_login_handler(cls, config: dict) -> OAuthLoginHandler | None:
+        """Create an OAuth attempt for a provider declaring login_method=oauth."""
+        return None
+
+    @classmethod
+    async def on_delete(cls, config: dict) -> None:
+        """Release persistent resources after deletion, including for inactive providers."""
+
+    async def update_config(self, patch: dict) -> None:
+        """Persist a partial provider configuration and refresh managed clients."""
+        if self._config_updater is None:
+            raise ProviderAPIError("Provider is not managed by a ProviderManager")
+        await self._config_updater(self, patch)
 
     def get_model_client(self, model_type: ModelType) -> BaseModelClient:
         if model_type not in self.models:

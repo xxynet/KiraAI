@@ -4,11 +4,7 @@ from typing import Any
 
 import httpx
 
-from core.adapter.qr_login import (
-    QRCodeLoginHandler,
-    QRCodeLoginPollResult,
-    QRCodeLoginStartResult,
-)
+from core.auth import LoginPollResult, QRCodeLoginHandler, QRCodeLoginStartResult
 
 from .weixin_oc_client import WeixinOCClient
 
@@ -60,9 +56,9 @@ class WeixinOCQRCodeLoginHandler(QRCodeLoginHandler):
             expires_in=300,
         )
 
-    async def poll(self) -> QRCodeLoginPollResult:
+    async def poll(self) -> LoginPollResult:
         if not self.qrcode:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="QR-code login has not been started",
             )
@@ -77,33 +73,33 @@ class WeixinOCQRCodeLoginHandler(QRCodeLoginHandler):
                     headers={"iLink-App-ClientVersion": "1"},
                 )
             except httpx.TimeoutException:
-                return QRCodeLoginPollResult(status="pending")
+                return LoginPollResult(status="pending")
         finally:
             await self.client.close()
 
         status = str(data.get("status", "wait")).strip()
         if status == "expired":
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="expired",
                 message="QR code expired",
             )
         if status in {"cancel", "canceled", "denied"}:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="denied",
                 message="Login was cancelled",
             )
         if status != "confirmed":
-            return QRCodeLoginPollResult(status="pending")
+            return LoginPollResult(status="pending")
 
         token = str(data.get("bot_token", "")).strip()
         if not token:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="Login succeeded but no bot token was returned",
             )
         account_id = str(data.get("ilink_bot_id", "")).strip()
         base_url = str(data.get("baseurl", "")).strip() or self.base_url
-        return QRCodeLoginPollResult(
+        return LoginPollResult(
             status="confirmed",
             config_patch={
                 "weixin_oc_token": token,

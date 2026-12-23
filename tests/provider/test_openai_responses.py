@@ -12,7 +12,9 @@ from core.agent.base_agent_executor import (
 from core.agent.message import OpenAIMessage, provider_message_dict
 from core.agent.tool import ToolSet
 from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError
+from core.provider.openai_compatible import OpenAICompatibleLLMClient
 from core.provider.openai_responses import OpenAICompatibleResponsesClient
+from core.provider.src.openai.model_clients import OpenAILLMModelClient
 from core.provider.src.openai.provider import OpenAIProvider
 from tests.agent.test_base_agent_executor import ProbeTool
 
@@ -41,9 +43,65 @@ def make_client():
     return create
 
 
+@pytest.mark.parametrize(
+    "client_type, endpoint, path",
+    [
+        (OpenAICompatibleLLMClient, "v1/responses", "/v1/chat/completions"),
+        (OpenAICompatibleResponsesClient, "v1/chat", "/v1/responses"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_standalone_clients_use_their_own_protocol(
+    make_client, client_type, endpoint, path
+):
+    def handler(req):
+        assert req.url.path == path
+        body = RESPONSE if path == "/v1/responses" else {"choices": []}
+        return httpx.Response(200, json=body)
+
+    client = make_client({"endpoint": endpoint}, handler, client_type=client_type)
+    try:
+        await client.chat(LLMRequest(messages=[{"role": "user", "content": "ping"}]))
+    finally:
+        await client.terminate()
+
+
+@pytest.mark.parametrize(
+    "endpoint, protocol",
+    [
+        ("v1/chat", OpenAICompatibleLLMClient),
+        ("v1/responses", OpenAICompatibleResponsesClient),
+    ],
+)
+@pytest.mark.asyncio
+async def test_aggregate_closes_selected_stream(
+    make_client, monkeypatch, endpoint, protocol
+):
+    closed = False
+
+    async def stream(self, request, **kwargs):
+        nonlocal closed
+        assert self.client is sdk
+        try:
+            yield "first"
+        finally:
+            closed = True
+
+    monkeypatch.setattr(protocol, "chat_stream", stream)
+    client = make_client({"endpoint": "inherit"}, None, {"endpoint": endpoint})
+    sdk = client.client
+    result = client.chat_stream(LLMRequest())
+    try:
+        assert await anext(result) == "first"
+        await result.aclose()
+        assert closed
+    finally:
+        await client.terminate()
+
+
 @pytest.mark.asyncio
 async def test_compatible_provider_can_customize_both_endpoints(make_client):
-    class CustomClient(OpenAICompatibleResponsesClient):
+    class CustomClient(OpenAILLMModelClient):
         def _build_request_kwargs(self, request, **overrides):
             return super()._build_request_kwargs(request, temperature=0.25, **overrides)
 

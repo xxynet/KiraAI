@@ -2,6 +2,8 @@ import base64
 import binascii
 import re
 import time
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
@@ -10,11 +12,44 @@ from core.logging_manager import get_logger
 from core.provider import (
     EmbeddingModelClient,
     ImageModelClient,
+    LLMRequest,
+    LLMResponse,
+    LLMStreamChunk,
     ModelInfo,
     ProviderAPIError,
 )
+from core.provider.openai_compatible import (
+    OpenAICompatibleLLMClient,
+    OpenAILLMClientBase,
+)
+from core.provider.openai_responses import OpenAICompatibleResponsesClient
 
 logger = get_logger("provider", "purple")
+
+
+class OpenAILLMModelClient(OpenAICompatibleLLMClient, OpenAICompatibleResponsesClient):
+    """Select the protocol per model while sharing a single SDK client."""
+
+    @property
+    def _protocol(self) -> type[OpenAILLMClientBase]:
+        endpoint = (self.model.model_config or {}).get("endpoint")
+        if not endpoint or endpoint == "inherit":
+            endpoint = (self.model.provider_config or {}).get("endpoint")
+        if endpoint == "v1/responses":
+            return OpenAICompatibleResponsesClient
+        return OpenAICompatibleLLMClient
+
+    async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
+        return await self._protocol.chat(self, request, **kwargs)
+
+    async def chat_stream(
+        self, request: LLMRequest, **kwargs
+    ) -> AsyncGenerator[LLMStreamChunk, None]:
+        async with aclosing(
+            self._protocol.chat_stream(self, request, **kwargs)
+        ) as stream:
+            async for chunk in stream:
+                yield chunk
 
 
 class OpenAIImageClient(ImageModelClient):

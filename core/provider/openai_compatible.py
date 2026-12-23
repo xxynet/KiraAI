@@ -50,7 +50,9 @@ def build_llm_default_headers(provider_config: dict | None) -> dict[str, str]:
     return headers
 
 
-class OpenAICompatibleLLMClient(LLMModelClient):
+class OpenAILLMClientBase(LLMModelClient):
+    """Share SDK lifecycle and request defaults across OpenAI protocols."""
+
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
         self.client: AsyncOpenAI | None = None
@@ -72,7 +74,7 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         )
 
     def _build_request_kwargs(self, request: LLMRequest, **overrides) -> dict:
-        """Build the common kwargs dict for chat.completions.create().
+        """Build shared request parameters before protocol-specific conversion.
         **overrides are merged on top, allowing callers to set/override
         parameters like temperature, timeout, stream, etc.
         """
@@ -101,6 +103,8 @@ class OpenAICompatibleLLMClient(LLMModelClient):
         kwargs.update(overrides)
         return kwargs
 
+
+class OpenAICompatibleLLMClient(OpenAILLMClientBase):
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
         request_kwargs = self._build_request_kwargs(request, **kwargs)
         start_time = time.perf_counter()

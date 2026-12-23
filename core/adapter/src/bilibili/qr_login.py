@@ -6,11 +6,7 @@ from typing import Any
 import httpx
 from bilibili_api.utils import network
 
-from core.adapter.qr_login import (
-    QRCodeLoginHandler,
-    QRCodeLoginPollResult,
-    QRCodeLoginStartResult,
-)
+from core.auth import LoginPollResult, QRCodeLoginHandler, QRCodeLoginStartResult
 
 from .client import get_bilibili_client
 
@@ -97,9 +93,9 @@ class BiliBiliQRCodeLoginHandler(QRCodeLoginHandler):
         self._qrcode_key = key
         return QRCodeLoginStartResult(qr_content=url, poll_interval=2, expires_in=180)
 
-    async def poll(self) -> QRCodeLoginPollResult:
+    async def poll(self) -> LoginPollResult:
         if not self._qrcode_key:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="adapter.qrcode_failed",
             )
@@ -109,17 +105,17 @@ class BiliBiliQRCodeLoginHandler(QRCodeLoginHandler):
                 params={"qrcode_key": self._qrcode_key},
             )
         except TimeoutError:
-            return QRCodeLoginPollResult(status="pending")
+            return LoginPollResult(status="pending")
         except RuntimeError as exc:
-            return QRCodeLoginPollResult(status="error", message=str(exc))
+            return LoginPollResult(status="error", message=str(exc))
 
         code = data.get("code")
         if code in (86101, 86090):
-            return QRCodeLoginPollResult(status="pending")
+            return LoginPollResult(status="pending")
         if code == 86038:
-            return QRCodeLoginPollResult(status="expired")
+            return LoginPollResult(status="expired")
         if code != 0:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="adapter.qrcode_invalid_response",
             )
@@ -131,11 +127,11 @@ class BiliBiliQRCodeLoginHandler(QRCodeLoginHandler):
             for cookie in current_response.cookies.jar:
                 cookies[cookie.name] = cookie.value
         if not cookies.get("SESSDATA") or not cookies.get("bili_jct"):
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="adapter.qrcode_incomplete_credentials",
             )
-        return QRCodeLoginPollResult(
+        return LoginPollResult(
             status="confirmed",
             config_patch={
                 "sessdata": cookies["SESSDATA"],

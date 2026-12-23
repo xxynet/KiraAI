@@ -74,6 +74,14 @@
             <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.name') }}</label>
             <UiInput v-model="providerName" class="w-full rounded-lg px-3 py-2 transition-colors" />
           </div>
+          <ProviderOAuthLogin
+            v-if="selectedProvider && providerSchema?.login_method === 'oauth'"
+            :key="selectedId"
+            v-model="providerConfigValues"
+            v-model:busy="editingLogin"
+            :provider-type="selectedProvider.type"
+            :login-ui="providerSchema.login_ui"
+          />
           <div v-if="providerSchema && Object.keys(providerSchema.provider_config || providerSchema).length > 0">
             <ConfigForm
               ref="configFormRef"
@@ -83,9 +91,9 @@
           </div>
           <div v-else-if="schemaError" class="text-red-500 dark:text-red-400 py-2">{{ $t('provider.schema_error') }}</div>
           <div v-else-if="schemaLoading" class="text-center text-theme-subtle py-4">{{ $t('provider.schema_loading') }}</div>
-          <div v-else class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
+          <div v-else-if="providerSchema?.login_method !== 'oauth'" class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
           <div class="flex justify-end space-x-3 pt-2">
-            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
+            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="editingLogin || saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
               {{ $t('provider.save') }}
             </button>
             <button
@@ -202,12 +210,20 @@
           />
         </div>
         <div v-if="createSchema">
+          <ProviderOAuthLogin
+            v-if="createDialogVisible && createSchema.login_method === 'oauth'"
+            :key="createForm.type"
+            v-model="createForm.config"
+            v-model:busy="creatingLogin"
+            :provider-type="createForm.type"
+            :login-ui="createSchema.login_ui"
+          />
           <ConfigForm ref="createConfigFormRef" v-model="createForm.config" :schema="createSchema" />
         </div>
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
-        <UiButton :disabled="creating" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
+        <UiButton :disabled="creatingLogin || creating || !createSchema || loginRequired" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
       </template>
     </Modal>
 
@@ -368,6 +384,7 @@ import {
   addModel, updateModel, getModels, deleteModel,
   fetchRemoteModels, lookupModelMetadata, syncModels, healthCheck,
 } from '@/api/provider'
+import ProviderOAuthLogin from '@/components/ProviderOAuthLogin.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
@@ -415,6 +432,8 @@ function onConfirmAction() {
 
 const providers = ref<ProviderResponse[]>([])
 const selectedId = ref<string | null>(null)
+const editingLogin = ref(false)
+const creatingLogin = ref(false)
 const providerTypes = ref<ProviderType[]>([])
 const providerSchema = ref<any>(null)
 const providerConfigValues = ref<Record<string, any>>({})
@@ -432,6 +451,10 @@ let createTypeChangeId = 0
 const createDialogVisible = ref(false)
 const createForm = ref({ name: '', nameEdited: false, type: '', config: {} as Record<string, any> })
 const createSchema = ref<any>(null)
+const loginRequired = computed(() => {
+  const field = createSchema.value?.login_ui?.required_field
+  return !!field && !createForm.value.config[field]
+})
 const creating = ref(false)
 
 // Add model
@@ -648,7 +671,7 @@ async function onCreateTypeChange(type: string) {
 async function handleCreate() {
   const name = createForm.value.name.trim()
   const type = createForm.value.type.trim()
-  if (!name || !type) {
+  if (!name || !type || !createSchema.value || loginRequired.value) {
     notify(t('provider.fill_required_fields'), 'warning')
     return
   }

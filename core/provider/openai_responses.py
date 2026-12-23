@@ -1,13 +1,12 @@
 import json
 import time
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
 
 from openai import NOT_GIVEN
 
 from core.provider import ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
-from core.provider.openai_compatible import OpenAICompatibleLLMClient
+from core.provider.openai_compatible import OpenAILLMClientBase
 from core.provider.token_usage import extract_openai_usage
 
 
@@ -122,19 +121,8 @@ def _parse_response(response, model: ModelInfo) -> LLMResponse:
     return result
 
 
-class OpenAICompatibleResponsesClient(OpenAICompatibleLLMClient):
-    """Opt in to Chat Completions and Responses with provider and model endpoint settings.
-
-    Set endpoint to v1/responses on the provider or model. Models with no
-    endpoint or with inherit use the provider setting, defaulting to v1/chat.
-    """
-
-    @property
-    def _use_responses(self) -> bool:
-        endpoint = (self.model.model_config or {}).get("endpoint")
-        if not endpoint or endpoint == "inherit":
-            endpoint = (self.model.provider_config or {}).get("endpoint", "v1/chat")
-        return endpoint == "v1/responses"
+class OpenAICompatibleResponsesClient(OpenAILLMClientBase):
+    """Send requests exclusively through the Responses API."""
 
     def _responses_kwargs(self, request: LLMRequest, **kwargs) -> dict:
         params = self._build_request_kwargs(request, **kwargs)
@@ -163,8 +151,6 @@ class OpenAICompatibleResponsesClient(OpenAICompatibleLLMClient):
         return params
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
-        if not self._use_responses:
-            return await super().chat(request, **kwargs)
         params = self._responses_kwargs(request, **kwargs)
         start = time.perf_counter()
         response = await self.client.responses.create(**params)
@@ -175,11 +161,6 @@ class OpenAICompatibleResponsesClient(OpenAICompatibleLLMClient):
     async def chat_stream(
         self, request: LLMRequest, **kwargs
     ) -> AsyncGenerator[LLMStreamChunk, None]:
-        if not self._use_responses:
-            async with aclosing(super().chat_stream(request, **kwargs)) as stream:
-                async for chunk in stream:
-                    yield chunk
-            return
         params = self._responses_kwargs(request, stream=True, **kwargs)
         start = time.perf_counter()
         stream = await self.client.responses.create(**params)

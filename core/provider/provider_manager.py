@@ -157,6 +157,27 @@ class ProviderManager:
         cls._schemas.pop(provider_format, None)
         return True
 
+    async def delete_provider(self, provider_id: str) -> bool:
+        configs = self.kira_config.get("providers", {})
+        config = configs.pop(provider_id, None)
+        if config is None and provider_id not in self._providers:
+            return False
+        self._providers.pop(provider_id, None)
+        self.reload_model_clients(provider_id, remove=True)
+        if config is not None:
+            await self.kira_config.save_config_async()
+        await self.wait_for_client_cleanup()
+        if config is None:
+            return True
+
+        provider_cls = self.get_provider_class(config.get("format"))
+        if provider_cls:
+            try:
+                await provider_cls.on_delete(config.get("provider_config") or {})
+            except Exception:
+                logger.exception("Failed to clean up deleted provider %s", provider_id)
+        return True
+
     def remove_provider_instances_by_format(self, provider_format: str) -> int:
         """Remove runtime instances while preserving their stored configuration."""
         removed = 0
@@ -516,13 +537,28 @@ class ProviderManager:
         if provider_name in self._registry:
             provider_id = uuid.uuid4().hex[:8]
             provider_config = self.generate_provider_config(provider_name, provider_id)
-            provider_inst = self._registry[provider_name](
-                provider_id, name, provider_config
-            )
-            self._providers[provider_id] = provider_inst
-            return True
+            if provider_config is None:
+                return False
+            self.set_provider(provider_id, {**provider_config, "name": name})
+            return provider_id in self._providers
         else:
             return False
+
+    async def update_provider_config(self, provider: BaseProvider, patch: dict) -> None:
+        provider_id = provider.provider_id
+
+        if self.get_provider(provider_id) is not provider:
+            raise ProviderAPIError("Provider is no longer active")
+
+        def publish(config: dict) -> None:
+            provider.provider_config = config
+            self.reload_model_clients(provider_id)
+
+        await self.kira_config.update_config(
+            ("providers", provider_id, "provider_config"),
+            patch,
+            on_update=publish,
+        )
 
     def _save_provider_models(self, provider_id: str, provider_config: dict):
         """Persist model changes without replacing the provider instance."""
@@ -1042,6 +1078,7 @@ class ProviderManager:
                 )
 
         if provider_inst:
+            provider_inst._config_updater = self.update_provider_config
             self._providers[provider_id] = provider_inst
         else:
             self._providers.pop(provider_id, None)

@@ -3,6 +3,11 @@ from urllib.parse import quote
 from fastapi import Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
+from core.auth import (
+    LoginSessionExpired,
+    LoginSessionLimitExceeded,
+    LoginSessionNotFound,
+)
 from core.config import ConfigError
 from core.logging_manager import get_logger
 from core.provider import ModelType, RemoteModelInfo
@@ -11,6 +16,8 @@ from webui.models import (
     ModelCreateRequest,
     ModelSyncRequest,
     ModelUpdateRequest,
+    OAuthLoginPollRequest,
+    OAuthLoginStartRequest,
     ProviderBase,
     ProviderResponse,
     ProviderStatusUpdateRequest,
@@ -40,6 +47,27 @@ class ProvidersRoutes(Routes):
                 path="/api/provider-types/{provider_type}/icon",
                 methods=["GET"],
                 endpoint=self.get_provider_type_icon,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/login/oauth/{provider_type}",
+                methods=["POST"],
+                endpoint=self.start_oauth_login,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/login/oauth/session/{session_id}",
+                methods=["POST"],
+                endpoint=self.poll_oauth_login,
+                tags=["providers"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/providers/login/oauth/session/{session_id}",
+                methods=["DELETE"],
+                endpoint=self.cancel_oauth_login,
                 tags=["providers"],
                 dependencies=[Depends(require_auth)],
             ),
@@ -276,7 +304,8 @@ class ProvidersRoutes(Routes):
                 status_code=404, detail="Provider manager not available"
             )
 
-        schema = self.lifecycle.provider_manager.get_schema(provider_type)
+        providers = self.lifecycle.provider_manager
+        schema = providers.get_schema(provider_type)
         if not schema:
             raise HTTPException(
                 status_code=404,
@@ -292,10 +321,66 @@ class ProvidersRoutes(Routes):
             for model_type, fields in model_fields_root.items()
         }
 
+        manifest = providers.get_manifest(provider_type)
+        provider_cls = providers.get_provider_class(provider_type)
         return {
+            "login_method": manifest.get("login_method"),
+            "login_ui": await provider_cls.get_login_ui() if provider_cls else None,
             "provider_config": provider_config_dict,
             "model_config": model_config_dict,
         }
+
+    async def start_oauth_login(
+        self, provider_type: str, payload: OAuthLoginStartRequest
+    ):
+        providers = getattr(self.lifecycle, "provider_manager", None)
+        provider_cls = providers and providers.get_provider_class(provider_type)
+        if not provider_cls:
+            raise HTTPException(status_code=404, detail="Provider type not found")
+        if providers.get_manifest(provider_type).get("login_method") != "oauth":
+            raise HTTPException(
+                status_code=400, detail="Provider does not support OAuth login"
+            )
+        try:
+            handler = provider_cls.create_oauth_login_handler(payload.config)
+            if handler is None:
+                raise HTTPException(
+                    status_code=500, detail="OAuth login handler is unavailable"
+                )
+            session_id, result = await self.lifecycle.login_session_manager.start(
+                handler
+            )
+        except LoginSessionLimitExceeded as exc:
+            raise HTTPException(
+                status_code=429, detail="Too many login sessions"
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "session_id": session_id,
+            "authorization_url": result.authorization_url,
+            "listening": result.listening,
+            "poll_interval": result.poll_interval,
+            "expires_in": result.expires_in,
+        }
+
+    async def poll_oauth_login(self, session_id: str, payload: OAuthLoginPollRequest):
+        try:
+            return await self.lifecycle.login_session_manager.poll(
+                session_id, callback_url=payload.callback_url
+            )
+        except LoginSessionExpired:
+            return {"status": "expired", "config_patch": {}, "message": ""}
+        except LoginSessionNotFound as exc:
+            raise HTTPException(
+                status_code=404, detail="OAuth login session not found"
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async def cancel_oauth_login(self, session_id: str):
+        await self.lifecycle.login_session_manager.cancel(session_id)
+        return {"success": True}
 
     async def list_providers(self):
         if not self.lifecycle or not self.lifecycle.provider_manager:
@@ -537,20 +622,16 @@ class ProvidersRoutes(Routes):
 
     async def delete_provider(self, provider_id: str):
         if self.lifecycle and self.lifecycle.provider_manager:
-            found = False
-            if provider_id in self.lifecycle.provider_manager._providers:
-                del self.lifecycle.provider_manager._providers[provider_id]
-                found = True
-            if provider_id in self.lifecycle.kira_config.get("providers", {}):
-                del self.lifecycle.kira_config["providers"][provider_id]
-                self.lifecycle.kira_config.save_config()
-                found = True
+            try:
+                found = await self.lifecycle.provider_manager.delete_provider(
+                    provider_id
+                )
+            except (ConfigError, OSError) as e:
+                raise HTTPException(
+                    status_code=500, detail="Failed to save provider configuration"
+                ) from e
             if not found:
                 raise HTTPException(status_code=404, detail="Provider not found")
-            self.lifecycle.provider_manager.reload_model_clients(
-                provider_id, remove=True
-            )
-            await self.lifecycle.provider_manager.wait_for_client_cleanup()
             return
         if provider_id not in self._providers:
             raise HTTPException(status_code=404, detail="Provider not found")

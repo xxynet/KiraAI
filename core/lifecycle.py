@@ -10,6 +10,7 @@ from core.agent.mcp_mgr import MCPManager
 from core.agent.skills_mgr import SkillsManager
 from core.agent.subagent_event import SubAgentEvent
 from core.agent.subagent_manager import SubAgentManager
+from core.auth import LoginSessionManager
 from core.chat.im_message_route import IMMessageRoute
 from core.chat.message_history import MessageHistoryService
 from core.chat.message_history_cleanup import MessageHistoryCleanup
@@ -72,6 +73,8 @@ class KiraLifecycle:
         self.provider_manager: ProviderManager | None = None
 
         self.tool_manager: FuncToolManager | None = None
+
+        self.login_session_manager = LoginSessionManager()
 
         self.adapter_manager: AdapterManager | None = None
 
@@ -450,6 +453,8 @@ class KiraLifecycle:
         shutdown_handlers = event_handler_reg.get_handlers(EventType.ON_SHUTDOWN)
         for handler in shutdown_handlers:
             await handler.exec_handler()
+
+        await self.login_session_manager.close()
 
         if self.subagent_manager is not None:
             await self.subagent_manager.shutdown()

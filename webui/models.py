@@ -108,6 +108,14 @@ class VersionResponse(BaseModel):
     version: str
 
 
+class OAuthLoginStartRequest(BaseModel):
+    config: dict = Field(default_factory=dict)
+
+
+class OAuthLoginPollRequest(BaseModel):
+    callback_url: str | None = Field(default=None, max_length=16384)
+
+
 class ProviderBase(BaseModel):
     name: str
     type: str
