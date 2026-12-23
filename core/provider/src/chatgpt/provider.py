@@ -6,10 +6,11 @@ import httpx
 
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
 from core.provider.model_sources import models_dev_client
+from core.provider.openai_compatible import proxy_url
 
 from .model_clients import ChatGPTLLMClient
 from .oauth import RESOURCE, ChatGPTLoginHandler, access_token, delete_credentials
-from .request_options import model_headers, proxy_url
+from .request_options import model_headers
 
 
 class ChatGPTProvider(BaseProvider):

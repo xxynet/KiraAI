@@ -3,13 +3,13 @@ from core.provider.model_sources import fetch_openai_models, models_dev_client
 from core.provider.openai_compatible import (
     OpenAICompatibleSTTClient,
     OpenAICompatibleTTSClient,
+    proxy_url,
 )
 
 from .model_clients import (
     OpenAIEmbeddingClient,
     OpenAIImageClient,
     OpenAILLMModelClient,
-    proxy_url,
 )
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"

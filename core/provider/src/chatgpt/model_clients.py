@@ -5,10 +5,11 @@ from openai import NOT_GIVEN, AsyncOpenAI, DefaultAsyncHttpxClient
 
 from core.provider import ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
+from core.provider.openai_compatible import proxy_url
 from core.provider.openai_responses import OpenAICompatibleResponsesClient
 
 from .oauth import RESOURCE, access_token
-from .request_options import model_headers, proxy_url
+from .request_options import model_headers
 
 
 class ChatGPTLLMClient(OpenAICompatibleResponsesClient):

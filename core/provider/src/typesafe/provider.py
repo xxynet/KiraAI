@@ -1,8 +1,14 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType, ProviderAPIError, RemoteModelInfo
+from core.provider import (
+    BaseProvider,
+    ModelType,
+    ProviderAPIError,
+    RemoteModelInfo,
+)
+from core.provider.openai_compatible import proxy_url
 
-from .model_clients import TypeSafeDecisionClient, proxy_url, request_json
+from .model_clients import TypeSafeDecisionClient, request_json
 
 
 class TypeSafeProvider(BaseProvider):

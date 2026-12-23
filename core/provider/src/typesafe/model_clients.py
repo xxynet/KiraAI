@@ -19,6 +19,7 @@ from core.provider import (
     ProviderAPIError,
     ScoreResponse,
 )
+from core.provider.openai_compatible import proxy_url
 
 DEFAULT_BASE_URL = "https://api.typesafe.ai/v1"
 
@@ -81,12 +82,6 @@ async def request_json(
 
 ResponseT = TypeVar("ResponseT", bound=DecisionResponse)
 _validate_call = validate_call(config=ConfigDict(hide_input_in_errors=True))
-
-
-def proxy_url(config: dict | None) -> str | None:
-    advanced = (config or {}).get("section_advanced") or {}
-    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
-    return (proxy.strip() or None) if isinstance(proxy, str) else None
 
 
 class TypeSafeDecisionClient(DecisionModelClient):

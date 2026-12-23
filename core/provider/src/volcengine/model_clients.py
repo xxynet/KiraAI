@@ -22,15 +22,10 @@ from core.provider import (
 )
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
+    proxy_url,
 )
 
 logger = get_logger("provider", "purple")
-
-
-def proxy_url(config: dict | None) -> str | None:
-    advanced = (config or {}).get("section_advanced") or {}
-    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
-    return (proxy.strip() or None) if isinstance(proxy, str) else None
 
 
 class VolcengineLLMClient(OpenAICompatibleLLMClient):

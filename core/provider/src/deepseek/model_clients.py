@@ -25,6 +25,7 @@ from core.provider import (
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_compatible import (
     build_llm_default_headers,
+    proxy_url,
 )
 from core.provider.token_usage import (
     TokenUsage,
@@ -34,12 +35,6 @@ from core.provider.token_usage import (
 logger = get_logger("provider", "purple")
 
 MAX_ASR_FILE_BYTES = 8 * 1024 * 1024
-
-
-def proxy_url(config: dict | None) -> str | None:
-    advanced = (config or {}).get("section_advanced") or {}
-    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
-    return (proxy.strip() or None) if isinstance(proxy, str) else None
 
 
 class DeepSeekLLMClient(LLMModelClient):

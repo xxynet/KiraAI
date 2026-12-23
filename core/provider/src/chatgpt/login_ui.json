@@ -3,7 +3,7 @@
     "account_field": "account_email",
     "title": "ChatGPT sign-in",
     "start": "Continue with ChatGPT",
-    "callback_placeholder": "http://127.0.0.1:xxxxx/auth/callback?code=…&state=…",
+    "callback_placeholder": "http://127.0.0.1:xxxxx/auth/callback?code=…&state=…&client_id=…",
     "hint": "Eligible requests use your ChatGPT plan or credits. [Manage usage](https://chatgpt.com/settings/usage) in ChatGPT settings.",
     "account": "Account · {account}",
     "welcome": "You’re using your ChatGPT plan",
@@ -12,7 +12,7 @@
         "zh": {
             "title": "ChatGPT 登录",
             "start": "使用 ChatGPT 继续",
-            "callback_placeholder": "http://127.0.0.1:xxxxx/auth/callback?code=…&state=…",
+            "callback_placeholder": "http://127.0.0.1:xxxxx/auth/callback?code=…&state=…&client_id=…",
             "hint": "符合条件的请求将使用你的 ChatGPT 订阅额度或点数。你可以在 ChatGPT 设置中[管理用量](https://chatgpt.com/settings/usage)。",
             "account": "当前账户 · {account}",
             "welcome": "已启用 ChatGPT 订阅额度",

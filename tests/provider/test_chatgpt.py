@@ -58,6 +58,8 @@ async def test_chatgpt_login_ui():
     assert ui["locales"]["zh"].keys() == fields
     for texts in (ui, ui["locales"]["zh"]):
         assert all(texts[field] for field in fields)
+        query = parse_qs(urlsplit(texts["callback_placeholder"]).query)
+        assert {"code", "state", "client_id"} <= query.keys()
         assert "{account}" in texts["account"]
         assert "](https://chatgpt.com/settings/usage)" in texts["hint"]
 
@@ -69,8 +71,6 @@ def test_advanced_settings():
     section = schema["provider_config"]["section_advanced"]
     assert section["collapsed"] is True
     assert list(section["fields"]) == ["proxy", "headers"]
-    assert oauth.proxy_url({}) is None
-    assert oauth.proxy_url({"section_advanced": {"proxy": "  "}}) is None
 
 
 @pytest.fixture

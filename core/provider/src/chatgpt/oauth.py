@@ -13,9 +13,8 @@ import jwt
 
 from core.auth import OAuthLoginHandler, OAuthLoginStartResult
 from core.provider import ProviderAPIError
+from core.provider.openai_compatible import proxy_url
 from core.utils.path_utils import get_data_path
-
-from .request_options import proxy_url
 
 ISSUER = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"

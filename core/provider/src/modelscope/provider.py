@@ -1,11 +1,11 @@
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
 from core.provider.model_sources import fetch_openai_models, models_dev_client
+from core.provider.openai_compatible import proxy_url
 
 from .model_clients import (
     ModelScopeEmbeddingClient,
     ModelScopeImageClient,
     ModelScopeLLMClient,
-    proxy_url,
 )
 
 

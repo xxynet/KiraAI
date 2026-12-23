@@ -9,7 +9,7 @@ from anthropic import AnthropicError, AsyncAnthropic
 
 from core.provider import LLMModelClient, ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
-from core.provider.openai_compatible import build_llm_default_headers
+from core.provider.openai_compatible import build_llm_default_headers, proxy_url
 from core.provider.token_usage import TokenUsage, merge_usage_count
 
 DEFAULT_BASE_URL = "https://api.anthropic.com"
@@ -41,9 +41,7 @@ def build_anthropic_client(
     timeout: float,
 ) -> AsyncAnthropic:
     """Create the official async SDK client for a compatible endpoint."""
-    advanced = provider_config.get("section_advanced") or {}
-    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
-    proxy = proxy.strip() if isinstance(proxy, str) else None
+    proxy = proxy_url(provider_config)
     return AsyncAnthropic(
         # The SDK's default client mounts environment proxies ahead of an explicit proxy.
         http_client=httpx.AsyncClient(

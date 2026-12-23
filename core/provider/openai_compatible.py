@@ -28,8 +28,9 @@ from core.provider.token_usage import (
 DEFAULT_USER_AGENT = f"kira-ai/{VERSION.removeprefix('v')}"
 
 
-def _proxy_url(config: dict | None) -> str | None:
-    advanced = (config or {}).get("section_advanced") or {}
+def proxy_url(config: dict | None) -> str | None:
+    """Return the provider instance's explicit proxy URL, if configured."""
+    advanced = (config or {}).get("section_advanced")
     proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
     return (proxy.strip() or None) if isinstance(proxy, str) else None
 
@@ -74,7 +75,7 @@ class OpenAILLMClientBase(LLMModelClient):
 
     def _build_client(self) -> AsyncOpenAI:
         """Create an AsyncOpenAI client from provider config."""
-        proxy = _proxy_url(self.model.provider_config)
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
             http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
@@ -303,7 +304,7 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
         )
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
-        proxy = _proxy_url(self.model.provider_config)
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
             http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
@@ -378,7 +379,7 @@ class OpenAICompatibleSTTClient(STTModelClient):
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
         timeout = model_config.get("timeout", 120)
-        proxy = _proxy_url(self.model.provider_config)
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
             http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=provider_config.get("api_key", ""),

@@ -7,6 +7,7 @@ import pytest
 from openai import DefaultAsyncHttpxClient
 
 from core.provider import ModelInfo, ModelType
+from core.provider.openai_compatible import proxy_url
 from core.provider.src.anthropic.provider import AnthropicProvider
 from core.provider.src.deepseek.provider import DeepSeekProvider
 from core.provider.src.gptsovits.provider import GptSovitsProvider
@@ -27,6 +28,20 @@ PROVIDERS = {
     "volcengine": VolcengineProvider,
 }
 PROXY = "http://localhost:7890"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        {},
+        {"section_advanced": "bad"},
+        {"section_advanced": {"proxy": 42}},
+        {"section_advanced": {"proxy": "  "}},
+    ],
+)
+def test_missing_or_invalid_proxy(config):
+    assert proxy_url(config) is None
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
