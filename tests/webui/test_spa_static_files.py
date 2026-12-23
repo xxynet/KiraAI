@@ -1,5 +1,7 @@
 """Regression coverage for cache policy on the stable plugin bridge URL."""
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -10,7 +12,7 @@ from webui.routes.auth import AuthRoutes
 @pytest.fixture(params=["fallback", "direct"])
 def static_client(tmp_path, request):
     app = FastAPI()
-    routes = AuthRoutes(app, None, "test-token", tmp_path)
+    routes = AuthRoutes(app, SimpleNamespace(kira_config={}), "test-token", tmp_path)
     routes.register()
     if request.param == "direct":
         @app.get("/plugin-bridge.js")

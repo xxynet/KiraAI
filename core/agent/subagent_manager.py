@@ -59,6 +59,19 @@ SUBAGENT_TOOL_NAMES = frozenset(
 SUBAGENT_COMPLETED_EVENT = "subagent_completed"
 
 
+def validate_subagent_config(config: dict) -> None:
+    if not isinstance(config, dict):
+        raise ValueError("subagent must be an object")
+    for key, minimum in (
+        ("session_retention_hours", 0),
+        ("max_concurrent_per_session", 1),
+    ):
+        if key in config and (type(config[key]) is not int or config[key] < minimum):
+            raise ValueError(
+                f"subagent.{key} must be an integer greater than or equal to {minimum}"
+            )
+
+
 @dataclass(slots=True)
 class _Agent:
     session: Session
@@ -1046,6 +1059,10 @@ class SubAgentManager:
             agent.status = "queued"
         self._changed()
         return self._info(session, agent)
+
+    async def delete_agent(self, agent_id: str, *, caller_id: str) -> None:
+        session = await self._session(agent_id, caller_id)
+        await self.session_manager.delete_session(session.sid)
 
     async def interrupt(
         self, target: str | Session, *, caller_id: str | None = None

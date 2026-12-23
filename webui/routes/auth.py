@@ -334,9 +334,7 @@ class AuthRoutes(Routes):
         return {"auth_enabled": not self.disable_auth}
 
     def _get_onboarding_config(self) -> dict:
-        config = (
-            getattr(self.lifecycle, "kira_config", None) if self.lifecycle else None
-        )
+        config = self.lifecycle.kira_config
         if not isinstance(config, dict) or not config:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -32,7 +32,7 @@ class RouteDefinition:
 
 
 class Routes:
-    def __init__(self, app: FastAPI, lifecycle: KiraLifecycle | None = None) -> None:
+    def __init__(self, app: FastAPI, lifecycle: KiraLifecycle) -> None:
         self.app = app
         self.lifecycle = lifecycle
 

@@ -719,8 +719,11 @@ async def test_agent_attachment_workspace_names_and_deletion(web_agents, tmp_pat
         # Simulate restoration without resident upload ownership or executors.
         manager._agents.clear()
         manager.message_history._uploaded_media.clear()
+        changed = Mock(wraps=manager._changed)
+        monkeypatch.setattr(manager, "_changed", changed)
         assert (await client.delete(f"/api/webchat/agents/{first}")).status_code == 200
         await dispatch()
+        changed.assert_called_once_with()
         assert shared.is_file()
         assert not private.exists()
         other = (await client.get(f"/api/webchat/agents/{second}")).json()

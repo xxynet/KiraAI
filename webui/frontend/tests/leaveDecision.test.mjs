@@ -80,6 +80,30 @@ test('a second navigation settles the first one with stay and waits itself', asy
 })
 
 const configSource = readFileSync(new URL('../src/views/ConfigView.vue', import.meta.url), 'utf8')
+test('saving system settings excludes stale adapter and unmanaged sections', async () => {
+  const source = configSource.slice(
+    configSource.indexOf('async function handleSave('),
+    configSource.indexOf('async function requestLeaveDecision('),
+  )
+  const settings = { bot_config: {}, models: {}, logging: {}, network: {}, locale: { lang: 'en' } }
+  let submitted
+  const context = {
+    saving: { value: false },
+    currentData: { value: { ...settings, adapters: { removed: {} }, providers: {} } },
+    originalData: {}, modifiedFields: new Set(['locale.lang']),
+    allGroups: [{ fields: [{ key: 'locale.lang' }] }],
+    validationErrors: { value: {} }, undoStack: {}, redoStack: {},
+    getNestedValue: data => data.locale.lang,
+    validateField() {}, notify() {}, t: key => key, deepClone: structuredClone,
+    saveConfiguration: async data => { submitted = structuredClone(data) },
+  }
+  runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText, context)
+  assert.equal(await context.handleSave(), true)
+  assert.deepEqual(submitted, settings)
+})
+
 const guardSource = configSource.slice(
   configSource.indexOf('async function requestLeaveDecision('),
   configSource.indexOf('onBeforeRouteLeave(requestLeaveDecision)'),

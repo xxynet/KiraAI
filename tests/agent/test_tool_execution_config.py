@@ -74,18 +74,19 @@ async def test_configuration_api_does_not_access_tool_manager():
 
     class Lifecycle:
         kira_config = config
+        event_bus = AsyncMock()
 
         @property
         def tool_manager(self):
             raise AssertionError("Configuration routes must not access tool_manager")
 
     routes = ConfigRoutes(FastAPI(), Lifecycle())
-    config.save_config = Mock()
+    config.save_config_async = AsyncMock()
     payload = deepcopy(config["bot_config"])
     payload["agent"] = {"max_tool_calls_per_turn": "2", "tool_call_timeout": 0, "max_tool_output_tokens": 4}
     await routes.update_configuration({"bot_config": payload})
     assert config["bot_config"] == payload
-    config.save_config.assert_called_once()
+    config.save_config_async.assert_awaited_once()
 
     await routes.update_configuration({"locale": {"lang": "en"}})
     assert config["bot_config"] == payload

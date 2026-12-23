@@ -116,7 +116,7 @@ class StickersRoutes(Routes):
 
     async def get_sticker(self, sticker_id: str):
         sid = str(sticker_id)
-        if self.lifecycle and getattr(self.lifecycle, "sticker_manager", None):
+        if getattr(self.lifecycle, "sticker_manager", None):
             sticker = self.lifecycle.sticker_manager.sticker_dict.get(sid)
             if not isinstance(sticker, dict):
                 raise HTTPException(status_code=404, detail="Sticker not found")
@@ -133,7 +133,7 @@ class StickersRoutes(Routes):
 
     async def update_sticker(self, sticker_id: str, payload: StickerUpdateRequest):
         desc = payload.desc or ""
-        if self.lifecycle and getattr(self.lifecycle, "sticker_manager", None):
+        if getattr(self.lifecycle, "sticker_manager", None):
             try:
                 result = await self.lifecycle.sticker_manager.update_sticker_desc(
                     sticker_id, desc
@@ -149,7 +149,7 @@ class StickersRoutes(Routes):
         raise HTTPException(status_code=404, detail="Sticker manager not available")
 
     async def delete_sticker(self, sticker_id: str, delete_file: bool = False):
-        if self.lifecycle and getattr(self.lifecycle, "sticker_manager", None):
+        if getattr(self.lifecycle, "sticker_manager", None):
             try:
                 await self.lifecycle.sticker_manager.delete_sticker(
                     sticker_id, delete_file=delete_file

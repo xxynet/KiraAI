@@ -654,7 +654,7 @@ async def test_webui_concurrency_changes_apply_to_queued_subagents(agents, monke
     monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "system_config.json")
     config = config_loader.KiraConfig()
     sessions.kira_config = config
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config))
+    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, event_bus=AsyncMock()))
 
     async def save_limit(limit):
         bot_config = config["bot_config"]

@@ -3,6 +3,7 @@
 import copy
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -72,12 +73,23 @@ def model_manager(monkeypatch, tmp_path):
     return manager
 
 
+def test_provider_infos_read_inactive_providers_without_migrating_names(model_manager, monkeypatch):
+    config = model_manager.kira_config
+    config["providers"]["disabled"] = {"status": "inactive", "provider_config": {"name": "Old"}}
+    monkeypatch.setattr(KiraConfig, "save_config", lambda self: pytest.fail("unexpected save"))
+
+    infos = model_manager.get_provider_infos()
+    assert [info.provider_id for info in infos] == ["provider", "disabled"]
+    assert infos[1].provider_name == "disabled"
+    assert config["providers"]["disabled"] == {"status": "inactive", "provider_config": {"name": "Old"}}
+
+
 @pytest.fixture
 def api(model_manager):
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: "test"
     lifecycle = SimpleNamespace(
-        kira_config=model_manager.kira_config, provider_manager=model_manager, _apply_network_env=lambda: None,
+        kira_config=model_manager.kira_config, provider_manager=model_manager, event_bus=AsyncMock(),
     )
     ProvidersRoutes(app, lifecycle).register()
     ConfigRoutes(app, lifecycle).register()

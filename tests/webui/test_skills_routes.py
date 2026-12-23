@@ -212,7 +212,7 @@ def test_content_rejects_symlink_outside_skill_directory(skill_setup, tmp_path):
 
 def test_content_reports_unavailable_manager():
     app = FastAPI()
-    SkillsRoutes(app).register()
+    SkillsRoutes(app, SimpleNamespace()).register()
     app.dependency_overrides[require_auth] = lambda: 'admin'
     with TestClient(app) as client:
         assert client.get(CONTENT_URL).status_code == 503
@@ -371,3 +371,41 @@ def test_saving_script_preserves_executable_permissions(skill_setup):
 def test_file_listing_and_download_require_authentication(skill_setup, url):
     skill_setup.client.app.dependency_overrides.clear()
     assert skill_setup.client.get(url).status_code == 401
+
+
+def test_skill_delete_install_refresh(skill_setup):
+    import io
+    import zipfile
+
+    client = skill_setup.client
+    manager = skill_setup.manager
+    assert client.delete("/api/skills/demo").status_code == 200
+    assert not skill_setup.content_path.parent.exists()
+    for current in (manager, skills_mgr.SkillsManager()):
+        assert not current.skills_info
+        assert "demo" not in current.skills_config_dict
+        assert current.get_skill_scope("demo") is None
+
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("package-folder/SKILL.md", ORIGINAL)
+    files = {"file": ("skill.zip", archive.getvalue())}
+    assert client.post("/api/skills/upload", files=files).status_code == 200
+    assert manager.skills_info[0].enabled
+    assert client.post("/api/skills/upload", files=files).status_code == 400
+    skill_setup.content_path.write_text(UPDATED, encoding="utf-8")
+    assert client.post("/api/skills/refresh").status_code == 200
+    assert manager.skills_info[0].description == "Updated description"
+
+
+def test_skill_delete_failed_save_restores_directory(skill_setup, monkeypatch):
+    manager = skill_setup.manager
+
+    def fail():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager, "_save_config", fail)
+    assert skill_setup.client.delete("/api/skills/demo").status_code == 500
+    assert skill_setup.content_path.is_file()
+    assert not manager.skills_info[0].enabled
+    assert manager.get_skill_scope("demo") == {"allow": ["session-1"]}

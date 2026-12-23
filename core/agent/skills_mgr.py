@@ -1,15 +1,19 @@
 import json
 import os
 import re
+import shutil
+import tempfile
+import uuid
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import yaml
 
 from core.logging_manager import get_logger
 from core.prompt_manager import Prompt
-from core.utils.path_utils import get_config_path, get_data_path
+from core.utils.path_utils import get_config_path, get_data_path, safe_extract_zip
 
 logger = get_logger("skills", "green")
 
@@ -59,9 +63,74 @@ class SkillsManager:
         scope = self._raw_config.get("_scope", {})
         if scope:
             full["_scope"] = scope
+        with tempfile.TemporaryDirectory(dir=self.skills_config.parent) as temp:
+            staged = Path(temp) / "skills.json"
+            staged.write_text(
+                json.dumps(full, indent=4, ensure_ascii=False), encoding="utf-8"
+            )
+            staged.replace(self.skills_config)
         self._raw_config = full
-        with open(self.skills_config, "w", encoding="utf-8") as f:
-            f.write(json.dumps(full, indent=4, ensure_ascii=False))
+
+    def refresh_skills(self) -> None:
+        self.skills_info = self.scan_skill_dir()
+
+    def delete_skill(self, skill_name: str) -> bool:
+        skill = next((s for s in self.skills_info if s.name == skill_name), None)
+        if skill is None:
+            return False
+        path = skill.path.resolve()
+        root = self.skills_dir.resolve()
+        if path.parent != root or path != root / skill.path.name or not path.is_dir():
+            raise ValueError("Invalid skill path")
+
+        # Keep the directory recoverable until the config has been committed.
+        staged = root / f"_deleting_{uuid.uuid4().hex}"
+        path.rename(staged)
+        try:
+            self.skills_config_dict.pop(skill_name, None)
+            self._raw_config.get("_scope", {}).pop(skill_name, None)
+            self._save_config()
+        except Exception:
+            staged.rename(path)
+            raise
+        finally:
+            self.refresh_skills()
+        shutil.rmtree(staged)
+        return True
+
+    def install_skill(self, archive: BinaryIO) -> str:
+        with tempfile.TemporaryDirectory(
+            dir=self.skills_dir, prefix="_install_"
+        ) as temp:
+            root = Path(temp) / "extracted"
+            archive_path = Path(temp) / "upload.zip"
+            with archive_path.open("wb") as output:
+                shutil.copyfileobj(archive, output)
+            with zipfile.ZipFile(archive_path) as bundle:
+                safe_extract_zip(bundle, root)
+            source = next(
+                (
+                    Path(folder)
+                    for folder, _, files in os.walk(root)
+                    if "SKILL.md" in files
+                ),
+                None,
+            )
+            if source is None:
+                raise ValueError("No valid skill found in the uploaded archive")
+            info = self.parse_skill_content(
+                (source / "SKILL.md").read_text(encoding="utf-8"), source
+            )
+            destination = self.skills_dir / source.name
+            if source.name.startswith("_"):
+                raise ValueError("Invalid skill path")
+            if destination.exists() or any(
+                s.name == info.name for s in self.skills_info
+            ):
+                raise ValueError(f"Skill '{info.name}' already exists")
+            source.rename(destination)
+        self.refresh_skills()
+        return destination.name
 
     def scan_skill_dir(self) -> list[SkillInfo]:
         skills_info = []

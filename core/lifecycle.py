@@ -1,5 +1,4 @@
 import asyncio
-import os
 import time
 from collections.abc import Callable
 
@@ -45,8 +44,9 @@ from .agent.func_tool_manager import FuncToolManager
 from .config import KiraConfig
 from .event_bus import EventBus
 from .image_desc_cache import ImageDescCache
-from .logging_manager import get_logger, setup_logging
+from .logging_manager import get_logger, init_logging
 from .message_manager import MessageProcessor
+from .network_env import init_network_env
 from .persona import PersonaManager
 from .plugin import PluginContext, PluginManager
 from .plugin.handlers import EventType, event_handler_reg
@@ -134,24 +134,6 @@ class KiraLifecycle:
         for task in self.tasks:
             task.add_done_callback(report_result)
 
-    def _apply_network_env(self):
-        network = self.kira_config.get("network") or {}
-        proxy = network.get("http_proxy")
-        if proxy:
-            if not proxy.startswith(("http://", "https://")):
-                logger.warning(
-                    f"Ignoring invalid http_proxy (must start with http:// or https://): {proxy}"
-                )
-            else:
-                os.environ["HTTP_PROXY"] = proxy
-                os.environ["HTTPS_PROXY"] = proxy
-                logger.info(f"HTTP proxy set from config: {proxy}")
-        mirror = network.get("pypi_mirror")
-        if mirror and not mirror.startswith(("http://", "https://")):
-            logger.warning(
-                f"Ignoring invalid pypi_mirror (must start with http:// or https://): {mirror}"
-            )
-
     async def init_and_run_system(
         self, on_initialized: Callable[[], None] | None = None
     ):
@@ -160,21 +142,16 @@ class KiraLifecycle:
 
         # ====== event bus ======
         event_queue: asyncio.Queue = asyncio.Queue()
+        self.event_bus = EventBus(self.stats, event_queue)
 
         # ====== init KiraAI config ======
         self.kira_config = KiraConfig()
 
         # ====== apply network proxy config ======
-        self._apply_network_env()
+        init_network_env(self.kira_config, self.event_bus)
 
         # ====== apply logging config ======
-        setup_logging(
-            log_level=self.kira_config.get_config("logging.log_level", "INFO"),
-            log_file_path=self.kira_config.get_config("logging.log_file_path"),
-            log_file_max_size=self.kira_config.get_config(
-                "logging.log_file_max_size", 10
-            ),
-        )
+        init_logging(self.kira_config, self.event_bus)
 
         # ====== init database manager ======
         db_url = self.kira_config.get_config("database.url")
@@ -188,6 +165,7 @@ class KiraLifecycle:
 
         self.db_service = DatabaseService(self.db_manager)
         await self.db_service.init_tables()
+        self.event_bus.db = self.db_service
         logger.info("Database tables initialized")
 
         await run_migrations(self.db_service)
@@ -234,9 +212,6 @@ class KiraLifecycle:
             )
             await self.adapter_manager.register_builtin_adapter(webchat_adapter)
         await self.adapter_manager.initialize()
-
-        # ====== init event bus ======
-        self.event_bus = EventBus(self.stats, event_queue, db=self.db_service)
 
         # ====== init session manager ======
         self.session_manager = SessionManager(
@@ -365,7 +340,7 @@ class KiraLifecycle:
         )
 
         self.message_history_cleanup = MessageHistoryCleanup(
-            self.message_history, self.kira_config
+            self.message_history, self.kira_config, event_bus=self.event_bus
         )
         self.message_history_cleanup.start()
         self.tasks.append(
@@ -429,6 +404,7 @@ class KiraLifecycle:
         self.temp_monitor = AsyncTempMonitor(
             folder_path=str(temp_folder),
             kira_config=self.kira_config,
+            event_bus=self.event_bus,
             check_interval=5 * 60,
             batch_size=20,
         )

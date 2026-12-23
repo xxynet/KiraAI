@@ -189,7 +189,7 @@ class ProvidersRoutes(Routes):
     def _get_provider_type_display(
         self, provider_type: str
     ) -> tuple[str, dict[str, dict[str, str]]]:
-        if self.lifecycle and self.lifecycle.provider_manager:
+        if self.lifecycle.provider_manager:
             manifest = self.lifecycle.provider_manager.get_manifest(provider_type)
             return manifest.get("display_name") or provider_type, manifest.get(
                 "locales"
@@ -199,7 +199,7 @@ class ProvidersRoutes(Routes):
     def _get_provider_type_icon(
         self, provider_type: str, dark: bool = False
     ) -> str | None:
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             return None
         if not self.lifecycle.provider_manager.get_icon_path(provider_type, dark=dark):
             return None
@@ -232,7 +232,7 @@ class ProvidersRoutes(Routes):
         )
 
     def _get_supported_model_types(self, provider_id: str) -> list[str]:
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             return []
         try:
             providers_config = self.lifecycle.kira_config.get("providers", {}) or {}
@@ -264,7 +264,7 @@ class ProvidersRoutes(Routes):
 
     async def get_provider_types(self, details: bool = False):
         try:
-            if not self.lifecycle or not self.lifecycle.provider_manager:
+            if not self.lifecycle.provider_manager:
                 logger.warning("Provider manager not available for get_provider_types")
                 return []
             provider_manager = self.lifecycle.provider_manager
@@ -287,7 +287,7 @@ class ProvidersRoutes(Routes):
             return []
 
     async def get_provider_type_icon(self, provider_type: str, dark: bool = False):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=404, detail="Provider manager not available"
             )
@@ -299,7 +299,7 @@ class ProvidersRoutes(Routes):
         return FileResponse(icon_path, headers={"Cache-Control": "no-cache"})
 
     async def get_provider_schema(self, provider_type: str):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=404, detail="Provider manager not available"
             )
@@ -383,24 +383,16 @@ class ProvidersRoutes(Routes):
         return {"success": True}
 
     async def list_providers(self):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        manager = self.lifecycle.provider_manager
+        if manager is None:
             return list(self._providers.values())
 
         providers = []
         configured_providers = self.lifecycle.kira_config.get("providers", {})
-
-        for provider_id in configured_providers:
-            provider_info = self.lifecycle.provider_manager.get_provider_info(
-                provider_id
-            )
-            if not provider_info:
-                continue
-            is_active = (
-                self.lifecycle.provider_manager.get_provider(provider_id) is not None
-            )
-            config = self.lifecycle.kira_config.get("providers", {}).get(
-                provider_id, {}
-            )
+        for provider_info in manager.get_provider_infos():
+            provider_id = provider_info.provider_id
+            is_active = manager.get_provider(provider_id) is not None
+            config = configured_providers[provider_id]
             providers.append(
                 self._provider_response(
                     provider_info,
@@ -411,7 +403,7 @@ class ProvidersRoutes(Routes):
         return providers
 
     async def create_provider(self, payload: ProviderBase):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             provider_id = _generate_id()
             provider_data = payload.model_dump()
             provider_data["id"] = provider_id
@@ -420,42 +412,23 @@ class ProvidersRoutes(Routes):
             self._providers[provider_id] = provider
             return provider
 
-        provider_id = _generate_id()
-        provider_type = payload.type
         try:
-            generated_config = self.lifecycle.provider_manager.generate_provider_config(
-                provider_type, provider_id
+            provider_id = await self.lifecycle.provider_manager.create_provider(
+                payload.type, payload.name, payload.config, payload.status
             )
-            if not generated_config:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Failed to generate config for type {provider_type}",
-                )
-            if payload.config:
-                generated_config["provider_config"].update(payload.config)
-            if payload.name:
-                generated_config["name"] = payload.name
-            generated_config["status"] = payload.status
-            self.lifecycle.kira_config["providers"][provider_id] = generated_config
-            self.lifecycle.kira_config.save_config()
-            config_for_instantiation = generated_config.copy()
-            self.lifecycle.provider_manager.set_provider(
-                provider_id, config_for_instantiation
+        except (ConfigError, OSError) as e:
+            raise HTTPException(
+                status_code=500, detail="Failed to save provider configuration"
+            ) from e
+        if not provider_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to generate config for type {payload.type}",
             )
-            provider_info = self.lifecycle.provider_manager.get_provider_info(
-                provider_id
-            )
-            if not provider_info:
-                raise HTTPException(
-                    status_code=500, detail="Failed to read created provider"
-                )
-            return await self.get_provider(provider_id)
-        except Exception as e:
-            logger.error(f"Error creating provider: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+        return await self.get_provider(provider_id)
 
     async def get_provider(self, provider_id: str):
-        if self.lifecycle and self.lifecycle.provider_manager:
+        if self.lifecycle.provider_manager:
             provider_inst = self.lifecycle.provider_manager.get_provider(provider_id)
             provider_info = self.lifecycle.provider_manager.get_provider_info(
                 provider_id
@@ -476,30 +449,22 @@ class ProvidersRoutes(Routes):
         return provider
 
     async def update_provider(self, provider_id: str, payload: ProviderBase):
-        if self.lifecycle and self.lifecycle.provider_manager:
-            config = self.lifecycle.kira_config.get("providers", {}).get(provider_id)
-            if not config:
-                raise HTTPException(status_code=404, detail="Provider not found")
-            if payload.config:
-                config["provider_config"].update(payload.config)
-            if payload.name:
-                config["name"] = payload.name
-            if "status" in payload.model_fields_set:
-                config["status"] = payload.status
-            self.lifecycle.kira_config["providers"][provider_id] = config
-            self.lifecycle.kira_config.save_config()
-            config_for_instantiation = config.copy()
-            self.lifecycle.provider_manager.set_provider(
-                provider_id, config_for_instantiation
-            )
-            await self.lifecycle.provider_manager.wait_for_client_cleanup()
-            provider_info = self.lifecycle.provider_manager.get_provider_info(
-                provider_id
-            )
-            if not provider_info:
-                raise HTTPException(
-                    status_code=500, detail="Failed to read updated provider"
+        if self.lifecycle.provider_manager:
+            try:
+                found = await self.lifecycle.provider_manager.update_provider(
+                    provider_id,
+                    name=payload.name,
+                    settings=payload.config,
+                    status=payload.status
+                    if "status" in payload.model_fields_set
+                    else None,
                 )
+            except (ConfigError, OSError) as e:
+                raise HTTPException(
+                    status_code=500, detail="Failed to save provider configuration"
+                ) from e
+            if not found:
+                raise HTTPException(status_code=404, detail="Provider not found")
             return await self.get_provider(provider_id)
         provider = self._providers.get(provider_id)
         if not provider:
@@ -511,25 +476,17 @@ class ProvidersRoutes(Routes):
     async def update_provider_status(
         self, provider_id: str, payload: ProviderStatusUpdateRequest
     ):
-        if self.lifecycle and self.lifecycle.provider_manager:
-            config = self.lifecycle.kira_config.get("providers", {}).get(provider_id)
-            if not config:
-                raise HTTPException(status_code=404, detail="Provider not found")
-            had_status = "status" in config
-            previous_status = config.get("status")
-            config["status"] = payload.status
+        if self.lifecycle.provider_manager:
             try:
-                self.lifecycle.kira_config.save_config(raise_on_error=True)
+                found = await self.lifecycle.provider_manager.update_provider(
+                    provider_id, status=payload.status
+                )
             except (ConfigError, OSError) as e:
-                if had_status:
-                    config["status"] = previous_status
-                else:
-                    config.pop("status", None)
                 raise HTTPException(
                     status_code=500, detail="Failed to save provider status"
                 ) from e
-            self.lifecycle.provider_manager.set_provider(provider_id, config)
-            await self.lifecycle.provider_manager.wait_for_client_cleanup()
+            if not found:
+                raise HTTPException(status_code=404, detail="Provider not found")
             return await self.get_provider(provider_id)
         provider = self._providers.get(provider_id)
         if not provider:
@@ -551,7 +508,7 @@ class ProvidersRoutes(Routes):
             ) from e
 
     async def add_model(self, provider_id: str, payload: ModelCreateRequest):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -574,7 +531,7 @@ class ProvidersRoutes(Routes):
         return {"success": True, "model_id": model_id}
 
     async def get_models(self, provider_id: str):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -588,7 +545,7 @@ class ProvidersRoutes(Routes):
         model_id: str,
         payload: ModelUpdateRequest,
     ):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -606,7 +563,7 @@ class ProvidersRoutes(Routes):
         return {"success": True}
 
     async def delete_model(self, provider_id: str, model_type: str, model_id: str):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -621,7 +578,7 @@ class ProvidersRoutes(Routes):
         return {"success": True}
 
     async def delete_provider(self, provider_id: str):
-        if self.lifecycle and self.lifecycle.provider_manager:
+        if self.lifecycle.provider_manager:
             try:
                 found = await self.lifecycle.provider_manager.delete_provider(
                     provider_id
@@ -642,7 +599,7 @@ class ProvidersRoutes(Routes):
         self, provider_id: str, model_type: str, payload: ModelSyncRequest
     ):
         """Batch sync upstream names while retaining existing internal model IDs."""
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -663,7 +620,7 @@ class ProvidersRoutes(Routes):
 
     async def health_check(self, provider_id: str, model_type: str, model_id: str):
         """Test model availability by sending a simple prompt."""
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -677,7 +634,7 @@ class ProvidersRoutes(Routes):
     async def lookup_model_metadata(
         self, provider_id: str, model_type: ModelType, model_name: str
     ):
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )
@@ -695,7 +652,7 @@ class ProvidersRoutes(Routes):
         self, provider_id: str, model_type: ModelType = ModelType.LLM
     ):
         """Fetch available models from a provider's remote API."""
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=500, detail="Provider manager not available"
             )

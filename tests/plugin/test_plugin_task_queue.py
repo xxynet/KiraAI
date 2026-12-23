@@ -37,7 +37,7 @@ def upload(data=b"archive", name="plugin.zip"):
 def routes(tmp_path, monkeypatch):
     info = SimpleNamespace(builtin=False, repo="https://github.com/example/existing", display_name="Existing")
     manager = SimpleNamespace(plugin_dir=tmp_path, get_plugin_info=lambda _: info, get_plugin_module_path=lambda _: tmp_path / "existing")
-    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager))
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
     routes.calls = []
 
     async def install(payload, manager, on_stage=None):
@@ -133,7 +133,7 @@ async def test_cancel_running_install_keeps_queue_alive_and_cleans_directory(tmp
     install_dir = tmp_path / "new"
     install_dir.mkdir()
     manager = SimpleNamespace(plugin_dir=tmp_path, has_plugin=lambda _: False)
-    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager))
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
 
     async def download(*args, **kwargs):
         return install_dir

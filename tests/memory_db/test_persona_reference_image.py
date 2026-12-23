@@ -884,7 +884,7 @@ async def test_reference_image_api_corrects_extension_from_content(image_manager
 async def test_reference_image_upload_logs_rejections(image_manager, monkeypatch, failure, status_code, reason):
     log = Mock()
     monkeypatch.setattr("webui.routes.personas.logger", log)
-    lifecycle = None if failure == "unavailable" else SimpleNamespace(persona_manager=image_manager)
+    lifecycle = SimpleNamespace(persona_manager=None if failure == "unavailable" else image_manager)
     route = PersonasRoutes(None, lifecycle)
     data = b"invalid" if failure == "invalid" else image_bytes("GIF" if failure == "unsupported" else "PNG")
     upload = UploadFile(filename=None if failure == "filename" else "private-filename.png", file=BytesIO(data))

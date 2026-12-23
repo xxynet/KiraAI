@@ -158,7 +158,7 @@ def test_components_require_authentication(components_client):
 
 def test_components_report_unavailable_manager():
     app = FastAPI()
-    PluginsRoutes(app).register()
+    PluginsRoutes(app, SimpleNamespace()).register()
     app.dependency_overrides[require_auth] = lambda: "admin"
     with TestClient(app) as client:
         assert client.get("/api/plugins/test-plugin/components").status_code == 503

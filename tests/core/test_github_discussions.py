@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -101,7 +102,7 @@ def test_comment_routes_require_auth_and_validate_posts():
     from webui.routes.github import GitHubRoutes
 
     app = FastAPI()
-    routes = GitHubRoutes(app)
+    routes = GitHubRoutes(app, SimpleNamespace())
     routes.discussions = AsyncMock()
     routes.register()
     client = TestClient(app)

@@ -80,7 +80,7 @@ class McpRoutes(Routes):
         ]
 
     async def list_mcp_servers(self):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             return []
         try:
             manager = self.lifecycle.mcp_manager
@@ -103,7 +103,7 @@ class McpRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to list MCP servers")
 
     async def create_mcp_server(self, payload: McpServerCreateRequest):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         try:
             raw_config = payload.config
@@ -150,7 +150,7 @@ class McpRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to create MCP server")
 
     async def set_mcp_server_enabled(self, server_id: str, payload: dict):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         if "enabled" not in payload or not isinstance(payload["enabled"], bool):
             raise HTTPException(
@@ -177,7 +177,7 @@ class McpRoutes(Routes):
             )
 
     async def get_mcp_server_config(self, server_id: str):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         try:
             manager = self.lifecycle.mcp_manager
@@ -206,7 +206,7 @@ class McpRoutes(Routes):
             )
 
     async def list_mcp_server_tools(self, server_id: str):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         try:
             server = next(
@@ -238,7 +238,7 @@ class McpRoutes(Routes):
             ) from e
 
     async def set_mcp_tool_enabled(self, server_id: str, tool_name: str, payload: dict):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         if "enabled" not in payload or not isinstance(payload["enabled"], bool):
             raise HTTPException(
@@ -268,7 +268,7 @@ class McpRoutes(Routes):
         server_id: str,
         payload: McpServerConfigUpdateRequest,
     ):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         try:
             try:
@@ -303,7 +303,7 @@ class McpRoutes(Routes):
             ) from e
 
     async def delete_mcp_server(self, server_id: str):
-        if not self.lifecycle or not getattr(self.lifecycle, "mcp_manager", None):
+        if not getattr(self.lifecycle, "mcp_manager", None):
             raise HTTPException(status_code=503, detail="MCP manager not available")
         try:
             await self.lifecycle.mcp_manager.delete_server(server_id)

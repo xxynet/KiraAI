@@ -353,5 +353,5 @@ async def test_message_media_handles_missing_message_and_unavailable_history():
         response = await client.get("/api/messages/missing/media", params={"element_path": "0"})
     assert response.status_code == 404
     with pytest.raises(HTTPException) as exc_info:
-        await SessionsRoutes(FastAPI()).get_message_media("id", "0")
+        await SessionsRoutes(FastAPI(), SimpleNamespace()).get_message_media("id", "0")
     assert exc_info.value.status_code == 503

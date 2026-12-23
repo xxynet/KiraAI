@@ -952,7 +952,7 @@ async def test_startup_preserves_configured_adapter_and_disables_conflicting_web
     original = copy.deepcopy(config)
     monkeypatch.setattr(path_utils, "_data_dir", tmp_path)
     monkeypatch.setattr(lifecycle_module, "KiraConfig", lambda: config)
-    monkeypatch.setattr(lifecycle_module, "setup_logging", Mock())
+    monkeypatch.setattr(lifecycle_module, "init_logging", Mock())
     monkeypatch.setattr(lifecycle_module, "run_migrations", AsyncMock())
     monkeypatch.setattr(lifecycle_module, "migrate_selfie_reference_image", AsyncMock())
     monkeypatch.setattr(lifecycle_module.event_handler_reg, "get_handlers", lambda _: [])
@@ -988,6 +988,8 @@ async def test_startup_preserves_configured_adapter_and_disables_conflicting_web
 
     def on_initialized():
         lifecycle.plugin_manager.init.assert_awaited_once()
+        lifecycle_module.init_logging.assert_called_once_with(config, lifecycle.event_bus)
+        assert lifecycle.event_bus.db is lifecycle.db_service
         lifecycle.event_bus.dispatch.assert_not_awaited()
         lifecycle.temp_monitor.start_monitoring.assert_called_once()
 

@@ -4,6 +4,7 @@ import json
 from html.parser import HTMLParser
 from pathlib import Path
 from string import Template
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -41,7 +42,7 @@ def _locale_texts(html: str) -> dict[str, list[str]]:
 def recovery_client(tmp_path):
     app = FastAPI()
     dist = tmp_path / "dist"
-    routes = AuthRoutes(app, None, "test-token", dist)
+    routes = AuthRoutes(app, SimpleNamespace(kira_config={}), "test-token", dist)
     routes.register()
     routes.register_spa_fallback()
     with TestClient(app) as client:

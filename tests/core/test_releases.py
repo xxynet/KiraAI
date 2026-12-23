@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from core.utils import dist_checker
 from core.utils.update_transaction import (
@@ -228,7 +229,7 @@ def test_update_marks_task_failed_when_rollback_raises(tmp_path: Path, monkeypat
     async def download_webui(_tag: str) -> bytes:
         return b"webui archive"
 
-    routes = releases.ReleasesRoutes(None, None)
+    routes = releases.ReleasesRoutes(None, SimpleNamespace(kira_config={}))
     task_id = "task"
     routes._progress[task_id] = routes._new_progress(task_id, "v2.0.0")
     updates_dir = tmp_path / "updates"
@@ -263,7 +264,7 @@ def test_run_update_passes_max_update_source_bytes_to_download_asset(tmp_path: P
         captured_calls.append((url, max_bytes))
         raise ValueError(f"Asset exceeds the {max_bytes} byte limit")
 
-    routes = releases.ReleasesRoutes(None, None)
+    routes = releases.ReleasesRoutes(None, SimpleNamespace(kira_config={}))
     task_id = "task"
     routes._progress[task_id] = routes._new_progress(task_id, "v2.0.0")
 

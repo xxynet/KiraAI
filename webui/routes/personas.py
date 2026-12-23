@@ -141,7 +141,7 @@ class PersonasRoutes(Routes):
         ]
 
     async def get_current_persona_content(self):
-        if self.lifecycle and self.lifecycle.persona_manager:
+        if self.lifecycle.persona_manager:
             persona = await self.lifecycle.persona_manager.get_persona()
             persona_content = persona.content
             persona_format = persona.format
@@ -154,7 +154,7 @@ class PersonasRoutes(Routes):
         raise HTTPException(status_code=404, detail="Persona manager not available")
 
     async def update_current_persona_content(self, payload: dict):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         if "content" not in payload:
             raise HTTPException(status_code=422, detail="Missing content field")
@@ -192,7 +192,7 @@ class PersonasRoutes(Routes):
         }
 
     async def list_personas(self):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         items = await self.lifecycle.persona_manager.list_personas()
         return [
@@ -212,7 +212,7 @@ class PersonasRoutes(Routes):
         ]
 
     async def get_active_persona(self):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         persona = await self.lifecycle.persona_manager.get_active_persona()
         if not persona:
@@ -231,7 +231,7 @@ class PersonasRoutes(Routes):
         )
 
     async def set_active_persona(self, payload: dict):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         if "persona_id" not in payload:
             raise HTTPException(status_code=422, detail="Missing persona_id field")
@@ -244,7 +244,7 @@ class PersonasRoutes(Routes):
         return {"success": True, "active_persona_id": persona_id}
 
     async def create_persona(self, payload: PersonaBase):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         persona_id = _generate_id()
         persona = PersonaInfo(
@@ -275,7 +275,7 @@ class PersonasRoutes(Routes):
 
     async def persona_generator_turn(self, payload: PersonaGeneratorTurnRequest):
         """Advance a persona-generation interview by one LLM tool call."""
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=404, detail="Provider manager not available"
             )
@@ -308,7 +308,7 @@ class PersonasRoutes(Routes):
 
     async def persona_generator_stream(self, payload: PersonaGeneratorTurnRequest):
         """Stream one persona-generation interview turn as server-sent events."""
-        if not self.lifecycle or not self.lifecycle.provider_manager:
+        if not self.lifecycle.provider_manager:
             raise HTTPException(
                 status_code=404, detail="Provider manager not available"
             )
@@ -368,7 +368,7 @@ class PersonasRoutes(Routes):
         return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
     async def get_reference_image(self, persona_id: str):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         try:
             path = await self.lifecycle.persona_manager.get_reference_image(persona_id)
@@ -389,7 +389,7 @@ class PersonasRoutes(Routes):
         )
 
     async def remove_reference_image(self, persona_id: str):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         try:
             await self.lifecycle.persona_manager.remove_reference_image(persona_id)
@@ -403,7 +403,7 @@ class PersonasRoutes(Routes):
         self, persona_id: str, file: UploadFile = File(...)
     ):
         try:
-            if not self.lifecycle or not self.lifecycle.persona_manager:
+            if not self.lifecycle.persona_manager:
                 raise HTTPException(
                     status_code=404, detail="Persona manager not available"
                 )
@@ -444,7 +444,7 @@ class PersonasRoutes(Routes):
         return {"filename": path.name}
 
     async def get_persona(self, persona_id: str):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         persona = await self.lifecycle.persona_manager.get_persona(persona_id)
         if not persona:
@@ -463,7 +463,7 @@ class PersonasRoutes(Routes):
         )
 
     async def update_persona(self, persona_id: str, payload: PersonaBase):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         persona = PersonaInfo(
             id=persona_id,
@@ -498,7 +498,7 @@ class PersonasRoutes(Routes):
         )
 
     async def delete_persona(self, persona_id: str):
-        if not self.lifecycle or not self.lifecycle.persona_manager:
+        if not self.lifecycle.persona_manager:
             raise HTTPException(status_code=404, detail="Persona manager not available")
         try:
             success = await self.lifecycle.persona_manager.delete_persona(persona_id)

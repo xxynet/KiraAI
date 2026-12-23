@@ -117,9 +117,7 @@ class AdaptersRoutes(Routes):
     async def get_adapter_platforms(self, details: bool = False):
         """Return stable platform IDs for backwards compatibility."""
         try:
-            if not self.lifecycle or not getattr(
-                self.lifecycle, "adapter_manager", None
-            ):
+            if not getattr(self.lifecycle, "adapter_manager", None):
                 logger.warning(
                     "Adapter manager not available for get_adapter_platforms"
                 )
@@ -145,7 +143,7 @@ class AdaptersRoutes(Routes):
             return []
 
     async def get_adapter_schema(self, platform: str):
-        if not self.lifecycle or not getattr(self.lifecycle, "adapter_manager", None):
+        if not getattr(self.lifecycle, "adapter_manager", None):
             raise HTTPException(status_code=404, detail="Adapter manager not available")
         schema_fields = self.lifecycle.adapter_manager.get_schema(platform)
         if not schema_fields:
@@ -170,7 +168,7 @@ class AdaptersRoutes(Routes):
         platform: str,
         payload: QRCodeLoginStartRequest,
     ):
-        if not self.lifecycle or not getattr(self.lifecycle, "adapter_manager", None):
+        if not getattr(self.lifecycle, "adapter_manager", None):
             raise HTTPException(status_code=404, detail="Adapter manager not available")
         adapter_manager = self.lifecycle.adapter_manager
         manifest = adapter_manager.get_manifest(platform)
@@ -237,7 +235,7 @@ class AdaptersRoutes(Routes):
 
     def _get_adapter_locales(self, platform: str) -> dict[str, dict[str, str]]:
         """Get locales dict from adapter manifest for the given platform."""
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             manifest = self.lifecycle.adapter_manager.get_manifest(platform)
             return manifest.get("locales") or {}
         return {}
@@ -245,7 +243,7 @@ class AdaptersRoutes(Routes):
     def _get_adapter_platform_display(
         self, platform: str
     ) -> tuple[str, dict[str, dict[str, str]]]:
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             manifest = self.lifecycle.adapter_manager.get_manifest(platform)
             return manifest.get("display_name") or platform, manifest.get(
                 "locales"
@@ -255,7 +253,7 @@ class AdaptersRoutes(Routes):
     def _get_adapter_platform_icon(
         self, platform: str, dark: bool = False
     ) -> str | None:
-        if not self.lifecycle or not getattr(self.lifecycle, "adapter_manager", None):
+        if not getattr(self.lifecycle, "adapter_manager", None):
             return None
         if not self.lifecycle.adapter_manager.get_icon_path(platform, dark=dark):
             return None
@@ -284,7 +282,7 @@ class AdaptersRoutes(Routes):
         )
 
     async def get_adapter_platform_icon(self, platform: str, dark: bool = False):
-        if not self.lifecycle or not getattr(self.lifecycle, "adapter_manager", None):
+        if not getattr(self.lifecycle, "adapter_manager", None):
             raise HTTPException(status_code=404, detail="Adapter manager not available")
         icon_path = self.lifecycle.adapter_manager.get_icon_path(platform, dark=dark)
         if not icon_path:
@@ -292,7 +290,7 @@ class AdaptersRoutes(Routes):
         return FileResponse(icon_path, headers={"Cache-Control": "no-cache"})
 
     async def list_adapters(self):
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             try:
                 adapter_mgr = self.lifecycle.adapter_manager
                 adapters_info = adapter_mgr.get_adapters_info()
@@ -306,7 +304,7 @@ class AdaptersRoutes(Routes):
         return list(self._adapters.values())
 
     async def create_adapter(self, payload: AdapterBase):
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             name = payload.name
             platform = payload.platform
             if not name or not platform:
@@ -339,11 +337,7 @@ class AdaptersRoutes(Routes):
         return adapter
 
     async def get_adapter(self, adapter_id: str):
-        if (
-            self.lifecycle
-            and getattr(self.lifecycle, "adapter_manager", None)
-            and getattr(self.lifecycle, "kira_config", None)
-        ):
+        if getattr(self.lifecycle, "adapter_manager", None):
             try:
                 adapter_mgr = self.lifecycle.adapter_manager
                 info = adapter_mgr.get_adapter_info(adapter_id)
@@ -361,7 +355,7 @@ class AdaptersRoutes(Routes):
         return adapter
 
     async def update_adapter(self, adapter_id: str, payload: AdapterBase):
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             try:
                 adapter_mgr = self.lifecycle.adapter_manager
                 info = await adapter_mgr.update_adapter(
@@ -389,7 +383,7 @@ class AdaptersRoutes(Routes):
         return updated
 
     async def delete_adapter(self, adapter_id: str):
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             adapter_mgr = self.lifecycle.adapter_manager
             try:
                 deleted = await adapter_mgr.delete_adapter(adapter_id)
