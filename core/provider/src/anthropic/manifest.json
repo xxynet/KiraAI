@@ -3,7 +3,7 @@
   "display_name": "Anthropic",
   "version": "1.0.0",
   "author": "KiraAI",
-  "description": "Anthropic-compatible Messages API provider",
+  "description": "Anthropic Messages API-compatible providers",
   "repo": null,
   "icon": "icon.svg",
   "icon-dark": "icon-dark.svg",

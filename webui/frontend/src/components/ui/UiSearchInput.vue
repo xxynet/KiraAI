@@ -1,6 +1,6 @@
 <template>
   <div class="relative min-w-0">
-    <Search v-if="showIcon" class="pointer-events-none absolute z-10 left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-theme-subtle" aria-hidden="true" />
+    <IconSearch v-if="showIcon" class="pointer-events-none absolute z-10 left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-theme-subtle" aria-hidden="true" />
     <UiInput
       ref="input"
       v-model="query"
@@ -25,8 +25,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Search } from '@element-plus/icons-vue'
-import { IconClose } from '@/components/icons'
+import { IconClose, IconSearch } from '@/components/icons'
 import UiInput from './UiInput.vue'
 
 withDefaults(defineProps<{
