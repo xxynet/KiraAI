@@ -11,6 +11,7 @@ from core.event_bus import EventBus
 from core.lifecycle import KiraLifecycle
 from core.logging_manager import init_logging
 from core.network_env import init_network_env
+from core.provider import ProviderManager
 from core.temp_monitor import AsyncTempMonitor
 from webui.routes.config import ConfigRoutes
 
@@ -88,3 +89,50 @@ async def test_failed_save_restores_config_without_publishing(routes, monkeypatc
     assert exc.value.status_code == 500
     assert config["logging"] is previous
     assert routes.lifecycle.event_bus.event_queue.empty()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        {"session_retention_hours": -1},
+        {"max_concurrent_per_session": 0},
+        {"max_concurrent_per_session": True},
+    ],
+)
+async def test_invalid_subagent_config_is_rejected_before_save(routes, value):
+    config = routes.lifecycle.kira_config
+    previous = config["bot_config"]
+    with pytest.raises(HTTPException) as exc:
+        await routes.update_configuration({"bot_config": {"subagent": value}})
+    assert exc.value.status_code == 400
+    assert config["bot_config"] is previous
+    assert routes.lifecycle.event_bus.event_queue.empty()
+
+
+@pytest.mark.anyio
+async def test_configuration_requires_provider_manager(routes):
+    with pytest.raises(HTTPException) as exc:
+        await routes.get_configuration()
+    assert exc.value.status_code == 503
+
+
+@pytest.mark.anyio
+async def test_model_error_only_affects_one_provider(routes, monkeypatch):
+    config = routes.lifecycle.kira_config
+    raw = {"llm": {"example": {}}}
+    config["providers"] = {
+        "a": {"name": "A", "model_config": raw},
+        "b": {"status": "inactive"},
+    }
+    manager = object.__new__(ProviderManager)
+    manager.kira_config = config
+    live = {"llm": {"id": {"model_name": "B"}}}
+    monkeypatch.setattr(
+        manager, "get_models", Mock(side_effect=[ValueError("invalid"), live])
+    )
+    routes.lifecycle.provider_manager = manager
+    data = await routes.get_configuration()
+    assert data["providers"] == [{"id": "a", "name": "A"}, {"id": "b", "name": "b"}]
+    assert data["provider_models"] == {"a": raw, "b": live}

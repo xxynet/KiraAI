@@ -516,10 +516,6 @@ class ProviderManager:
         if not config:
             return None
         provider_config = config.get("provider_config", {}) or {}
-        if "name" in provider_config and "name" not in config:
-            config["name"] = provider_config.pop("name")
-            self.kira_config["providers"][provider_id] = config
-            self.kira_config.save_config()
         provider_type = config.get("format", "unknown")
         provider_name = config.get("name", provider_id)
         return ProviderInfo(
@@ -528,6 +524,14 @@ class ProviderManager:
             provider_type=provider_type,
             provider_config=provider_config,
         )
+
+    def get_provider_infos(self) -> list[ProviderInfo]:
+        """Return configured providers, including inactive and unloaded ones."""
+        return [
+            info
+            for provider_id in self.kira_config.get("providers") or {}
+            if (info := self.get_provider_info(provider_id)) is not None
+        ]
 
     def register_provider(self, name: str, provider_name: str):
         """

@@ -1,6 +1,6 @@
 import os
 import stat
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -273,7 +273,10 @@ async def test_stale_system_settings_preserve_adapter_changes(tmp_path, monkeypa
 
     monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
     config = KiraConfig()
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, provider_manager=None, event_bus=AsyncMock()))
+    manager = Mock()
+    manager.get_provider_infos.return_value = []
+    lifecycle = SimpleNamespace(kira_config=config, provider_manager=manager, event_bus=AsyncMock())
+    routes = ConfigRoutes(FastAPI(), lifecycle)
     config["adapters"] = {"removed": {}, "edited": {"enabled": False}}
     snapshot = deepcopy((await routes.get_configuration())["configuration"])
     config["adapters"] = {"edited": {"enabled": True}, "added": {}}

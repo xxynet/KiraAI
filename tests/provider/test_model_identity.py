@@ -73,6 +73,17 @@ def model_manager(monkeypatch, tmp_path):
     return manager
 
 
+def test_provider_infos_read_inactive_providers_without_migrating_names(model_manager, monkeypatch):
+    config = model_manager.kira_config
+    config["providers"]["disabled"] = {"status": "inactive", "provider_config": {"name": "Old"}}
+    monkeypatch.setattr(KiraConfig, "save_config", lambda self: pytest.fail("unexpected save"))
+
+    infos = model_manager.get_provider_infos()
+    assert [info.provider_id for info in infos] == ["provider", "disabled"]
+    assert infos[1].provider_name == "disabled"
+    assert config["providers"]["disabled"] == {"status": "inactive", "provider_config": {"name": "Old"}}
+
+
 @pytest.fixture
 def api(model_manager):
     app = FastAPI()

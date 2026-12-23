@@ -383,24 +383,16 @@ class ProvidersRoutes(Routes):
         return {"success": True}
 
     async def list_providers(self):
-        if not self.lifecycle.provider_manager:
+        manager = self.lifecycle.provider_manager
+        if manager is None:
             return list(self._providers.values())
 
         providers = []
         configured_providers = self.lifecycle.kira_config.get("providers", {})
-
-        for provider_id in configured_providers:
-            provider_info = self.lifecycle.provider_manager.get_provider_info(
-                provider_id
-            )
-            if not provider_info:
-                continue
-            is_active = (
-                self.lifecycle.provider_manager.get_provider(provider_id) is not None
-            )
-            config = self.lifecycle.kira_config.get("providers", {}).get(
-                provider_id, {}
-            )
+        for provider_info in manager.get_provider_infos():
+            provider_id = provider_info.provider_id
+            is_active = manager.get_provider(provider_id) is not None
+            config = configured_providers[provider_id]
             providers.append(
                 self._provider_response(
                     provider_info,
