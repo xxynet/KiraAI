@@ -1,5 +1,41 @@
 {
-  "provider_config": {},
+  "provider_config": {
+    "section_advanced": {
+      "type": "section",
+      "name": "Advanced Settings",
+      "hint": "Advanced configuration options",
+      "collapsed": true,
+      "locales": {
+        "zh": { "name": "高级设置", "hint": "高级配置选项" }
+      },
+      "fields": {
+        "proxy": {
+          "name": "Proxy URL",
+          "type": "string",
+          "default": "",
+          "hint": "Proxy for backend sign-in and model requests, e.g. http://127.0.0.1:7890. Applies only to this provider instance. Leave blank to use the environment settings.",
+          "locales": {
+            "zh": {
+              "name": "代理地址",
+              "hint": "用于后端登录和模型请求，例如 http://127.0.0.1:7890，仅对当前提供商实例生效。留空时沿用环境设置。"
+            }
+          }
+        },
+        "headers": {
+          "name": "Custom Headers",
+          "type": "json",
+          "default": {},
+          "hint": "Extra headers for model listing and inference. ChatGPT sign-in supplies the Authorization header.",
+          "locales": {
+            "zh": {
+              "name": "自定义请求头",
+              "hint": "用于获取模型列表和调用模型。Authorization 请求头由 ChatGPT 登录自动设置。"
+            }
+          }
+        }
+      }
+    }
+  },
   "model_config": {
     "llm": {
       "timeout": {

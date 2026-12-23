@@ -1,21 +1,26 @@
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
-from openai import NOT_GIVEN, AsyncOpenAI
+from openai import NOT_GIVEN, AsyncOpenAI, DefaultAsyncHttpxClient
 
 from core.provider import ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
 from core.provider.openai_responses import OpenAICompatibleResponsesClient
 
 from .oauth import RESOURCE, access_token
+from .request_options import model_headers, proxy_url
 
 
 class ChatGPTLLMClient(OpenAICompatibleResponsesClient):
     """ChatGPT plan inference requires stateless, streamed Responses requests."""
 
     async def initialize(self) -> None:
+        config = self.model.provider_config
+        proxy = proxy_url(config)
         self.client = AsyncOpenAI(
-            api_key=await access_token(self.model.provider_config),
+            api_key=await access_token(config),
+            default_headers=model_headers(config),
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             base_url=RESOURCE,
             max_retries=0,
         )
