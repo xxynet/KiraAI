@@ -3,7 +3,13 @@ import math
 import time
 
 import httpx
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    DefaultAsyncHttpxClient,
+)
 
 from core.chat.message_elements import Image, Video
 from core.logging_manager import get_logger
@@ -14,7 +20,10 @@ from core.provider import (
     ProviderAPIError,
     VideoModelClient,
 )
-from core.provider.openai_compatible import OpenAICompatibleLLMClient
+from core.provider.openai_compatible import (
+    OpenAICompatibleLLMClient,
+    proxy_url,
+)
 
 logger = get_logger("provider", "purple")
 
@@ -37,7 +46,9 @@ class VolcengineImageClient(ImageModelClient):
             await client.close()
 
     def _build_client(self) -> AsyncOpenAI:
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             base_url=(self.model.provider_config.get("base_url") or "").strip()
             or "https://ark.cn-beijing.volces.com/api/v3",
             api_key=self.model.provider_config.get("api_key", ""),
@@ -92,7 +103,8 @@ class VolcengineVideoClient(VideoModelClient):
 
     async def initialize(self) -> None:
         self.client = httpx.AsyncClient(
-            timeout=min(self.REQUEST_TIMEOUT, self._resolve_timeout())
+            proxy=proxy_url(self.model.provider_config),
+            timeout=min(self.REQUEST_TIMEOUT, self._resolve_timeout()),
         )
 
     async def terminate(self) -> None:
@@ -262,7 +274,9 @@ class VolcengineEmbeddingClient(EmbeddingModelClient):
             logger.warning(f"Invalid embedding timeout '{timeout_raw}', fallback to 60")
             validated_timeout = 60.0
 
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url=(self.model.provider_config.get("base_url") or "").strip()
             or "https://ark.cn-beijing.volces.com/api/v3",

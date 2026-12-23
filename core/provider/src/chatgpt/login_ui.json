@@ -1,11 +1,10 @@
 {
     "required_field": "account_id",
     "account_field": "account_email",
-    "link_url": "https://chatgpt.com/settings/usage",
     "title": "ChatGPT sign-in",
     "start": "Continue with ChatGPT",
-    "hint": "Eligible requests use your ChatGPT plan or credits. Manage usage in ChatGPT settings.",
-    "link": "Manage usage",
+    "callback_placeholder": "http://127.0.0.1:xxxxx/auth/callback?code=…&state=…&client_id=…",
+    "hint": "Eligible requests use your ChatGPT plan or credits. [Manage usage](https://chatgpt.com/settings/usage) in ChatGPT settings.",
     "account": "Account · {account}",
     "welcome": "You’re using your ChatGPT plan",
     "dismiss": "Got it",
@@ -13,8 +12,8 @@
         "zh": {
             "title": "ChatGPT 登录",
             "start": "使用 ChatGPT 继续",
-            "hint": "符合条件的请求将使用你的 ChatGPT 订阅额度或点数。你可以在 ChatGPT 设置中管理用量。",
-            "link": "管理用量",
+            "callback_placeholder": "http://127.0.0.1:xxxxx/auth/callback?code=…&state=…&client_id=…",
+            "hint": "符合条件的请求将使用你的 ChatGPT 订阅额度或点数。你可以在 ChatGPT 设置中[管理用量](https://chatgpt.com/settings/usage)。",
             "account": "当前账户 · {account}",
             "welcome": "已启用 ChatGPT 订阅额度",
             "dismiss": "知道了"

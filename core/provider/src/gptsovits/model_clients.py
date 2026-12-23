@@ -6,6 +6,7 @@ import aiohttp
 from core.chat.message_elements import Record
 from core.logging_manager import get_logger
 from core.provider import ModelInfo, StreamingTTSModelClient
+from core.provider.openai_compatible import proxy_url
 
 logger = get_logger("provider", "purple")
 
@@ -36,6 +37,7 @@ class GptSovitsTTSClient(StreamingTTSModelClient):
 
     def _build_client(self) -> aiohttp.ClientSession:
         return aiohttp.ClientSession(
+            proxy=proxy_url(self.model.provider_config),
             connector=aiohttp.TCPConnector(limit_per_host=4),
             timeout=aiohttp.ClientTimeout(total=self.timeout),
         )

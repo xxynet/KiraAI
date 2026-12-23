@@ -9,6 +9,7 @@ import httpx
 from openai import (
     NOT_GIVEN,
     AsyncOpenAI,
+    DefaultAsyncHttpxClient,
 )
 
 from core.agent.message import provider_message_dict
@@ -22,7 +23,10 @@ from core.provider import (
     TTSModelClient,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
-from core.provider.openai_compatible import build_llm_default_headers
+from core.provider.openai_compatible import (
+    build_llm_default_headers,
+    proxy_url,
+)
 from core.provider.token_usage import (
     TokenUsage,
     extract_openai_usage,
@@ -58,7 +62,9 @@ class DeepSeekLLMClient(LLMModelClient):
 
     def _build_client(self) -> AsyncOpenAI:
         """Create an AsyncOpenAI client from provider config."""
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url=(self.model.provider_config.get("base_url") or "").strip()
             or "https://api.deepseek.com",
@@ -290,7 +296,8 @@ class DeepSeekSTTClient(STTModelClient):
 
     async def initialize(self) -> None:
         self.client = httpx.AsyncClient(
-            timeout=(self.model.model_config or {}).get("timeout", 120)
+            proxy=proxy_url(self.model.provider_config),
+            timeout=(self.model.model_config or {}).get("timeout", 120),
         )
 
     async def terminate(self) -> None:
@@ -347,7 +354,8 @@ class DeepSeekTTSClient(TTSModelClient):
 
     async def initialize(self) -> None:
         self.client = httpx.AsyncClient(
-            timeout=(self.model.model_config or {}).get("timeout", 120)
+            proxy=proxy_url(self.model.provider_config),
+            timeout=(self.model.model_config or {}).get("timeout", 120),
         )
 
     async def terminate(self) -> None:

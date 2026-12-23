@@ -4,11 +4,12 @@ import json
 import time
 from collections.abc import AsyncGenerator
 
+import httpx
 from anthropic import AnthropicError, AsyncAnthropic
 
 from core.provider import LLMModelClient, ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
-from core.provider.openai_compatible import build_llm_default_headers
+from core.provider.openai_compatible import build_llm_default_headers, proxy_url
 from core.provider.token_usage import TokenUsage, merge_usage_count
 
 DEFAULT_BASE_URL = "https://api.anthropic.com"
@@ -40,7 +41,14 @@ def build_anthropic_client(
     timeout: float,
 ) -> AsyncAnthropic:
     """Create the official async SDK client for a compatible endpoint."""
+    proxy = proxy_url(provider_config)
     return AsyncAnthropic(
+        # The SDK's default client mounts environment proxies ahead of an explicit proxy.
+        http_client=httpx.AsyncClient(
+            proxy=proxy, timeout=timeout, follow_redirects=True
+        )
+        if proxy
+        else None,
         api_key=provider_config.get("api_key") or "",
         base_url=normalize_anthropic_base_url(
             provider_config.get("base_url", DEFAULT_BASE_URL)

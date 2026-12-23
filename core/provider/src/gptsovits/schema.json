@@ -35,6 +35,32 @@
           "hint": "Text content corresponding to the reference audio"
         }
       }
+    },
+    "section_advanced": {
+      "type": "section",
+      "name": "高级设置",
+      "hint": "高级配置选项",
+      "collapsed": true,
+      "locales": {
+        "en": {
+          "name": "Advanced Settings",
+          "hint": "Advanced configuration options"
+        }
+      },
+      "fields": {
+        "proxy": {
+          "name": "代理地址",
+          "type": "string",
+          "default": "",
+          "hint": "用于模型请求，例如 http://127.0.0.1:7890，仅对当前提供商实例生效。留空时直连。",
+          "locales": {
+            "en": {
+              "name": "Proxy URL",
+              "hint": "Proxy for model requests, e.g. http://127.0.0.1:7890. Applies only to this provider instance. Leave blank to connect directly."
+            }
+          }
+        }
+      }
     }
   },
   "model_config": {

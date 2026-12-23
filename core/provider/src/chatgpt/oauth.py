@@ -13,6 +13,7 @@ import jwt
 
 from core.auth import OAuthLoginHandler, OAuthLoginStartResult
 from core.provider import ProviderAPIError
+from core.provider.openai_compatible import proxy_url
 from core.utils.path_utils import get_data_path
 
 ISSUER = "https://auth.openai.com"
@@ -70,8 +71,8 @@ class _AuthorizationExpired(ProviderAPIError):
         super().__init__("ChatGPT authorization expired. Sign in again.")
 
 
-async def _tokens(client_id: str, **grant: str) -> dict:
-    async with httpx.AsyncClient(timeout=15) as client:
+async def _tokens(client_id: str, proxy: str | None, **grant: str) -> dict:
+    async with httpx.AsyncClient(timeout=15, proxy=proxy) as client:
         response = await client.post(
             f"{ISSUER}/api/accounts/oauth/token",
             data={"client_id": client_id, "resource": RESOURCE, **grant},
@@ -142,6 +143,7 @@ async def access_token(config: dict) -> str:
             try:
                 tokens = await _tokens(
                     record["client_id"],
+                    proxy=proxy_url(config),
                     grant_type="refresh_token",
                     refresh_token=record["refresh_token"],
                 )
@@ -157,9 +159,9 @@ async def access_token(config: dict) -> str:
         return record["access_token"]
 
 
-async def _identity(token: str, client_id: str, nonce: str) -> dict:
+async def _identity(token: str, client_id: str, nonce: str, proxy: str | None) -> dict:
     kid = jwt.get_unverified_header(token)["kid"]
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with httpx.AsyncClient(timeout=10, proxy=proxy) as client:
         response = await client.get(f"{ISSUER}/.well-known/jwks.json")
         response.raise_for_status()
         key = jwt.PyJWKSet.from_dict(response.json())[kid]
@@ -179,6 +181,7 @@ async def _identity(token: str, client_id: str, nonce: str) -> dict:
 class ChatGPTLoginHandler(OAuthLoginHandler):
     def __init__(self, config: dict):
         self._path = _path(config) if config.get("account_id") else None
+        self._proxy = proxy_url(config)
         self._subject = None
         self._nonce = secrets.token_urlsafe(32)
         super().__init__(
@@ -215,12 +218,15 @@ class ChatGPTLoginHandler(OAuthLoginHandler):
         client_id = ids[0]
         tokens = await _tokens(
             client_id,
+            proxy=self._proxy,
             grant_type="authorization_code",
             code=code,
             code_verifier=code_verifier,
             redirect_uri=self.redirect_uri,
         )
-        claims = await _identity(tokens["id_token"], client_id, self._nonce)
+        claims = await _identity(
+            tokens["id_token"], client_id, self._nonce, self._proxy
+        )
         if self._path and claims["sub"] != self._subject:
             raise ProviderAPIError("ChatGPT account changed during sign-in")
         record = _credentials(

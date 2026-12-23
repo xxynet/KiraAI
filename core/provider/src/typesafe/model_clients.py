@@ -19,6 +19,7 @@ from core.provider import (
     ProviderAPIError,
     ScoreResponse,
 )
+from core.provider.openai_compatible import proxy_url
 
 DEFAULT_BASE_URL = "https://api.typesafe.ai/v1"
 
@@ -90,7 +91,8 @@ class TypeSafeDecisionClient(DecisionModelClient):
 
     async def initialize(self) -> None:
         self.client = httpx.AsyncClient(
-            timeout=float(self.model.model_config.get("timeout", 30))
+            proxy=proxy_url(self.model.provider_config),
+            timeout=float(self.model.model_config.get("timeout", 30)),
         )
 
     async def terminate(self) -> None:

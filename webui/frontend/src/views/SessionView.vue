@@ -213,6 +213,7 @@ import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, ChatDotRound, ChatLineRound } from '@element-plus/icons-vue'
 import { notify } from '@/composables/useNotification'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { getSessions, getSession, updateSession, deleteSession } from '@/api/session'
 import { getConfiguration } from '@/api/config'
 import { getProviders } from '@/api/provider'
@@ -345,31 +346,6 @@ function resolveSessionId(session: SessionItem): string {
 
 function getSessionIdentifier(session: SessionItem): string {
   return session.id || [session.adapter_name, session.session_type, session.peer_id].filter(Boolean).join(':')
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      // Fall back for browsers or embedded contexts that deny Clipboard API access.
-    }
-  }
-
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-
-  try {
-    return document.execCommand('copy')
-  } finally {
-    textarea.remove()
-  }
 }
 
 async function copySessionId(session: SessionItem) {

@@ -6,9 +6,11 @@ import httpx
 
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
 from core.provider.model_sources import models_dev_client
+from core.provider.openai_compatible import proxy_url
 
 from .model_clients import ChatGPTLLMClient
 from .oauth import RESOURCE, ChatGPTLoginHandler, access_token, delete_credentials
+from .request_options import model_headers
 
 
 class ChatGPTProvider(BaseProvider):
@@ -31,7 +33,11 @@ class ChatGPTProvider(BaseProvider):
         if model_type not in self.models:
             return []
         token = await access_token(self.provider_config)
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(
+            timeout=15,
+            proxy=proxy_url(self.provider_config),
+            headers=model_headers(self.provider_config),
+        ) as client:
             response = await client.get(
                 f"{RESOURCE}/models", headers={"Authorization": f"Bearer {token}"}
             )

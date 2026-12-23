@@ -2,7 +2,7 @@ import asyncio
 import json
 import socket
 import time
-from functools import partial
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -46,15 +46,53 @@ async def test_chatgpt_login_ui():
     ui = await ChatGPTProvider.get_login_ui()
     assert ui["required_field"] == "account_id"
     assert ui["account_field"] == "account_email"
-    fields = {"title", "start", "hint", "link", "account", "welcome", "dismiss"}
+    fields = {
+        "title",
+        "start",
+        "hint",
+        "callback_placeholder",
+        "account",
+        "welcome",
+        "dismiss",
+    }
     assert ui["locales"]["zh"].keys() == fields
     for texts in (ui, ui["locales"]["zh"]):
         assert all(texts[field] for field in fields)
+        query = parse_qs(urlsplit(texts["callback_placeholder"]).query)
+        assert {"code", "state", "client_id"} <= query.keys()
         assert "{account}" in texts["account"]
+        assert "](https://chatgpt.com/settings/usage)" in texts["hint"]
+
+
+def test_advanced_settings():
+    schema = json.loads(
+        Path(oauth.__file__).with_name("schema.json").read_text(encoding="utf-8")
+    )
+    section = schema["provider_config"]["section_advanced"]
+    assert section["collapsed"] is True
+    assert list(section["fields"]) == ["proxy", "headers"]
+
+
+@pytest.fixture
+def advanced(monkeypatch):
+    proxy = "http://127.0.0.1:7890"
+    init = httpx.AsyncHTTPTransport.__init__
+
+    def track_proxy(self, *args, **kwargs):
+        self.test_proxy = kwargs.get("proxy")
+        init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", track_proxy)
+    return {
+        "section_advanced": {
+            "proxy": f" {proxy} ",
+            "headers": {"X-Test": "model", "aUtHoRiZaTiOn": "ignored"},
+        }
+    }
 
 
 @pytest.mark.asyncio
-async def test_registration_and_reauthorization(monkeypatch):
+async def test_registration_and_reauthorization(monkeypatch, advanced):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
     config = {}
@@ -63,6 +101,8 @@ async def test_registration_and_reauthorization(monkeypatch):
     subject = "user"
 
     async def send(self, request):
+        assert str(self.test_proxy.url) == "http://127.0.0.1:7890"
+        assert "X-Test" not in request.headers
         if request.url.path == "/.well-known/jwks.json":
             return httpx.Response(200, json={"keys": [{**public, "kid": "a"}]})
         assert str(request.url) == oauth.ISSUER + "/api/accounts/oauth/token"
@@ -89,7 +129,7 @@ async def test_registration_and_reauthorization(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
     for mode in ["initial", "returning", "bad_nonce", "wrong_user", "wrong_client"]:
-        handler = ChatGPTProvider.create_oauth_login_handler(config)
+        handler = ChatGPTProvider.create_oauth_login_handler({**config, **advanced})
         try:
             start = await handler.start()
             params = parse_qs(urlsplit(start.authorization_url).query)
@@ -196,10 +236,11 @@ async def test_no_issued_id():
 
 @pytest.mark.asyncio
 async def test_catalog_and_rotating_credentials_during_stream(
-    monkeypatch, model_catalog
+    monkeypatch, model_catalog, advanced
 ):
     oauth._host_id()
     config = {"account_id": str(uuid4()), "base_url": "https://invalid.example"}
+    config.update(advanced)
     path = oauth._path(config)
     record = oauth._credentials(tokens(), {"client_id": "issued"})
     oauth._save(path, record)
@@ -207,7 +248,9 @@ async def test_catalog_and_rotating_credentials_during_stream(
     refreshes = []
 
     async def send(self, request):
+        assert str(self.test_proxy.url) == "http://127.0.0.1:7890"
         if str(request.url) == oauth.ISSUER + "/api/accounts/oauth/token":
+            assert "X-Test" not in request.headers
             form = parse_qs(request.content.decode())
             assert form == {
                 "grant_type": ["refresh_token"],
@@ -220,6 +263,7 @@ async def test_catalog_and_rotating_credentials_during_stream(
             return httpx.Response(
                 200, json=tokens(access_token="next", refresh_token="rotated")
             )
+        assert request.headers["X-Test"] == "model"
         if str(request.url) == oauth.RESOURCE + "/models":
             assert request.headers["authorization"] == "Bearer first"
             return httpx.Response(
@@ -234,8 +278,13 @@ async def test_catalog_and_rotating_credentials_during_stream(
             )
         pytest.fail(f"Unexpected HTTP request: {request.url.path}")
 
+    def model_http_client(*, proxy):
+        assert proxy == "http://127.0.0.1:7890"
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
     async def respond(request):
         assert str(request.url) == oauth.RESOURCE + "/responses"
+        assert request.headers["X-Test"] == "model"
         requests.append(request.headers["authorization"])
         payload = json.loads(request.content)
         assert payload["store"] is False and payload["stream"] is True
@@ -274,6 +323,7 @@ async def test_catalog_and_rotating_credentials_during_stream(
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(model_clients, "DefaultAsyncHttpxClient", model_http_client)
     provider = ChatGPTProvider("provider", "ChatGPT", config)
     assert await provider.get_model_list(ModelType.IMAGE) == []
     models = await provider.get_model_list(ModelType.LLM)
@@ -295,14 +345,6 @@ async def test_catalog_and_rotating_credentials_during_stream(
         }
     ]
     request.tool_choice = "auto"
-    monkeypatch.setattr(
-        model_clients,
-        "AsyncOpenAI",
-        partial(
-            model_clients.AsyncOpenAI,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
-        ),
-    )
     await client.initialize()
     stream = client.chat_stream(
         request, temperature=1, top_p=1, max_tokens=10, previous_response_id="x"
