@@ -7,7 +7,7 @@ from core.agent.subagent_manager import validate_subagent_config
 from core.chat.message_history_cleanup import validate_cleanup_config
 from core.config import ConfigError
 from core.event_bus import SystemEvent
-from core.logging_manager import get_logger
+from core.logging_manager import get_logger, validate_logging_config
 from core.provider.model_identity import normalize_default_models
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
@@ -102,6 +102,8 @@ class ConfigRoutes(Routes):
                 validate_cleanup_config(bot_config["message_history_cleanup"])
             if "subagent" in bot_config:
                 validate_subagent_config(bot_config["subagent"])
+            if "logging" in changes and changes["logging"] != config.get("logging"):
+                validate_logging_config(changes["logging"])
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if "models" in changes:

@@ -136,3 +136,43 @@ async def test_model_error_only_affects_one_provider(routes, monkeypatch):
     data = await routes.get_configuration()
     assert data["providers"] == [{"id": "a", "name": "A"}, {"id": "b", "name": "b"}]
     assert data["provider_models"] == {"a": raw, "b": live}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"log_level": "INVALID"},
+        {"log_file_max_size": 0},
+        {"log_file_max_size": 1025},
+        {"log_file_max_size": True},
+        {"log_file_path": 42},
+        {"log_file_path": "missing/app.log"},
+        {"log_file_path": "."},
+    ],
+)
+async def test_invalid_logging_rejected_before_save(
+    routes, tmp_path, monkeypatch, invalid
+):
+    monkeypatch.chdir(tmp_path)
+    config = routes.lifecycle.kira_config
+    previous = config["logging"]
+    saved = config_loader.CONFIG_PATH.read_bytes()
+    with pytest.raises(HTTPException) as exc:
+        await routes.update_configuration({"logging": invalid})
+    assert exc.value.status_code == 400
+    assert config["logging"] is previous
+    assert config_loader.CONFIG_PATH.read_bytes() == saved
+    assert routes.lifecycle.event_bus.event_queue.empty()
+
+
+@pytest.mark.anyio
+async def test_valid_log_destination_preserves_existing_contents(routes, tmp_path):
+    path = tmp_path / "app.log"
+    path.write_bytes(b"existing")
+    await routes.update_configuration({"logging": {"log_file_path": str(path)}})
+    assert path.read_bytes() == b"existing"
+    assert KiraConfig()["logging"]["log_file_path"] == str(path)
+    assert routes.lifecycle.event_bus.event_queue.get_nowait().payload["sections"] == {
+        "logging"
+    }

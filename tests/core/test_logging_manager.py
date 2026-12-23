@@ -5,7 +5,7 @@ import re
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -294,6 +294,34 @@ class TestApplyLoggingConfig:
         # Console handler level should be updated
         console_handler = logger.handlers[0]
         assert console_handler.level == logging.ERROR
+
+    def test_failed_replacement_keeps_working_handler(self, tmp_path):
+        lm._log_file_path = str(tmp_path / "current.log")
+        logger = get_logger("test_failed_switch", "blue")
+        old = lm._shared_file_handler
+        with pytest.raises(FileNotFoundError):
+            apply_logging_config("ERROR", str(tmp_path / "missing" / "app.log"), 1)
+        assert lm._shared_file_handler is old
+        assert old in logger.handlers and not old.stream.closed
+        assert lm._log_file_path == old.baseFilename
+        assert lm._log_level == "INFO"
+        assert lm._log_file_max_size == 10
+        logger.info("still logging")
+        assert "still logging" in Path(old.baseFilename).read_text(encoding="utf-8")
+        old.close()
+
+    def test_invalid_startup_destination_keeps_subscription(self, tmp_path):
+        lm._log_file_path = str(tmp_path / "current.log")
+        old = _get_shared_file_handler()
+        settings = {"logging.log_file_path": str(tmp_path / "missing" / "app.log")}
+        config = MagicMock()
+        config.get_config.side_effect = settings.get
+        bus = MagicMock()
+        lm.init_logging(config, bus)
+        bus.subscribe.assert_called_once_with("config_changed", ANY)
+        assert lm._shared_file_handler is old
+        assert "FileNotFoundError" in Path(old.baseFilename).read_text(encoding="utf-8")
+        old.close()
 
     def test_replaces_shared_handler_on_path_change(self, tmp_path):
         lm._log_file_path = str(tmp_path / "first.log")
