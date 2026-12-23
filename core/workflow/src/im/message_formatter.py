@@ -48,17 +48,21 @@ class MessageFormatter:
         self.image_desc_cache = image_desc_cache
 
     @staticmethod
-    async def _format_image_with_path(element: Image | Sticker, label: str) -> str:
+    async def _format_image_with_path(
+        element: Image | Sticker, label: str, description: str | None = None
+    ) -> str:
+        if description is None:
+            description = str(element.caption)
         try:
             path = Path(await element.to_path())
             try:
                 path_result = f"data/{path.relative_to(get_data_path())}"
             except ValueError:
                 path_result = str(path)
-            return f"[{label} {element.caption!s}, file_path: {path_result}]"
+            return f"[{label} {description}, file_path: {path_result}]"
         except Exception as e:
             logger.warning(f"Failed to save {label.lower()}: {e}")
-            return f"[{label} {element.caption!s}]"
+            return f"[{label} {description}]"
 
     async def format_to_text(
         self,
@@ -107,7 +111,9 @@ class MessageFormatter:
                 image_mode = image_recognition.get("mode", "vlm_description")
                 if image_mode == "native":
                     ele.caption = "attached image"
-                    message_str += "[Image attached]"
+                    message_str += await self._format_image_with_path(
+                        ele, "Image", "attached"
+                    )
                     continue
                 if ele.caption is None:
                     try:
@@ -161,7 +167,9 @@ class MessageFormatter:
                 image_mode = image_recognition.get("mode", "vlm_description")
                 if image_mode == "native":
                     ele.caption = "attached sticker"
-                    message_str += "[Sticker attached]"
+                    message_str += await self._format_image_with_path(
+                        ele, "Sticker", "attached"
+                    )
                     continue
                 if ele.caption is None:
                     try:

@@ -98,7 +98,11 @@ async def test_session_media_store_leaves_no_temporary_file(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_native_mode_does_not_call_vlm_for_incoming_images():
+async def test_native_mode_keeps_each_image_and_its_path(tmp_path, monkeypatch):
+    from core.chat.message_utils import MessageChain
+    from core.workflow.src.im.native_content import MessageMediaService
+
+    monkeypatch.setattr("core.utils.path_utils._data_dir", tmp_path)
     class NativeConfig:
         @staticmethod
         def get_config(key, default=None):
@@ -108,10 +112,33 @@ async def test_native_mode_does_not_call_vlm_for_incoming_images():
 
     formatter = MessageFormatter(NativeConfig())
 
-    result = await formatter.format_to_text(
-        [Image(PNG_DATA_URL)]
+    jpeg_bytes = image_bytes("JPEG")
+    jpeg_url = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+    chain = MessageChain([Image(PNG_DATA_URL, name="first.png"), Image(jpeg_url, name="second.jpg")])
+    message = SimpleNamespace(
+        message_id="shared-message-id", chain=chain, message_str=await formatter.format_to_text(chain)
     )
 
+    content = await MessageMediaService().build_native_content(message, "adapter:dm:user")
+    resolved = await media_refs.resolve_media_references([{"role": "user", "content": content}])
+    text, first, second = resolved[0]["content"]
+    assert text["text"].replace("\\", "/") == (
+        "[Image attached, file_path: data/temp/first.png]"
+        "[Image attached, file_path: data/temp/second.jpg]"
+    )
+    assert (tmp_path / "temp/first.png").read_bytes() == PNG_BYTES
+    assert (tmp_path / "temp/second.jpg").read_bytes() == jpeg_bytes
+    assert first["image_url"]["url"] == PNG_DATA_URL
+    assert second["image_url"]["url"] == jpeg_url
+
+
+@pytest.mark.asyncio
+async def test_native_mode_keeps_attachment_marker_on_path_failure():
+    image = Image(PNG_DATA_URL)
+    image.to_path = AsyncMock(side_effect=OSError("unavailable"))
+    result = await MessageFormatter(Mock()).format_to_text(
+        [image], capabilities={"image_recognition": {"mode": "native"}}
+    )
     assert result == "[Image attached]"
 
 
