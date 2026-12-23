@@ -4,6 +4,7 @@ from pathlib import Path
 import aiohttp
 import httpx
 import pytest
+from openai import DefaultAsyncHttpxClient
 
 from core.provider import ModelInfo, ModelType
 from core.provider.src.anthropic.provider import AnthropicProvider
@@ -56,6 +57,8 @@ def proxies(monkeypatch):
         monkeypatch.setattr(cls, "__init__", capture)
 
     track(httpx.AsyncClient)
+    if not issubclass(DefaultAsyncHttpxClient, httpx.AsyncClient):
+        track(DefaultAsyncHttpxClient)
     track(aiohttp.ClientSession)
     return proxies
 

@@ -19,7 +19,7 @@ from core.provider import (
     ProviderAPIError,
     ProviderManager,
 )
-from core.provider.src.chatgpt import oauth
+from core.provider.src.chatgpt import model_clients, oauth
 from core.provider.src.chatgpt.provider import ChatGPTProvider
 
 
@@ -264,8 +264,6 @@ async def test_catalog_and_rotating_credentials_during_stream(
                 200, json=tokens(access_token="next", refresh_token="rotated")
             )
         assert request.headers["X-Test"] == "model"
-        if str(request.url) == oauth.RESOURCE + "/responses":
-            return await respond(request)
         if str(request.url) == oauth.RESOURCE + "/models":
             assert request.headers["authorization"] == "Bearer first"
             return httpx.Response(
@@ -280,8 +278,13 @@ async def test_catalog_and_rotating_credentials_during_stream(
             )
         pytest.fail(f"Unexpected HTTP request: {request.url.path}")
 
+    def model_http_client(*, proxy):
+        assert proxy == "http://127.0.0.1:7890"
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
     async def respond(request):
         assert str(request.url) == oauth.RESOURCE + "/responses"
+        assert request.headers["X-Test"] == "model"
         requests.append(request.headers["authorization"])
         payload = json.loads(request.content)
         assert payload["store"] is False and payload["stream"] is True
@@ -320,6 +323,7 @@ async def test_catalog_and_rotating_credentials_during_stream(
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(model_clients, "DefaultAsyncHttpxClient", model_http_client)
     provider = ChatGPTProvider("provider", "ChatGPT", config)
     assert await provider.get_model_list(ModelType.IMAGE) == []
     models = await provider.get_model_list(ModelType.LLM)
