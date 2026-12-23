@@ -116,18 +116,18 @@ async def test_manual_fallback_denial_and_cancel(redirect):
 async def test_provider_oauth_api(redirect):
     class Provider(BaseProvider):
         @classmethod
+        async def get_login_ui(cls):
+            return {"start": "Continue"}
+
+        @classmethod
         def create_oauth_login_handler(cls, config):
             assert config == {"region": "test"}
             return ExampleLogin(redirect)
 
     manager = LoginSessionManager()
     providers = SimpleNamespace(
-        get_provider_class=lambda name: Provider,
-        get_manifest=lambda name: (
-            {"login_method": "oauth", "login_ui": {"start": "Continue"}}
-            if name == "example"
-            else {}
-        ),
+        get_provider_class=lambda name: Provider if name == "example" else BaseProvider,
+        get_manifest=lambda name: {"login_method": "oauth"} if name == "example" else {},
         get_schema=lambda name: {"provider_config": []},
     )
     app = FastAPI()
@@ -148,6 +148,8 @@ async def test_provider_oauth_api(redirect):
             schema = (await client.get("/api/providers/schema/example")).json()
             assert schema["login_method"] == "oauth"
             assert schema["login_ui"] == {"start": "Continue"}
+            other = (await client.get("/api/providers/schema/other")).json()
+            assert other["login_ui"] is None
             assert (await client.post(base + "/other", json={})).status_code == 400
             data = (
                 await client.post(

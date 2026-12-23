@@ -304,7 +304,8 @@ class ProvidersRoutes(Routes):
                 status_code=404, detail="Provider manager not available"
             )
 
-        schema = self.lifecycle.provider_manager.get_schema(provider_type)
+        providers = self.lifecycle.provider_manager
+        schema = providers.get_schema(provider_type)
         if not schema:
             raise HTTPException(
                 status_code=404,
@@ -320,10 +321,11 @@ class ProvidersRoutes(Routes):
             for model_type, fields in model_fields_root.items()
         }
 
-        manifest = self.lifecycle.provider_manager.get_manifest(provider_type)
+        manifest = providers.get_manifest(provider_type)
+        provider_cls = providers.get_provider_class(provider_type)
         return {
             "login_method": manifest.get("login_method"),
-            "login_ui": manifest.get("login_ui"),
+            "login_ui": await provider_cls.get_login_ui() if provider_cls else None,
             "provider_config": provider_config_dict,
             "model_config": model_config_dict,
         }

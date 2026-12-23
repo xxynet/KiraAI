@@ -1,3 +1,7 @@
+import asyncio
+import json
+from pathlib import Path
+
 import httpx
 
 from core.provider import BaseProvider, ModelType, RemoteModelInfo
@@ -9,6 +13,11 @@ from .oauth import RESOURCE, ChatGPTLoginHandler, access_token, delete_credentia
 
 class ChatGPTProvider(BaseProvider):
     models = {ModelType.LLM: ChatGPTLLMClient}
+
+    @classmethod
+    async def get_login_ui(cls) -> dict:
+        path = Path(__file__).with_name("login_ui.json")
+        return json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
 
     @classmethod
     def create_oauth_login_handler(cls, config: dict) -> ChatGPTLoginHandler:

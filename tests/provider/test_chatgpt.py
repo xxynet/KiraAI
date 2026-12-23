@@ -41,6 +41,18 @@ def tokens(**kwargs):
 
 
 @pytest.mark.asyncio
+async def test_chatgpt_login_ui():
+    ui = await ChatGPTProvider.get_login_ui()
+    assert ui["required_field"] == "account_id"
+    assert ui["account_field"] == "account_email"
+    fields = {"title", "start", "hint", "link", "account", "welcome", "dismiss"}
+    assert ui["locales"]["zh"].keys() == fields
+    for texts in (ui, ui["locales"]["zh"]):
+        assert all(texts[field] for field in fields)
+        assert "{account}" in texts["account"]
+
+
+@pytest.mark.asyncio
 async def test_registration_and_reauthorization(monkeypatch):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))

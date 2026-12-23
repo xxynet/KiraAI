@@ -319,6 +319,11 @@ class BaseProvider(ABC):
         )
 
     @classmethod
+    async def get_login_ui(cls) -> dict | None:
+        """Return optional login fields and localized text for the WebUI schema."""
+        return None
+
+    @classmethod
     def create_oauth_login_handler(cls, config: dict) -> OAuthLoginHandler | None:
         """Create an OAuth attempt for a provider declaring login_method=oauth."""
         return None
