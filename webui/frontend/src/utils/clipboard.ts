@@ -1,4 +1,4 @@
-export async function copyTextToClipboard(text: string): Promise<boolean> {
+export async function copyTextToClipboard(text: string, container?: HTMLElement | null): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text)
@@ -13,10 +13,10 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   textarea.setAttribute('readonly', '')
   textarea.style.position = 'fixed'
   textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-
+  const parent = container ?? document.body
+  parent.appendChild(textarea)
   try {
+    textarea.select()
     return document.execCommand('copy')
   } finally {
     textarea.remove()

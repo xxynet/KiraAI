@@ -58,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import { useLocalized } from '@/composables/useLocalized'
@@ -68,6 +68,7 @@ import { IconCopy, IconExternalLink } from '@/components/icons'
 import LoginPanel from '@/components/common/LoginPanel.vue'
 import LinkifiedText from '@/components/common/LinkifiedText.vue'
 import Modal from '@/components/common/Modal.vue'
+import { modalPanelKey } from '@/components/common/modalFocus'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import {
@@ -86,6 +87,7 @@ const props = defineProps<{
   } | null
 }>()
 const { localize } = useLocalized()
+const modalPanel = inject(modalPanelKey, ref(null))
 const hint = computed(() => localize(props.loginUi, 'hint'))
 const config = defineModel<Record<string, unknown>>({ required: true })
 const busy = defineModel<boolean>('busy', { required: true })
@@ -111,7 +113,7 @@ function openLink() {
 async function copyLink() {
   if (!session.value) return
   try {
-    if (await copyTextToClipboard(session.value.authorization_url)) {
+    if (await copyTextToClipboard(session.value.authorization_url, modalPanel.value)) {
       notify(t('provider.oauth.copied'), 'success')
       return
     }

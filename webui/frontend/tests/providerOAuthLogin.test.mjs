@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(script + '\nexport { start, poll, busy
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 })
 
-function setup(api = {}, loginUi, copyTextToClipboard) {
+function setup(api = {}, loginUi, copyTextToClipboard, panel = null) {
   const notices = []
   const canceled = []
   const exports = {}
@@ -23,7 +23,7 @@ function setup(api = {}, loginUi, copyTextToClipboard) {
     require(id) {
       if (id === '@/utils/clipboard') return { copyTextToClipboard }
       if (id === '@/composables/useNotification') return { notify: (...args) => notices.push(args) }
-      if (id === 'vue') return { computed, ref, onBeforeUnmount(fn) { unmount = fn } }
+      if (id === 'vue') return { computed, ref, inject: () => ({ value: panel }), onBeforeUnmount(fn) { unmount = fn } }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
       if (id === '@/composables/useLocalized') return { useLocalized: () => ({ localize: (ui, key) => ui?.[key] }) }
       if (id === 'axios') return { isAxiosError: () => true }
@@ -50,6 +50,36 @@ test('copy uses the complete authorization URL and reports clipboard failures', 
   assert.deepEqual(copied, [url, url])
   assert.deepEqual(ctx.notices, [['provider.oauth.copied', 'success'], ['provider.oauth.copy_failed', 'error']])
   assert.equal(ctx.busy.value, true)
+})
+
+test('fallback selects the complete URL inside the modal or page and removes the textarea', async () => {
+  const clipboard = readFileSync(new URL('../src/utils/clipboard.ts', import.meta.url), 'utf8')
+  const { outputText } = ts.transpileModule(clipboard, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } })
+  const url = 'https://example.org/authorize?state=example'
+  for (const inModal of [true, false]) {
+    let parent, selected
+    const body = { appendChild() { parent = body } }
+    const panel = inModal ? { appendChild() { parent = panel } } : null
+    const document = {
+      body,
+      createElement: () => ({
+        style: {}, setAttribute() {},
+        select() { if (parent === (panel ?? body)) selected = this.value },
+        remove() { parent = null },
+      }),
+      execCommand: command => command === 'copy' && selected === url,
+    }
+    const exports = {}
+    runInNewContext(outputText, { exports, navigator: {}, document })
+    const ctx = setup({
+      startProviderOAuthLogin: async () => ({ data: { session_id: 'id', authorization_url: url } }),
+    }, undefined, exports.copyTextToClipboard, panel)
+    await ctx.start()
+    await ctx.copyLink()
+    assert.equal(selected, url)
+    assert.equal(parent, null)
+    assert.deepEqual(ctx.notices, [['provider.oauth.copied', 'success']])
+  }
 })
 
 const confirmed = { data: { status: 'confirmed', config_patch: { access_token: 'new' } } }

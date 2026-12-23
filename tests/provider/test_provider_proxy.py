@@ -83,6 +83,32 @@ async def test_model_listing_proxy(monkeypatch, provider, proxies, model_catalog
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("proxy", [PROXY, ""])
+async def test_anthropic_proxy_precedence(monkeypatch, model_catalog, proxy):
+    env_proxy = "http://localhost:7891"
+    monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", env_proxy)
+    monkeypatch.setenv("NO_PROXY", "")
+    init = httpx.AsyncHTTPTransport.__init__
+    routes = []
+
+    def track(self, *args, **kwargs):
+        self.test_proxy = kwargs.get("proxy")
+        init(self, *args, **kwargs)
+
+    async def respond(self, request):
+        routes.append(str(self.test_proxy.url))
+        return httpx.Response(200, json={"data": [], "has_more": False})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", track)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    config = {"api_key": "test", "section_advanced": {"proxy": proxy}}
+    await AnthropicProvider("id", "test", config).get_model_list(ModelType.LLM)
+    assert routes == [proxy or env_proxy]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("provider", PROVIDERS.values())
 async def test_model_clients_use_instance_proxy(provider, proxies):
     for kind, client_type in provider.models.items():
