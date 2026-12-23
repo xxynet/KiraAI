@@ -7,11 +7,12 @@ import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/components/ProviderOAuthLogin.vue', import.meta.url), 'utf8')
 const script = source.split('<script setup lang="ts">')[1].split('</script>')[0]
-const { outputText } = ts.transpileModule(script + '\nexport { start, poll, busy, config, message, welcome };', {
+const { outputText } = ts.transpileModule(script + '\nexport { start, poll, busy, config, message, welcome, copyLink };', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 })
 
-function setup(api = {}, loginUi) {
+function setup(api = {}, loginUi, copyTextToClipboard) {
+  const notices = []
   const canceled = []
   const exports = {}
   let unmount
@@ -20,6 +21,8 @@ function setup(api = {}, loginUi) {
     defineProps: () => ({ providerType: 'example', loginUi }),
     defineModel: name => ref(name === 'busy' ? false : { region: 'old' }),
     require(id) {
+      if (id === '@/utils/clipboard') return { copyTextToClipboard }
+      if (id === '@/composables/useNotification') return { notify: (...args) => notices.push(args) }
       if (id === 'vue') return { computed, ref, onBeforeUnmount(fn) { unmount = fn } }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
       if (id === '@/composables/useLocalized') return { useLocalized: () => ({ localize: (ui, key) => ui?.[key] }) }
@@ -32,8 +35,22 @@ function setup(api = {}, loginUi) {
       return {}
     },
   })
-  return { ...exports, unmount, canceled }
+  return { ...exports, unmount, canceled, notices }
 }
+
+test('copy uses the complete authorization URL and reports clipboard failures', async () => {
+  const url = 'https://example.org/authorize?state=' + 'a'.repeat(512) + '&redirect_uri=http%3A%2F%2Flocalhost'
+  const copied = []
+  const ctx = setup({
+    startProviderOAuthLogin: async () => ({ data: { session_id: 'id', authorization_url: url } }),
+  }, undefined, async text => copied.push(text) === 1)
+  await ctx.start()
+  await ctx.copyLink()
+  await ctx.copyLink()
+  assert.deepEqual(copied, [url, url])
+  assert.deepEqual(ctx.notices, [['provider.oauth.copied', 'success'], ['provider.oauth.copy_failed', 'error']])
+  assert.equal(ctx.busy.value, true)
+})
 
 const confirmed = { data: { status: 'confirmed', config_patch: { access_token: 'new' } } }
 

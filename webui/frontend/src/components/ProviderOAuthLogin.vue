@@ -20,10 +20,21 @@
     </Modal>
     <div v-if="busy" class="mt-4 space-y-3 text-sm">
       <template v-if="session">
-        <a :href="session.authorization_url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-status-info underline">
-          <IconExternalLink class="h-4 w-4" aria-hidden="true" />
-          {{ t('provider.oauth.open') }}
-        </a>
+        <div class="space-y-2">
+          <p class="truncate select-all font-mono text-xs text-theme-body" dir="ltr" :title="session.authorization_url">
+            {{ session.authorization_url }}
+          </p>
+          <div class="flex flex-wrap gap-3">
+            <UiButton variant="secondary" class="inline-flex items-center gap-1.5" @click="copyLink">
+              <IconCopy class="h-4 w-4" aria-hidden="true" />
+              {{ t('provider.oauth.copy') }}
+            </UiButton>
+            <UiButton variant="secondary" class="inline-flex items-center gap-1.5" @click="openLink">
+              <IconExternalLink class="h-4 w-4" aria-hidden="true" />
+              {{ t('provider.oauth.open') }}
+            </UiButton>
+          </div>
+        </div>
         <p class="text-theme-subtle">{{ t(session.listening ? 'provider.oauth.wait' : 'provider.oauth.manual') }}</p>
         <label class="block">
           <span class="block text-sm font-medium text-theme-body mb-2">{{ t('provider.oauth.callback') }}</span>
@@ -51,7 +62,9 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import { useLocalized } from '@/composables/useLocalized'
-import { IconExternalLink } from '@/components/icons'
+import { notify } from '@/composables/useNotification'
+import { copyTextToClipboard } from '@/utils/clipboard'
+import { IconCopy, IconExternalLink } from '@/components/icons'
 import LoginPanel from '@/components/common/LoginPanel.vue'
 import LinkifiedText from '@/components/common/LinkifiedText.vue'
 import Modal from '@/components/common/Modal.vue'
@@ -90,6 +103,23 @@ const success = ref(false)
 const polling = ref(false)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+
+function openLink() {
+  if (session.value) window.open(session.value.authorization_url, '_blank', 'noopener,noreferrer')
+}
+
+async function copyLink() {
+  if (!session.value) return
+  try {
+    if (await copyTextToClipboard(session.value.authorization_url)) {
+      notify(t('provider.oauth.copied'), 'success')
+      return
+    }
+  } catch (error) {
+    console.error('Failed to copy authorization link', error)
+  }
+  notify(t('provider.oauth.copy_failed'), 'error')
+}
 
 function release(id: string) {
   cancelProviderOAuthLogin(id).catch(error => console.warn('Failed to cancel OAuth login', error))
