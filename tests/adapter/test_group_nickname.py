@@ -30,7 +30,7 @@ def test_user_group_nickname_defaults_none_and_is_keyword_only():
 async def test_qq_group_nickname_per_group_empty_missing_and_private():
     adapter = make_qq_adapter(config={"permission_mode": "deny_list"})
     adapter.bot = AsyncMock()
-    adapter.bot.self_nickname = "Kira"
+    adapter.bot.self_nickname = "KiraAI"
     adapter.bot.get_group_info = AsyncMock(return_value={"data": {"group_name": "G"}})
 
     def payload(group_id, sender):

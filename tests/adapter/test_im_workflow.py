@@ -763,7 +763,7 @@ async def test_execution_continues_after_invalid_runtime_delay_update(processor,
 async def test_execution_omits_bot_and_skips_link_without_archive(processor):
     instance, _ = processor
     event = batch("channel/123")
-    event.bot.nickname = "Kira"
+    event.bot.nickname = "KiraAI"
     assert event.bot is event.messages[-1].bot
     chain = MessageChain([Text("reply")])
     _stub_output(instance).actions = [chain]

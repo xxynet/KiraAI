@@ -96,14 +96,14 @@ async def test_image_desc_cache_crud(svc):
 
 @pytest.mark.anyio
 async def test_persona_crud(svc):
-    await svc.add_persona("default", "Default Persona", "Hello, I am Kira.", format="text")
+    await svc.add_persona("default", "Default Persona", "Hello, I am KiraAI.", format="text")
 
     item = await svc.get_persona("default")
     assert isinstance(item, Persona)
     assert item.id == "default"
     assert item.name == "Default Persona"
     assert item.format == "text"
-    assert item.content == "Hello, I am Kira."
+    assert item.content == "Hello, I am KiraAI."
 
     updated = await svc.update_persona("default", name="Updated Name", content="Updated content.", format="markdown")
     assert updated is True

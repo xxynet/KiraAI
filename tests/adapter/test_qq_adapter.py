@@ -908,7 +908,7 @@ async def test_history_uses_logged_in_qq_nickname_without_extra_request():
 
     adapter = make_adapter({"self_id": "99"})
     adapter.bot.self_id = "99"
-    adapter.bot.self_nickname = "Kira"
+    adapter.bot.self_nickname = "KiraAI"
     adapter.bot.get_login_info = AsyncMock(side_effect=AssertionError("No extra login request"))
     adapter.im.send_direct_message = AsyncMock(return_value=KiraIMSentResult("sent-id"))
     database = SimpleNamespace(
@@ -923,14 +923,14 @@ async def test_history_uses_logged_in_qq_nickname_without_extra_request():
         "qq:dm:user", MessageChain([Text("reply")]),
     )
     assert result.ok and result.history_id == "record-id"
-    assert database.add_message_record.await_args.kwargs["sender_name"] == "Kira"
+    assert database.add_message_record.await_args.kwargs["sender_name"] == "KiraAI"
     assert database.add_message_record.await_args.kwargs["self_id"] == "99"
     adapter.bot.get_login_info.assert_not_awaited()
 
 @pytest.mark.parametrize("group", [False, True])
 async def test_incoming_event_carries_self_account_nickname(group):
     adapter = make_adapter({"self_id": "99", "group_allow_list": [456], "user_allow_list": [123]})
-    adapter.bot.self_nickname = "Kira"
+    adapter.bot.self_nickname = "KiraAI"
     adapter.bot.get_group_info = AsyncMock(return_value={"data": {"group_name": "Group"}})
     message = {
         "message_id": 1, "self_id": 99, "user_id": 123, "group_id": 456,
@@ -942,7 +942,7 @@ async def test_incoming_event_carries_self_account_nickname(group):
     await handler(message)
     event = adapter.ctx.event_queue.get_nowait()
     assert event.message.bot.user_id == "99"
-    assert event.message.bot.nickname == "Kira"
+    assert event.message.bot.nickname == "KiraAI"
     assert event.message.sender.nickname == "Alice"
 
 @pytest.mark.parametrize("emoji_id", [123, "123"])

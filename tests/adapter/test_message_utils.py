@@ -428,7 +428,7 @@ def test_im_message_bot_defaults_to_legacy_id_without_changing_positional_sender
 
 
 def test_im_message_explicit_bot_is_retained_and_sets_self_id():
-    identity = User("bot", "Kira", extra={"platform": "test"})
+    identity = User("bot", "KiraAI", extra={"platform": "test"})
     message = KiraIMMessage("m1", "legacy-id", MessageChain(), 0, bot=identity)
     assert message.bot is identity
     assert message.self_id == identity.user_id
@@ -437,7 +437,7 @@ def test_im_message_explicit_bot_is_retained_and_sets_self_id():
 def test_im_message_default_bot_objects_are_independent():
     first = KiraIMMessage("m1", "bot", MessageChain(), 0)
     second = KiraIMMessage("m2", "bot", MessageChain(), 0)
-    first.bot.nickname = "Kira"
+    first.bot.nickname = "KiraAI"
     assert second.bot.nickname is None
 
 

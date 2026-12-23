@@ -26,7 +26,7 @@ from tests.adapter.test_im_workflow import processor
 from webui.routes.auth import require_auth
 from webui.routes.webchat import WebChatRoutes
 
-PROFILE = {"nickname": "Alice", "peer_nickname": "Kira", "description": "A quiet evening"}
+PROFILE = {"nickname": "Alice", "peer_nickname": "KiraAI", "description": "A quiet evening"}
 
 
 class Sessions:
@@ -279,7 +279,7 @@ async def test_latest_request_ignores_replies_and_tracks_deletion(store):
     await store.accept(older, "first", "Alice")
     await store.accept(newer, "second", "Alice")
     await store.finish(newer, "failed")
-    await store.append_reply(MessageChain([Text("reply")]), "Kira")
+    await store.append_reply(MessageChain([Text("reply")]), "KiraAI")
     assert await store.latest_request() == {"id": newer, "status": "failed"}
     await store.delete_message(newer)
     await store.finish(newer, "sent")
@@ -331,7 +331,7 @@ async def test_concurrent_submissions_are_all_accepted_and_paginated(store):
     results = await asyncio.gather(*(store.accept(str(uuid.uuid4()), "hello", "Alice") for _ in range(5)), return_exceptions=True)
     assert all(result[0]["status"] == "sent" and result[1] for result in results)
     for index in range(5):
-        await store.append_reply(MessageChain([Text(str(index))]), "Kira")
+        await store.append_reply(MessageChain([Text(str(index))]), "KiraAI")
     page = await store.list_messages(limit=2)
     assert page["has_more"] and [m["seq"] for m in page["messages"]] == [9, 10]
     older = await store.list_messages(before=5, limit=2)
@@ -388,7 +388,7 @@ async def test_media_has_independent_copy_and_cannot_read_arbitrary_paths(store,
     content = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT1sAAAAASUVORK5CYII=")
     source = tmp_path / "original.png"
     source.write_bytes(content)
-    message_id = await store.append_reply(MessageChain([Image(str(source))]), "Kira")
+    message_id = await store.append_reply(MessageChain([Image(str(source))]), "KiraAI")
     source.unlink()
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: "admin"
@@ -419,7 +419,7 @@ async def test_proactive_delivery_snapshots_loaded_and_updated_profile(store):
     await service.save_profile({**PROFILE, "peer_nickname": "Renamed"})
     assert (await delivery.send_message_chain(adapter.SID, chain)).ok
     calls = history.record_outgoing.await_args_list
-    assert [call.kwargs["sender_name"] for call in calls] == ["Kira", "Renamed"]
+    assert [call.kwargs["sender_name"] for call in calls] == ["KiraAI", "Renamed"]
     assert all(call.kwargs["self_id"] == "webchat" for call in calls)
 
 
@@ -438,7 +438,7 @@ async def test_service_publishes_once_without_reply_lock_or_model_gate(store):
     assert first.session.sid == "webchat:dm:admin"
     assert first.message.sender.nickname == "Alice"
     assert first.message.bot.user_id == "webchat"
-    assert first.message.bot.nickname == "Kira"
+    assert first.message.bot.nickname == "KiraAI"
     assert first.process_strategy == "discard" and not first._is_forced
     assert second.message.chain[0].text == "another message"
     assert first.buffer() and first.discard() and first.trigger()
@@ -690,7 +690,7 @@ async def test_webchat_persists_quote_content_when_sending(store, direction):
         original_id = str(uuid.uuid4())
         await store.accept(original_id, "Original message", "Alice")
     else:
-        original_id = await store.append_reply(MessageChain([Text("Original message")]), "Kira")
+        original_id = await store.append_reply(MessageChain([Text("Original message")]), "KiraAI")
     adapter = make_adapter(store)
     result = await adapter.get_capability(WebChatIMCapability).send_direct_message(
         "admin", MessageChain([Reply(original_id), Text("Reply text")]),
@@ -718,8 +718,8 @@ async def test_quoted_images_are_available_through_existing_media_route(store, t
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT1sAAAAASUVORK5CYII=")
     source = tmp_path / "quoted.png"
     source.write_bytes(png)
-    original_id = await store.append_reply(MessageChain([Text("Picture"), Image(str(source))]), "Kira")
-    reply_id = await store.append_reply(MessageChain([Reply(original_id), Text("See this")]), "Kira")
+    original_id = await store.append_reply(MessageChain([Text("Picture"), Image(str(source))]), "KiraAI")
+    reply_id = await store.append_reply(MessageChain([Reply(original_id), Text("See this")]), "KiraAI")
     source.unlink()
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: "admin"
@@ -741,7 +741,7 @@ async def test_new_quotes_preserve_supplied_content_and_limit_nested_snapshots(s
     quote_id = await store.append_reply(MessageChain([
         Reply("a", "Supplied text"), Reply("a", chain=MessageChain([Text("Supplied chain")])),
         Reply("missing"), Reply("a"),
-    ]), "Kira")
+    ]), "KiraAI")
     quote = (await store.get_message(quote_id))["chain"]
     assert quote[0]["message_content"] == "Supplied text" and "chain" not in quote[0]
     assert quote[1]["chain"] == [{"type": "text", "text": "Supplied chain"}]
@@ -751,7 +751,7 @@ async def test_new_quotes_preserve_supplied_content_and_limit_nested_snapshots(s
     assert "chain" not in quote[3]["chain"][0]
     previous = "a"
     for _ in range(5):
-        previous = await store.append_reply(MessageChain([Reply(previous)]), "Kira")
+        previous = await store.append_reply(MessageChain([Reply(previous)]), "KiraAI")
     chain = (await store.get_message(previous))["chain"]
     for _ in range(3):
         chain = chain[0]["chain"]
@@ -776,7 +776,7 @@ async def test_delete_history_removes_only_webchat_messages_and_media(store, tmp
     await service.submit(str(uuid.uuid4()), "Incoming")
     source = tmp_path / "source.png"
     source.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT1sAAAAASUVORK5CYII="))
-    reply_id = await store.append_reply(MessageChain([Image(str(source))]), "Kira")
+    reply_id = await store.append_reply(MessageChain([Image(str(source))]), "KiraAI")
     old_seq = (await store.list_messages())["messages"][-1]["seq"]
     assert any(store.media_dir.iterdir())
     app = FastAPI()
@@ -799,7 +799,7 @@ async def test_delete_history_removes_only_webchat_messages_and_media(store, tmp
     assert await restarted.latest_request() is None
     assert (await restarted.list_messages())["messages"] == []
     await service.submit(str(uuid.uuid4()), "New message")
-    await store.append_reply(MessageChain([Image(str(source))]), "Kira")
+    await store.append_reply(MessageChain([Image(str(source))]), "KiraAI")
     new_messages = (await restarted.list_messages(after=old_seq))["messages"]
     assert len(new_messages) == 2
     assert (store.media_dir / new_messages[-1]["chain"][0]["file"]).is_file()
@@ -820,7 +820,7 @@ async def test_delete_history_waits_for_reply_media_to_be_persisted(store, monke
         return result
 
     monkeypatch.setattr(store_module, "serialize_message_chain", delayed_serialize)
-    reply = asyncio.create_task(store.append_reply(MessageChain([Image("data:image/png;base64,aGVsbG8=")]), "Kira"))
+    reply = asyncio.create_task(store.append_reply(MessageChain([Image("data:image/png;base64,aGVsbG8=")]), "KiraAI"))
     deletion = None
     try:
         await asyncio.wait_for(entered.wait(), 2)
@@ -1164,7 +1164,7 @@ async def test_incoming_quotes_preserve_context_media_and_idempotency(store):
     await service.save_profile(PROFILE)
     original = await store.append_reply(MessageChain([
         Text("Original content"), Image("data:image/png;base64,iVBORw0KGgo="),
-    ]), "Kira")
+    ]), "KiraAI")
     request_id = str(uuid.uuid4())
     first = await service.submit(request_id, "My reply", reply_to=original)
     assert await service.submit(request_id, "My reply", reply_to=original) == first
@@ -1179,7 +1179,7 @@ async def test_incoming_quotes_preserve_context_media_and_idempotency(store):
     assert saved["chain"][0]["chain"] == (await store.get_message(original))["chain"]
     with pytest.raises(ValueError, match="request_conflict"):
         await service.submit(request_id, "My reply")
-    another = await store.append_reply(MessageChain([Text("Different")]), "Kira")
+    another = await store.append_reply(MessageChain([Text("Different")]), "KiraAI")
     with pytest.raises(ValueError, match="request_conflict"):
         await service.submit(request_id, "My reply", reply_to=another)
     with pytest.raises(ValueError, match="reply_not_found"):
@@ -1192,7 +1192,7 @@ async def test_quote_routes_accept_text_and_uploads_and_reject_missing_targets(s
     adapter = make_adapter(store)
     service = WebChatService(adapter, Sessions())
     await service.save_profile(PROFILE)
-    original = await store.append_reply(MessageChain([Text("Quoted text")]), "Kira")
+    original = await store.append_reply(MessageChain([Text("Quoted text")]), "KiraAI")
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: True
     WebChatRoutes(app, SimpleNamespace(webchat=service)).register()
@@ -1229,8 +1229,8 @@ async def test_delete_single_message_is_authenticated_durable_and_preserves_quot
     await service.save_profile(PROFILE)
     request_id = str(uuid.uuid4())
     await service.submit(request_id, "Original content")
-    quoted_id = await store.append_reply(MessageChain([Reply(request_id), Text("Quoted reply")]), "Kira")
-    other_id = await store.append_reply(MessageChain([Text("Other reply")]), "Kira")
+    quoted_id = await store.append_reply(MessageChain([Reply(request_id), Text("Quoted reply")]), "KiraAI")
+    other_id = await store.append_reply(MessageChain([Text("Other reply")]), "KiraAI")
     app = FastAPI()
     WebChatRoutes(app, SimpleNamespace(webchat=service)).register()
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
@@ -1258,11 +1258,11 @@ async def test_single_delete_cleans_media_after_last_direct_or_quote_reference(s
     from core.chat.message_elements import Reply
 
     image = Image("data:image/png;base64,iVBORw0KGgo=")
-    original_id = await store.append_reply(MessageChain([image]), "Kira")
+    original_id = await store.append_reply(MessageChain([image]), "KiraAI")
     original = await store.get_message(original_id)
     media = store.media_dir / original["chain"][0]["file"]
-    duplicate_id = await store.append_reply(MessageChain([image]), "Kira")
-    quote_id = await store.append_reply(MessageChain([Reply(original_id)]), "Kira")
+    duplicate_id = await store.append_reply(MessageChain([image]), "KiraAI")
+    quote_id = await store.append_reply(MessageChain([Reply(original_id)]), "KiraAI")
     assert media.is_file()
     await store.delete_message(original_id)
     assert media.is_file()
@@ -1280,7 +1280,7 @@ async def test_single_delete_reports_media_failure_and_keeps_message(store, monk
 
     message_id = await store.append_reply(MessageChain([
         Image("data:image/png;base64,iVBORw0KGgo="),
-    ]), "Kira")
+    ]), "KiraAI")
     original = await store.get_message(message_id)
     media = store.media_dir / original["chain"][0]["file"]
     rename = Path.rename
@@ -1311,7 +1311,7 @@ async def test_accepted_quote_retry_uses_snapshot_after_target_deletion(store, u
     await service.save_profile(PROFILE)
     original_id = await store.append_reply(MessageChain([
         Text("Original content"), Image("data:image/png;base64,iVBORw0KGgo="),
-    ]), "Kira")
+    ]), "KiraAI")
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: True
     WebChatRoutes(app, SimpleNamespace(webchat=service)).register()
@@ -1358,7 +1358,7 @@ async def make_message_with_two_attachments(store):
     message_id = await store.append_reply(MessageChain([
         File("data:application/octet-stream;base64,Zmlyc3Q=", name="first.txt"),
         File("data:application/octet-stream;base64,c2Vjb25k", name="second.txt"),
-    ]), "Kira")
+    ]), "KiraAI")
     record = await store.get_message(message_id)
     files = {store.media_dir / element["file"] for element in record["chain"]}
     return message_id, record, {path: path.read_bytes() for path in files}

@@ -177,7 +177,7 @@ def test_builds_anthropic_tool_request_and_parses_response():
                     "type": "tool_use",
                     "id": "tool-2",
                     "name": "lookup",
-                    "input": {"q": "Kira"},
+                    "input": {"q": "KiraAI"},
                 },
             ],
             "usage": {
@@ -196,7 +196,7 @@ def test_builds_anthropic_tool_request_and_parses_response():
         {
             "id": "tool-2",
             "type": "function",
-            "function": {"name": "lookup", "arguments": '{"q": "Kira"}'},
+            "function": {"name": "lookup", "arguments": '{"q": "KiraAI"}'},
         }
     ]
     assert (response.input_tokens, response.output_tokens, response.cached_tokens) == (
@@ -306,7 +306,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(start
         {
             "type": "content_block_delta",
             "index": 1,
-            "delta": {"type": "input_json_delta", "partial_json": '{"q":"Kira"}'},
+            "delta": {"type": "input_json_delta", "partial_json": '{"q":"KiraAI"}'},
         },
         {
             "type": "message_delta",
@@ -356,7 +356,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(start
         "function": {"name": "lookup", "arguments": ""},
     }
     assert chunks[2].tool_calls_delta[0]["index"] == 0
-    assert chunks[2].tool_calls_delta[0]["function"]["arguments"] == '{"q":"Kira"}'
+    assert chunks[2].tool_calls_delta[0]["function"]["arguments"] == '{"q":"KiraAI"}'
     assert chunks[3].is_final is True
     assert chunks[3].finish_reason == "tool_calls"
     assert chunks[3].usage == TokenUsage(6, 5, 3)

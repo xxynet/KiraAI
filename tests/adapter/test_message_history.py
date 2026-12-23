@@ -162,18 +162,18 @@ async def test_nested_chain_media_survives_original_file_removal(history, tmp_pa
 async def test_new_outgoing_messages_snapshot_account_nickname(history, chat_type):
     sid = f"adapter:{chat_type}:user"
     instance, target = processor(history, KiraIMSentResult("sent-id"))
-    bot = User("bot", "Kira")
+    bot = User("bot", "KiraAI")
     target.bot = bot
     first = await instance.message_delivery.send_message_chain(sid, MessageChain([Text("first")]))
     first_id = first.history_id
-    bot.nickname = "Renamed Kira"
+    bot.nickname = "Renamed KiraAI"
     second = await instance.message_delivery.send_message_chain(sid, MessageChain([Text("second")]))
-    assert (await history.get_message(first_id)).sender_name == "Kira"
-    assert (await history.get_message(second.history_id)).sender_name == "Renamed Kira"
+    assert (await history.get_message(first_id)).sender_name == "KiraAI"
+    assert (await history.get_message(second.history_id)).sender_name == "Renamed KiraAI"
     sender = target.send_direct_message if chat_type == "dm" else target.send_group_message
     assert sender.await_count == 2
     records = (await history.list_messages(sid)).to_dict()["messages"]
-    assert {row["sender_name"] for row in records} == {"Kira", "Renamed Kira"}
+    assert {row["sender_name"] for row in records} == {"KiraAI", "Renamed KiraAI"}
 
 
 @pytest.mark.anyio
@@ -644,12 +644,12 @@ async def test_forward_placeholder_does_not_archive_contents(history, tmp_path, 
 @pytest.mark.anyio
 async def test_outgoing_history_uses_capability_bot_identity(history):
     instance, target = processor(history, KiraIMSentResult("sent-id"))
-    target.bot = User("event-bot", "Event Kira")
+    target.bot = User("event-bot", "Event KiraAI")
     result = await instance.message_delivery.send_message_chain(
         SID, MessageChain([Text("out")]),
     )
     record = (await history.get_message(result.history_id)).to_dict()
-    assert record["sender_name"] == "Event Kira"
+    assert record["sender_name"] == "Event KiraAI"
     assert record["self_id"] == "event-bot"
     assert record["sender_id"] == "event-bot"
 
@@ -680,9 +680,9 @@ async def test_missing_bot_nickname_snapshots_active_persona_name(history, bot):
 async def test_platform_nickname_skips_persona_lookup(history):
     personas = SimpleNamespace(get_persona=AsyncMock(side_effect=AssertionError("No fallback needed")))
     instance, target = processor(history, KiraIMSentResult("sent-id"), persona_mgr=personas)
-    target.bot = User("bot", "Platform Kira")
+    target.bot = User("bot", "Platform KiraAI")
     result = await instance.send_message_chain(SID, MessageChain([Text("out")]))
-    assert (await history.get_message(result.history_id)).sender_name == "Platform Kira"
+    assert (await history.get_message(result.history_id)).sender_name == "Platform KiraAI"
     personas.get_persona.assert_not_awaited()
 
 

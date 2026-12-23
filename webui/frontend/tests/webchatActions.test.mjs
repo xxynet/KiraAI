@@ -16,7 +16,7 @@ runInNewContext(compile('../src/components/webchat/messageText.ts'), { exports: 
 const compiled = compile('../src/components/webchat/MessageActions.vue')
 const viewCompiled = compile('../src/views/WebChatView.vue')
 const attachmentMenuCompiled = compile('../src/components/webchat/ComposerAttachmentMenu.vue')
-const message = { id: 'original', chain: [{ type: 'text', text: '**Raw text**' }], sender_name: 'Kira' }
+const message = { id: 'original', chain: [{ type: 'text', text: '**Raw text**' }], sender_name: 'KiraAI' }
 
 function setup(code = compiled, props = { message, disabled: false }, api = {}) {
   const exports = {}, events = [], notifications = [], errors = [], copied = []

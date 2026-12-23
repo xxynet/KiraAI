@@ -39,8 +39,8 @@ class FakeApplication:
         self.handlers = []
         self.bot = Mock(
             spec_set=ExtBot,
-            bot=TelegramUser(id=99, first_name="Kira", is_bot=True, username="KiraBot"),
-            id=99, username="KiraBot", get_file=AsyncMock(),
+            bot=TelegramUser(id=99, first_name="KiraAI", is_bot=True, username="KiraAIBot"),
+            id=99, username="KiraAIBot", get_file=AsyncMock(),
         )
         for method in ("send_message", "send_photo", "send_voice", "send_sticker", "send_document", "send_video"):
             setattr(self.bot, method, AsyncMock(return_value=NS(message_id=501)))
@@ -69,7 +69,7 @@ class FakeApplication:
 class FakeDiscordBot:
     def __init__(self, **kwargs):
         self.options = kwargs
-        self.user = NS(id=99, display_name="Kira")
+        self.user = NS(id=99, display_name="KiraAI")
         self.events = {}
         self.commands = {}
         self.closed = False
@@ -130,7 +130,7 @@ def adapter_factory(monkeypatch):
         info = AdapterInfo(
             adapter_id=name or f"{platform.lower()}-test",
             name=name or f"{platform.lower()}-test", enabled=True, platform=platform,
-            config={"bot_token": "test-token", "bot_pid": "KiraBot", **(config or {})},
+            config={"bot_token": "test-token", "bot_pid": "KiraAIBot", **(config or {})},
         )
         cls = TelegramAdapter if platform == "Telegram" else DiscordAdapter
         adapter = cls(AdapterContext(info, asyncio.Queue()))
@@ -211,7 +211,7 @@ async def test_incoming_messages_keep_metadata_and_native_session_targets(adapte
     assert event.session.sid == f"{adapter.info.name}:{'gm' if group else 'dm'}:{target}"
     assert event.message.sender.user_id == "123"
     assert event.message.bot.user_id == event.message.self_id
-    assert event.message.bot.nickname == "Kira"
+    assert event.message.bot.nickname == "KiraAI"
     assert event.message.message_id == "42"
     assert event.message.chain[0].text == "hello"
     assert event.supported_elements == list((await adapter.im.get_message_metadata()).supported_elements)
@@ -370,29 +370,29 @@ async def test_stop_cancels_own_inflight_callback_and_rejects_late_messages(adap
 @pytest.mark.parametrize("using_caption", [False, True])
 async def test_telegram_utf16_mentions_and_caption_survive_conversion(adapter_factory, using_caption):
     adapter = adapter_factory("Telegram", {"permission_mode": "deny_list"})
-    entity = MessageEntity(type="mention", offset=3, length=8)
-    fields = {"caption": "😀 @KiraBot hello", "caption_entities": [entity]} if using_caption else {"text": "😀 @KiraBot hello", "entities": [entity]}
+    entity = MessageEntity(type="mention", offset=3, length=10)
+    fields = {"caption": "😀 @KiraAIBot hello", "caption_entities": [entity]} if using_caption else {"text": "😀 @KiraAIBot hello", "entities": [entity]}
     await adapter.im._on_message(tg_update(True, **fields), None)
     event = adapter.ctx.event_queue.get_nowait()
     assert event.message.is_mentioned
     assert [type(ele) for ele in event.message.chain] == [Text, At, Text]
     assert event.message.chain[0].text == "😀 "
-    assert event.message.chain[1].pid == "KiraBot"
-    assert event.message.chain[1].nickname == "Kira"
+    assert event.message.chain[1].pid == "KiraAIBot"
+    assert event.message.chain[1].nickname == "KiraAI"
     assert event.message.chain[2].text == " hello"
 
 
 @pytest.mark.asyncio
 async def test_telegram_reply_and_text_mention_detection(adapter_factory):
     adapter = adapter_factory("Telegram", {"permission_mode": "deny_list"})
-    bot_user = TelegramUser(id=99, first_name="Kira", is_bot=True)
+    bot_user = TelegramUser(id=99, first_name="KiraAI", is_bot=True)
     reply = Message(message_id=10, date=datetime.now(timezone.utc), chat=Chat(-456, "supergroup"), from_user=bot_user, text="previous")
     await adapter.im._on_message(tg_update(True, text="reply", reply_to_message=reply), None)
     event = adapter.ctx.event_queue.get_nowait()
     assert event.message.is_mentioned
     assert event.message.chain[0].message_id == "10"
-    entity = MessageEntity(type="text_mention", offset=0, length=4, user=bot_user)
-    await adapter.im._on_message(tg_update(True, text="Kira hello", entities=[entity]), None)
+    entity = MessageEntity(type="text_mention", offset=0, length=6, user=bot_user)
+    await adapter.im._on_message(tg_update(True, text="KiraAI hello", entities=[entity]), None)
     assert adapter.ctx.event_queue.get_nowait().message.is_mentioned
 
 
