@@ -271,6 +271,9 @@ def apply_logging_config(
     except (TypeError, ValueError):
         log_file_max_size = 10
 
+    # MCP DEBUG responses can contain complete base64 media payloads.
+    logging.getLogger("mcp").setLevel(logging.WARNING)
+
     destination = _log_destination(log_file_path)
     max_bytes = log_file_max_size * 1024 * 1024
     old = _shared_file_handler
@@ -281,9 +284,6 @@ def apply_logging_config(
     _log_file_path = log_file_path
     _log_file_max_size = log_file_max_size
     level = _LEVEL_MAP[log_level.upper()]
-
-    # MCP DEBUG responses can contain complete base64 media payloads.
-    logging.getLogger("mcp").setLevel(logging.WARNING)
 
     for name in _created_by_get_logger:
         logger = logging.getLogger(name)
