@@ -29,6 +29,8 @@ class _LoginSession:
     terminal_result: LoginPollResult | None = None
     expires_at: float = 0
     expiry_task: asyncio.Task | None = None
+    poll_task: asyncio.Task | None = None
+    cancelling: bool = False
 
     async def release(self) -> None:
         handler, self.handler = self.handler, None
@@ -110,18 +112,25 @@ class LoginSessionManager:
             if asyncio.get_running_loop().time() >= session.expires_at:
                 await self._remove(session_id, session)
                 raise LoginSessionExpired
-            if session_id not in self._sessions:
+            if session.cancelling or session_id not in self._sessions:
                 raise LoginSessionNotFound
             if session.terminal_result is not None:
                 return session.terminal_result
             assert session.handler is not None
             try:
-                result = await session.handler.poll(**kwargs)
+                session.poll_task = asyncio.create_task(session.handler.poll(**kwargs))
+                result = await session.poll_task
+            except asyncio.CancelledError:
+                if session.cancelling:
+                    raise LoginSessionNotFound from None
+                raise
             except LoginInputError:
                 raise
             except Exception as exc:
                 logger.error(f"Failed to poll login: {exc}")
                 result = LoginPollResult(status="error", message=str(exc))
+            finally:
+                session.poll_task = None
             if result.status != "pending":
                 session.terminal_result = result
                 await session.release()
@@ -130,6 +139,10 @@ class LoginSessionManager:
     async def cancel(self, session_id: str) -> None:
         session = self._sessions.get(session_id)
         if session is not None:
+            if not session.cancelling:
+                session.cancelling = True
+                if session.poll_task is not None:
+                    session.poll_task.cancel()
             async with session.lock:
                 await self._remove(session_id, session)
         if session_id in self._expired:

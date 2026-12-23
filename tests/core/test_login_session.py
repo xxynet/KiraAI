@@ -67,26 +67,34 @@ async def test_expiry_releases_without_polling_and_preserves_late_status():
     await manager.close()
 
 
-async def test_cancel_waits_for_active_poll():
+async def test_cancel_interrupts_active_poll_and_rejects_queued_poll():
     manager = LoginSessionManager()
     handler = make_handler()
     entered = asyncio.Event()
-    resume = asyncio.Event()
+    events = []
 
     async def poll():
         entered.set()
-        await resume.wait()
-        return LoginPollResult(status="pending")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            events.append("poll stopped")
+
+    handler.close.side_effect = lambda: events.append("closed")
 
     handler.poll.side_effect = poll
     session_id, _ = await manager.start(handler)
     polling = asyncio.create_task(manager.poll(session_id))
     await entered.wait()
-    cancelling = asyncio.create_task(manager.cancel(session_id))
+    queued = asyncio.create_task(manager.poll(session_id))
     await asyncio.sleep(0)
-    handler.close.assert_not_awaited()
-    resume.set()
-    await asyncio.gather(polling, cancelling)
+    await asyncio.wait_for(manager.cancel(session_id), timeout=1)
+    for task in (polling, queued):
+        with pytest.raises(LoginSessionNotFound):
+            await task
+    assert events == ["poll stopped", "closed"]
+    handler.poll.assert_awaited_once()
     await manager.cancel(session_id)
     handler.close.assert_awaited_once()
     with pytest.raises(LoginSessionNotFound):

@@ -145,6 +145,8 @@ async def access_token(config: dict) -> str:
                     grant_type="refresh_token",
                     refresh_token=record["refresh_token"],
                 )
+            except httpx.HTTPError as exc:
+                raise ProviderAPIError(f"ChatGPT token refresh failed: {exc}") from exc
             except _AuthorizationExpired:
                 for field in ("access_token", "refresh_token", "id_token"):
                     record.pop(field, None)

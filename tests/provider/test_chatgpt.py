@@ -325,6 +325,29 @@ async def test_catalog_and_rotating_credentials_during_stream(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [httpx.HTTPStatusError, httpx.ConnectError, httpx.ReadTimeout]
+)
+async def test_refresh_failure_allows_model_failover(monkeypatch, error):
+    oauth._host_id()
+    config = {"account_id": str(uuid4())}
+    path = oauth._path(config)
+    record = {"client_id": "issued", "refresh_token": "renew", "expires_at": 0}
+    oauth._save(path, record)
+
+    async def fail(self, request):
+        if error is httpx.HTTPStatusError:
+            return httpx.Response(503)
+        raise error("unavailable", request=request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fail)
+    with pytest.raises(ProviderAPIError, match="token refresh failed") as exc:
+        await oauth.access_token(config)
+    assert isinstance(exc.value.__cause__, error)
+    assert oauth._read(path) == record
+
+
+@pytest.mark.asyncio
 async def test_revoked_grant_keeps_registration_without_retry(monkeypatch):
     oauth._host_id()
     config = {"account_id": str(uuid4())}

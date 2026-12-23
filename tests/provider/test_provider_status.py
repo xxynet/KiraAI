@@ -493,18 +493,25 @@ async def test_delete_provider_preserves_session_llm_references(manager, session
     assert (await sessions.get_session('bili:dm:kept')).data['llm_model'] == 'other:m2'
 
 
-def test_delete_provider_save_failure_keeps_runtime_and_config(api, manager, monkeypatch):
-    provider = manager.get_provider("provider")
-    config = manager.providers_config["provider"]
+@pytest.mark.asyncio
+async def test_duplicate_delete_during_save(manager, monkeypatch):
+    async def save(self):
+        assert not await manager.delete_provider("provider")
+        return True
 
+    monkeypatch.setattr(KiraConfig, "save_config_async", save)
+    assert await manager.delete_provider("provider")
+
+
+def test_delete_provider_save_failure_keeps_in_memory_deletion(api, manager, monkeypatch):
     async def fail_save(self):
         raise OSError("disk full")
 
     monkeypatch.setattr(KiraConfig, "save_config_async", fail_save)
     assert api.delete("/api/providers/provider").status_code == 500
-    assert manager.get_provider("provider") is provider
-    assert manager.providers_config["provider"] is config
-    assert api.delete("/api/providers/missing").status_code == 404
+    assert manager.get_provider("provider") is None
+    assert "provider" not in manager.providers_config
+    assert api.delete("/api/providers/provider").status_code == 404
 
 
 def test_sync_persists_discovered_metadata_for_runtime(api, manager, monkeypatch):
