@@ -212,7 +212,7 @@ def test_content_rejects_symlink_outside_skill_directory(skill_setup, tmp_path):
 
 def test_content_reports_unavailable_manager():
     app = FastAPI()
-    SkillsRoutes(app).register()
+    SkillsRoutes(app, SimpleNamespace()).register()
     app.dependency_overrides[require_auth] = lambda: 'admin'
     with TestClient(app) as client:
         assert client.get(CONTENT_URL).status_code == 503

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import heapq
 import os
@@ -10,6 +12,7 @@ from core.logging_manager import get_logger
 
 if TYPE_CHECKING:
     from core.config import KiraConfig
+    from core.event_bus import EventBus, SystemEvent
 
 logger = get_logger("atm", "yellow")
 
@@ -26,10 +29,12 @@ class AsyncTempMonitor:
     def __init__(
         self,
         folder_path: str,
-        kira_config: "KiraConfig",
+        kira_config: KiraConfig,
         check_interval: int = 60,
         batch_size: int = 20,
         file_protection_seconds: int = 60,
+        *,
+        event_bus: EventBus | None = None,
     ):
         """Initialize the periodic temporary-directory cleaner."""
         self.folder_path = Path(folder_path)
@@ -52,6 +57,8 @@ class AsyncTempMonitor:
         self._cleanup_lock = asyncio.Lock()
         self._stop_event = asyncio.Event()
         self._config_changed_event = asyncio.Event()
+        if event_bus is not None:
+            event_bus.subscribe("config_changed", self._on_config_changed)
 
     @staticmethod
     def _file_key(file_stat: os.stat_result) -> FileKey:
@@ -87,6 +94,10 @@ class AsyncTempMonitor:
             self.check_interval = max(1, int(interval_minutes * 60))
         else:
             self.check_interval = self._default_check_interval
+
+    async def _on_config_changed(self, event: SystemEvent) -> None:
+        if "bot_config" in event.payload["sections"]:
+            self.notify_config_changed()
 
     def notify_config_changed(self):
         """Apply runtime config changes and wake the periodic scheduler."""

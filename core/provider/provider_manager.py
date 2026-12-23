@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import copy
 import importlib.util
@@ -367,7 +369,7 @@ class ProviderManager:
             raise ValueError(f"LLM model unavailable: {reference}")
         return model_client
 
-    def get_default_llm(self, session: "Session | None" = None) -> LLMModelClient:
+    def get_default_llm(self, session: Session | None = None) -> LLMModelClient:
         """Use the stored session's LLM, falling back to the global default if unavailable."""
         if session is not None:
             reference = session.data.get("llm_model")

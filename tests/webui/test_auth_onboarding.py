@@ -26,8 +26,8 @@ class Config(dict):
         self.save_calls += 1
 
 
-def make_routes(config=None, lifecycle=True, disable_auth=False):
-    current_lifecycle = SimpleNamespace(kira_config=config) if lifecycle else None
+def make_routes(config=None, disable_auth=False):
+    current_lifecycle = SimpleNamespace(kira_config=config)
     return AuthRoutes(FastAPI(), current_lifecycle, 'token', Path('.'), disable_auth)
 
 
@@ -54,7 +54,7 @@ def patch_token_setup(monkeypatch):
 
 @pytest.mark.anyio
 async def test_onboarding_requires_available_config():
-    for routes in (make_routes(lifecycle=False), make_routes(config=None), make_routes(config='invalid')):
+    for routes in (make_routes(config=None), make_routes(config='invalid')):
         with pytest.raises(HTTPException) as exc_info:
             await routes.get_onboarding_status()
         assert exc_info.value.status_code == 503

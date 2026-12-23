@@ -35,7 +35,7 @@ IMAGE_MIME_TYPES = frozenset(
 
 
 class SkillsRoutes(Routes):
-    def __init__(self, app, lifecycle=None):
+    def __init__(self, app, lifecycle):
         super().__init__(app, lifecycle)
         self._content_lock = asyncio.Lock()
 
@@ -116,7 +116,7 @@ class SkillsRoutes(Routes):
         ]
 
     def _get_skill(self, skill_name: str):
-        if not self.lifecycle or not hasattr(self.lifecycle, "skills_manager"):
+        if not hasattr(self.lifecycle, "skills_manager"):
             raise HTTPException(status_code=503, detail="Skills manager not available")
         for skill in self.lifecycle.skills_manager.skills_info:
             if skill.name == skill_name:
@@ -389,7 +389,7 @@ class SkillsRoutes(Routes):
                     zip_file.write(file_path, file_path.relative_to(skill_path.parent))
 
     async def list_skills(self):
-        if not self.lifecycle or not hasattr(self.lifecycle, "skills_manager"):
+        if not hasattr(self.lifecycle, "skills_manager"):
             raise HTTPException(status_code=503, detail="Skills manager not available")
         else:
             skills_manager = self.lifecycle.skills_manager
@@ -420,7 +420,7 @@ class SkillsRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to list skills")
 
     async def set_skill_enabled(self, skill_name: str, payload: dict):
-        if not self.lifecycle or not hasattr(self.lifecycle, "skills_manager"):
+        if not hasattr(self.lifecycle, "skills_manager"):
             raise HTTPException(status_code=503, detail="Skills manager not available")
         try:
             enabled = bool(payload.get("enabled"))
@@ -486,7 +486,7 @@ class SkillsRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to export skill")
 
     async def delete_skill(self, skill_name: str):
-        if not self.lifecycle or not hasattr(self.lifecycle, "skills_manager"):
+        if not hasattr(self.lifecycle, "skills_manager"):
             raise HTTPException(status_code=503, detail="Skills manager not available")
         try:
             async with self._content_lock:
@@ -507,7 +507,7 @@ class SkillsRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to delete skill")
 
     async def refresh_skills(self):
-        if not self.lifecycle or not hasattr(self.lifecycle, "skills_manager"):
+        if not hasattr(self.lifecycle, "skills_manager"):
             raise HTTPException(status_code=503, detail="Skills manager not available")
         try:
             skills_manager = self.lifecycle.skills_manager
@@ -519,7 +519,7 @@ class SkillsRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to refresh skills")
 
     async def upload_skill(self, file: UploadFile = File(...)):
-        if not self.lifecycle or not hasattr(self.lifecycle, "skills_manager"):
+        if not hasattr(self.lifecycle, "skills_manager"):
             raise HTTPException(status_code=503, detail="Skills manager not available")
 
         if not file.filename or not file.filename.endswith(".zip"):

@@ -142,9 +142,8 @@ class LogsRoutes(Routes):
         """Background task: run pip install and stream output to the logger."""
         # Fall back to global pypi_mirror config if user didn't provide one
         if not pypi_mirror:
-            config = getattr(self.lifecycle, "kira_config", None)
-            if config:
-                pypi_mirror = (config.get("network") or {}).get("pypi_mirror") or None
+            config = self.lifecycle.kira_config
+            pypi_mirror = (config.get("network") or {}).get("pypi_mirror") or None
 
         logger.info(f"Starting package installation: {packages}")
         cmd = [sys.executable, "-u", "-m", "pip", "install", *packages.split()]

@@ -113,7 +113,7 @@ async def test_storage_endpoint_deduplicates_directory_and_data_totals(tmp_path,
     monkeypatch.setattr(settings, "get_data_path", lambda: tmp_path)
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: True
-    settings.SettingsRoutes(app).register()
+    settings.SettingsRoutes(app, SimpleNamespace(db_service=None)).register()
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -156,7 +156,7 @@ async def test_classified_cleanup_keeps_recent_files_and_other_categories(storag
     recent = tmp_path / "temp" / "recent"
     recent.write_bytes(b"recent")
     os.utime(recent, (now, now))
-    settings.SettingsRoutes(storage_app).register()
+    settings.SettingsRoutes(storage_app, SimpleNamespace(db_service=None)).register()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=storage_app), base_url="http://test"
     ) as client:
@@ -254,7 +254,7 @@ async def test_image_description_cleanup_is_scoped_to_cache(storage_app, session
 @pytest.mark.anyio
 async def test_cleanup_requires_authentication(tmp_path):
     app = FastAPI()
-    settings.SettingsRoutes(app).register()
+    settings.SettingsRoutes(app, SimpleNamespace(db_service=None)).register()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -348,7 +348,7 @@ def test_cleanup_preserves_file_modified_after_scan(tmp_path, monkeypatch):
 
 @pytest.mark.anyio
 async def test_cache_cleanup_reports_unavailable_service(storage_app):
-    settings.SettingsRoutes(storage_app).register()
+    settings.SettingsRoutes(storage_app, SimpleNamespace(db_service=None)).register()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=storage_app), base_url="http://test"
     ) as client:
@@ -407,7 +407,7 @@ async def test_instance_breakdown_accounts_for_all_data(storage_app, tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         expected[settings._storage_usage_group(Path(name))] += len(content)
-    settings.SettingsRoutes(storage_app).register()
+    settings.SettingsRoutes(storage_app, SimpleNamespace(db_service=None)).register()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=storage_app), base_url="http://test"
     ) as client:
@@ -419,7 +419,7 @@ async def test_instance_breakdown_accounts_for_all_data(storage_app, tmp_path):
 
 def test_empty_instance_has_zero_usage_in_every_group(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "get_data_path", lambda: tmp_path)
-    info = settings.SettingsRoutes(FastAPI())._collect_storage_info()
+    info = settings.SettingsRoutes(FastAPI(), SimpleNamespace(db_service=None))._collect_storage_info()
     assert info.total_size_bytes == 0
     assert len(info.usage_breakdown) == len(settings.STORAGE_USAGE_DIRECTORIES)
     assert all(item.size_bytes == 0 for item in info.usage_breakdown)
@@ -428,7 +428,7 @@ def test_empty_instance_has_zero_usage_in_every_group(tmp_path, monkeypatch):
 @pytest.mark.anyio
 @pytest.mark.parametrize("retention_days", [0, 1, -1, 8, 365])
 async def test_archive_cleanup_rejects_unsupported_retention(storage_app, retention_days):
-    settings.SettingsRoutes(storage_app).register()
+    settings.SettingsRoutes(storage_app, SimpleNamespace(db_service=None)).register()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=storage_app), base_url="http://test"
     ) as client:
@@ -449,7 +449,7 @@ async def test_logs_cleanup_keeps_active_log_and_unrelated_files(storage_app, tm
     monkeypatch.setattr(logging_manager, "_get_shared_file_handler", lambda: handler)
     for name in ("custom.log.1", "custom.log.5", "another.log.1", "custom.log.zip", "custom.log.0"):
         (tmp_path / name).write_bytes(b"log")
-    settings.SettingsRoutes(storage_app).register()
+    settings.SettingsRoutes(storage_app, SimpleNamespace(db_service=None)).register()
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=storage_app), base_url="http://test"
@@ -483,7 +483,7 @@ async def test_update_cleanup_excludes_running_updates_and_recovery_files(storag
     rollback = root / ".kira-update-backup-test" / "backup.zip"
     rollback.parent.mkdir()
     rollback.write_bytes(b"rollback")
-    settings.SettingsRoutes(storage_app).register()
+    settings.SettingsRoutes(storage_app, SimpleNamespace(db_service=None)).register()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=storage_app), base_url="http://test"
     ) as client:

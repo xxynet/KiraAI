@@ -155,7 +155,7 @@ async def test_webui_theme_endpoint_and_auth(monkeypatch):
     route = next(r for r in routes.get_routes() if r.path == "/api/plugins/webui/theme")
     from webui.routes.auth import require_auth
     assert route.dependencies[0].dependency is require_auth
-    routes.lifecycle = None
+    routes.lifecycle.plugin_manager = None
     assert await routes.get_webui_theme() == {"light": {}, "dark": {}}
 
 

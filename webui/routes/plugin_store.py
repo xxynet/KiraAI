@@ -73,7 +73,7 @@ class PluginStoreRoutes(Routes):
         )
 
         # If source_id is provided, look up URL from DB
-        if payload.source_id and self.lifecycle and self.lifecycle.db_service:
+        if payload.source_id and self.lifecycle.db_service:
             source = await self.lifecycle.db_service.get_plugin_store_source(
                 payload.source_id
             )
@@ -88,9 +88,7 @@ class PluginStoreRoutes(Routes):
             )
 
         try:
-            db_service = (
-                getattr(self.lifecycle, "db_service", None) if self.lifecycle else None
-            )
+            db_service = getattr(self.lifecycle, "db_service", None)
             fetched = await PluginStore(source).fetch(
                 force_refresh=payload.force_refresh,
                 persist_cache=bool(source.id and db_service),
@@ -131,7 +129,7 @@ class PluginStoreRoutes(Routes):
     # ---- Plugin Store Source CRUD ----
 
     async def list_plugin_sources(self) -> list[PluginStoreSourceItem]:
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
@@ -144,7 +142,7 @@ class PluginStoreRoutes(Routes):
     async def create_plugin_source(
         self, payload: PluginStoreSourceCreateRequest
     ) -> PluginStoreSourceItem:
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
@@ -181,7 +179,7 @@ class PluginStoreRoutes(Routes):
         return PluginStoreSourceItem.model_validate(created, from_attributes=True)
 
     async def set_current_source(self, source_id: str):
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
@@ -207,7 +205,7 @@ class PluginStoreRoutes(Routes):
         return {"success": True}
 
     async def delete_plugin_source(self, source_id: str):
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )

@@ -15,9 +15,9 @@ from core.logging_manager import (
     LogCacheManager,
     LogQueueHandler,
     _get_shared_file_handler,
+    apply_logging_config,
     get_logger,
     logger_color_mapping,
-    setup_logging,
 )
 
 
@@ -280,16 +280,16 @@ class TestGetLogger:
         assert handlers[2].level == logging.DEBUG
 
 
-# ── setup_logging ────────────────────────────────────────────────
+# ── apply_logging_config ────────────────────────────────────────────────
 
 
-class TestSetupLogging:
+class TestApplyLoggingConfig:
     def test_updates_created_loggers_level(self):
         with patch("core.logging_manager._get_shared_file_handler") as mock_fh:
             mock_fh.return_value = MagicMock(spec=RotatingFileHandler)
             logger = get_logger("test_setup_a", "blue")
 
-        setup_logging(log_level="ERROR")
+        apply_logging_config(log_level="ERROR")
 
         # Console handler level should be updated
         console_handler = logger.handlers[0]
@@ -299,7 +299,7 @@ class TestSetupLogging:
         lm._log_file_path = str(tmp_path / "first.log")
         old_handler = _get_shared_file_handler()
 
-        setup_logging(log_file_path=str(tmp_path / "second.log"))
+        apply_logging_config(log_file_path=str(tmp_path / "second.log"))
         new_handler = lm._shared_file_handler
 
         assert new_handler is not old_handler
@@ -318,7 +318,7 @@ class TestSetupLogging:
         stale = RotatingFileHandler(str(tmp_path / "test.log"))
         logger.handlers.insert(1, stale)
 
-        setup_logging(log_file_path=str(tmp_path / "test.log"))
+        apply_logging_config(log_file_path=str(tmp_path / "test.log"))
 
         # Stale handler should be removed
         for h in logger.handlers:
@@ -335,7 +335,7 @@ class TestSetupLogging:
         # Remove shared handler manually
         logger.handlers = [logger.handlers[0], logger.handlers[2]]
 
-        setup_logging(log_file_path=str(tmp_path / "test.log"))
+        apply_logging_config(log_file_path=str(tmp_path / "test.log"))
         assert lm._shared_file_handler in logger.handlers
 
     def test_invalid_level_defaults_to_info(self):
@@ -343,7 +343,7 @@ class TestSetupLogging:
             mock_fh.return_value = MagicMock(spec=RotatingFileHandler)
             logger = get_logger("test_invalid_level", "blue")
 
-        setup_logging(log_level="INVALID")
+        apply_logging_config(log_level="INVALID")
         assert logger.handlers[0].level == logging.INFO
 
     def test_silences_mcp_debug_logger(self):
@@ -351,12 +351,12 @@ class TestSetupLogging:
         previous_level = mcp_logger.level
         try:
             mcp_logger.setLevel(logging.DEBUG)
-            setup_logging(log_level="DEBUG")
+            apply_logging_config(log_level="DEBUG")
             assert mcp_logger.level == logging.WARNING
         finally:
             mcp_logger.setLevel(previous_level)
     def test_invalid_max_size_defaults_to_10(self, tmp_path):
-        setup_logging(log_file_max_size="not_a_number")
+        apply_logging_config(log_file_max_size="not_a_number")
         assert lm._log_file_max_size == 10
 
 
@@ -531,7 +531,7 @@ class TestControlCharacterLogging:
     def test_controls_escaped_after_logging_reconfiguration(self, control_character_logger, tmp_path):
         logger, console, _, cache = control_character_logger
         new_path = tmp_path / "reconfigured.log"
-        setup_logging(log_level="ERROR", log_file_path=str(new_path), log_file_max_size=1)
+        apply_logging_config(log_level="ERROR", log_file_path=str(new_path), log_file_max_size=1)
         logger.debug("hidden from console: %s", "\x07\x1b[2J")
         assert console.getvalue() == ""
         assert r"hidden from console: \x07\x1b[2J" in new_path.read_text(encoding="utf-8")

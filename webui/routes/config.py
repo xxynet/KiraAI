@@ -1,9 +1,12 @@
+import asyncio
 from copy import deepcopy
 
 from fastapi import Depends, HTTPException
 
 from core.chat.message_history_cleanup import validate_cleanup_config
-from core.logging_manager import get_logger, setup_logging
+from core.config import ConfigError
+from core.event_bus import SystemEvent
+from core.logging_manager import get_logger
 from core.provider.model_identity import DEFAULT_MODEL_TYPES, resolve_model_reference
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
@@ -12,6 +15,10 @@ logger = get_logger("webui", "blue")
 
 
 class ConfigRoutes(Routes):
+    def __init__(self, app, lifecycle):
+        super().__init__(app, lifecycle)
+        self._save_lock = asyncio.Lock()
+
     def get_routes(self):
         return [
             RouteDefinition(
@@ -30,12 +37,22 @@ class ConfigRoutes(Routes):
             ),
         ]
 
+    @staticmethod
+    def _snapshot(config) -> dict:
+        return {
+            key: config.get(key, {})
+            for key in (
+                "bot_config",
+                "models",
+                "logging",
+                "adapters",
+                "network",
+                "locale",
+            )
+        }
+
     async def get_configuration(self):
-        if not self.lifecycle or not getattr(self.lifecycle, "kira_config", None):
-            raise HTTPException(status_code=500, detail="Configuration not available")
         config = self.lifecycle.kira_config
-        bot_config = config.get("bot_config", {})
-        models = config.get("models", {})
         providers_config = config.get("providers", {}) or {}
         providers = []
         provider_models: dict[str, dict] = {}
@@ -47,7 +64,7 @@ class ConfigRoutes(Routes):
             )
             providers.append({"id": provider_id, "name": provider_name})
             model_config: dict = {}
-            if self.lifecycle and self.lifecycle.provider_manager:
+            if self.lifecycle.provider_manager:
                 try:
                     models_from_manager = self.lifecycle.provider_manager.get_models(
                         provider_id
@@ -62,23 +79,14 @@ class ConfigRoutes(Routes):
                 model_config = provider_cfg.get("model_config", {}) or {}
             provider_models[provider_id] = model_config
         return {
-            "configuration": {
-                "bot_config": bot_config,
-                "models": models,
-                "logging": config.get("logging", {}),
-                "adapters": config.get("adapters", {}),
-                "network": config.get("network", {}),
-                "locale": config.get("locale", {}),
-            },
+            "configuration": self._snapshot(config),
             "providers": providers,
             "provider_models": provider_models,
         }
 
-    async def update_configuration(self, payload: dict):
-        if not self.lifecycle or not getattr(self.lifecycle, "kira_config", None):
-            raise HTTPException(status_code=500, detail="Configuration not available")
-        config = self.lifecycle.kira_config
-        # Older clients send full snapshots. Only AdapterManager may change adapters.
+    @staticmethod
+    def _prepare_changes(config, payload: dict) -> dict:
+        changes = {}
         for section in (
             "bot_config",
             "models",
@@ -86,18 +94,21 @@ class ConfigRoutes(Routes):
             "network",
             "locale",
         ):
-            if section in payload and not isinstance(payload[section], dict):
+            if section not in payload:
+                continue
+            if not isinstance(payload[section], dict):
                 raise HTTPException(
                     status_code=400,
                     detail=f"Invalid configuration: '{section}' must be an object",
                 )
-        bot_config = payload.get("bot_config")
-        if isinstance(bot_config, dict) and "message_history_cleanup" in bot_config:
+            changes[section] = payload[section]
+        bot_config = changes.get("bot_config", {})
+        if "message_history_cleanup" in bot_config:
             try:
                 validate_cleanup_config(bot_config["message_history_cleanup"])
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if isinstance(bot_config, dict) and "subagent" in bot_config:
+        if "subagent" in bot_config:
             subagent_config = bot_config["subagent"]
             if not isinstance(subagent_config, dict):
                 raise HTTPException(
@@ -115,66 +126,45 @@ class ConfigRoutes(Routes):
                         status_code=400,
                         detail=f"subagent.{key} must be an integer greater than or equal to {minimum}",
                     )
-        models = payload.get("models")
-        logging_config = payload.get("logging")
-        network_config = payload.get("network")
-        updated = False
-        if "bot_config" in payload:
-            config["bot_config"] = bot_config
-            temp_monitor = getattr(self.lifecycle, "temp_monitor", None)
-            notify_config_changed = getattr(temp_monitor, "notify_config_changed", None)
-            if callable(notify_config_changed):
-                notify_config_changed()
-            updated = True
-        if "models" in payload:
-            models = deepcopy(models)
+        if "models" in changes:
+            models = deepcopy(changes["models"])
             for key, kind in DEFAULT_MODEL_TYPES.items():
                 if key in models:
                     models[key] = resolve_model_reference(
                         config.get("providers", {}), models[key], kind
                     )
-            config["models"] = models
-            updated = True
-        logging_changed = False
-        if "logging" in payload:
-            old_logging = deepcopy(config.get("logging", {}))
-            logging_changed = logging_config != old_logging
-            if logging_changed:
-                try:
-                    setup_logging(
-                        log_level=logging_config.get("log_level", "INFO"),
-                        log_file_path=logging_config.get("log_file_path"),
-                        log_file_max_size=logging_config.get("log_file_max_size", 10),
-                    )
-                    config["logging"] = logging_config
-                    updated = True
-                    logger.info("Logging configuration applied")
-                except Exception as e:
-                    logger.error(f"Failed to apply logging config, not saving: {e}")
-        if "network" in payload:
-            config["network"] = network_config
-            updated = True
-        if "locale" in payload:
-            config["locale"] = payload["locale"]
-            updated = True
-        if updated:
-            config.save_config()
-            if "bot_config" in payload:
-                history_cleanup = getattr(
-                    self.lifecycle, "message_history_cleanup", None
-                )
-                if history_cleanup is not None:
-                    history_cleanup.notify_config_changed()
-            if isinstance(network_config, dict) and self.lifecycle:
-                self.lifecycle._apply_network_env()
+            changes["models"] = models
         return {
-            "status": "ok",
-            "configuration": {
-                "bot_config": config.get("bot_config", {}),
-                "models": config.get("models", {}),
-                "logging": config.get("logging", {}),
-                "adapters": config.get("adapters", {}),
-                "network": config.get("network", {}),
-                "locale": config.get("locale", {}),
-            },
+            key: value for key, value in changes.items() if config.get(key) != value
         }
+
+    @staticmethod
+    async def _save_changes(config, changes: dict) -> None:
+        previous = {key: config[key] for key in changes if key in config}
+        config.update(changes)
+        try:
+            await config.save_config_async()
+        except ConfigError as exc:
+            for key, value in changes.items():
+                if config.get(key) is not value:
+                    continue
+                if key in previous:
+                    config[key] = previous[key]
+                else:
+                    config.pop(key, None)
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    async def update_configuration(self, payload: dict):
+        config = self.lifecycle.kira_config
+        async with self._save_lock:
+            changes = self._prepare_changes(config, payload)
+            if changes:
+                await self._save_changes(config, changes)
+                await self.lifecycle.event_bus.publish(
+                    SystemEvent(
+                        event_type="config_changed",
+                        payload={"sections": frozenset(changes)},
+                        source="webui",
+                    )
+                )
+        return {"status": "ok", "configuration": self._snapshot(config)}

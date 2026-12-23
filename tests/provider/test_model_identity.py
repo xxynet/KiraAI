@@ -3,6 +3,7 @@
 import copy
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -77,7 +78,7 @@ def api(model_manager):
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: "test"
     lifecycle = SimpleNamespace(
-        kira_config=model_manager.kira_config, provider_manager=model_manager, _apply_network_env=lambda: None,
+        kira_config=model_manager.kira_config, provider_manager=model_manager, event_bus=AsyncMock(),
     )
     ProvidersRoutes(app, lifecycle).register()
     ConfigRoutes(app, lifecycle).register()

@@ -268,22 +268,27 @@ def test_invalid_cleanup_settings_are_rejected(invalid):
 @pytest.mark.anyio
 async def test_config_api_rejects_invalid_values_before_any_mutation_and_notifies_on_save():
     class Config(dict):
-        def save_config(self):
+        async def save_config_async(self):
             pass
 
     config = Config(deepcopy(DEFAULT_CONFIG))
-    cleanup = SimpleNamespace(notify_config_changed=Mock())
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, message_history_cleanup=cleanup))
+    bus = Mock(publish=AsyncMock())
+    cleanup = MessageHistoryCleanup(None, config, event_bus=bus)
+    cleanup.notify_config_changed = Mock()
+    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, event_bus=bus))
     before = deepcopy(config)
     with pytest.raises(HTTPException) as exc:
         await routes.update_configuration({"bot_config": {"message_history_cleanup": {"max_age_days": -1}}})
     assert exc.value.status_code == 400
     assert config == before
-    cleanup.notify_config_changed.assert_not_called()
+    bus.publish.assert_not_awaited()
     payload = deepcopy(config["bot_config"])
     payload["message_history_cleanup"] = settings(enabled=False, max_age_days=7)
     response = await routes.update_configuration({"bot_config": payload})
     assert response["configuration"]["bot_config"]["message_history_cleanup"] == payload["message_history_cleanup"]
+    cleanup.notify_config_changed.assert_not_called()
+    bus.publish.assert_awaited_once()
+    await bus.subscribe.call_args.args[1](bus.publish.await_args.args[0])
     cleanup.notify_config_changed.assert_called_once()
 
 

@@ -1,0 +1,90 @@
+import asyncio
+import os
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import FastAPI, HTTPException
+
+from core.chat.message_history_cleanup import MessageHistoryCleanup
+from core.config import ConfigError, KiraConfig, config_loader
+from core.event_bus import EventBus
+from core.lifecycle import KiraLifecycle
+from core.logging_manager import init_logging
+from core.network_env import init_network_env
+from core.temp_monitor import AsyncTempMonitor
+from webui.routes.config import ConfigRoutes
+
+
+@pytest.fixture
+def routes(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
+    lifecycle = KiraLifecycle(Mock())
+    config = lifecycle.kira_config = KiraConfig()
+    monkeypatch.setenv("HTTP_PROXY", "initial")
+    monkeypatch.setenv("HTTPS_PROXY", "initial")
+    monkeypatch.setattr("core.logging_manager.apply_logging_config", Mock())
+    bus = lifecycle.event_bus = EventBus(lifecycle.stats, asyncio.Queue())
+    init_network_env(config, bus)
+    init_logging(config, bus)
+    assert len(bus.subscribers["config_changed"]) == 2
+    lifecycle.temp_monitor = AsyncTempMonitor(
+        str(tmp_path / "temp"), config, event_bus=bus
+    )
+    lifecycle.message_history_cleanup = MessageHistoryCleanup(
+        None, config, event_bus=bus
+    )
+    lifecycle.message_history_cleanup.notify_config_changed = Mock()
+    return ConfigRoutes(FastAPI(), lifecycle)
+
+
+@pytest.mark.anyio
+async def test_change_is_published_once_and_applied_by_subscribers(routes):
+    lifecycle = routes.lifecycle
+    bus = lifecycle.event_bus
+    payload = {
+        "logging": {"log_level": "DEBUG"},
+        "network": {"http_proxy": "http://localhost"},
+    }
+    await routes.update_configuration(payload)
+    from core.logging_manager import apply_logging_config
+
+    apply_logging_config.assert_called_once()
+    assert os.environ["HTTP_PROXY"] == "initial"
+    event = bus.event_queue.get_nowait()
+    assert event.event_type == "config_changed"
+    assert event.payload == {"sections": {"logging", "network"}}
+    assert KiraConfig()["network"]["http_proxy"] == "http://localhost"
+    await bus._process_event(event)
+    assert apply_logging_config.call_count == 2
+    assert apply_logging_config.call_args.kwargs["log_level"] == "DEBUG"
+    assert os.environ["HTTP_PROXY"] == os.environ["HTTPS_PROXY"] == "http://localhost"
+    lifecycle.message_history_cleanup.notify_config_changed.assert_not_called()
+
+    await routes.update_configuration({**payload, "adapters": {"stale": {}}})
+    assert bus.event_queue.empty()
+    bot = {**lifecycle.kira_config["bot_config"], "cache": {"max_files": 123}}
+    await routes.update_configuration({"bot_config": bot})
+    await bus._process_event(bus.event_queue.get_nowait())
+    assert lifecycle.temp_monitor.max_files == 123
+    lifecycle.message_history_cleanup.notify_config_changed.assert_called_once()
+    assert apply_logging_config.call_count == 2
+    assert apply_logging_config.call_args.kwargs["log_level"] == "DEBUG"
+    assert os.environ["HTTP_PROXY"] == os.environ["HTTPS_PROXY"] == "http://localhost"
+    assert bus.get_stats()["errors"] == 0
+    assert bus.event_queue.empty()
+
+
+@pytest.mark.anyio
+async def test_failed_save_restores_config_without_publishing(routes, monkeypatch):
+    config = routes.lifecycle.kira_config
+    previous = config["logging"]
+    monkeypatch.setattr(
+        KiraConfig,
+        "save_config_async",
+        AsyncMock(side_effect=ConfigError("write failed")),
+    )
+    with pytest.raises(HTTPException) as exc:
+        await routes.update_configuration({"logging": {"log_level": "DEBUG"}})
+    assert exc.value.status_code == 500
+    assert config["logging"] is previous
+    assert routes.lifecycle.event_bus.event_queue.empty()

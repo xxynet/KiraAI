@@ -313,10 +313,10 @@ def test_failed_provider_initialization_is_reported_inactive(api, manager, monke
     assert manager.get_provider('provider') is None
 
 
-def test_status_api_without_lifecycle():
+def test_status_api_without_provider_manager():
     app = FastAPI()
     app.dependency_overrides[require_auth] = lambda: 'test'
-    ProvidersRoutes(app, None).register()
+    ProvidersRoutes(app, SimpleNamespace(provider_manager=None)).register()
     with TestClient(app) as client:
         created = client.post('/api/providers', json={'name': 'New', 'type': 'stub'}).json()
         url = f"/api/providers/{created['id']}"

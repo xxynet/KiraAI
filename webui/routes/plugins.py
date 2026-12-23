@@ -291,7 +291,7 @@ class PluginsRoutes(Routes):
         return manager.get_webui_theme() if manager else {"light": {}, "dark": {}}
 
     async def list_plugins(self):
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             return []
         try:
             plugin_manager = self.lifecycle.plugin_manager
@@ -361,7 +361,7 @@ class PluginsRoutes(Routes):
             raise HTTPException(status_code=500, detail="Failed to list plugins")
 
     async def get_plugin_icon(self, plugin_id: str, dark: bool = False):
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=404, detail="Plugin manager not available")
         plugin_info = self.lifecycle.plugin_manager.get_plugin_info(plugin_id)
         icon_path = None
@@ -378,7 +378,7 @@ class PluginsRoutes(Routes):
         from the page's registered menu config, so the URL itself never
         carries a filesystem path.
         """
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=404, detail="Plugin manager not available")
         plugin_manager = self.lifecycle.plugin_manager
         icon_path = plugin_manager.get_page_menu_icon_path(plugin_id, page_route)
@@ -391,7 +391,7 @@ class PluginsRoutes(Routes):
         )
 
     async def get_plugin_config(self, plugin_id: str):
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=503, detail="Plugin manager not available")
         try:
             plugin_manager = self.lifecycle.plugin_manager
@@ -411,7 +411,7 @@ class PluginsRoutes(Routes):
         plugin_id: str,
         payload: PluginConfigUpdateRequest,
     ):
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=503, detail="Plugin manager not available")
         try:
             plugin_manager = self.lifecycle.plugin_manager
@@ -430,7 +430,7 @@ class PluginsRoutes(Routes):
 
     async def get_plugin_components(self, plugin_id: str):
         """Expose registered component summaries without runtime objects or local paths."""
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=503, detail="Plugin manager not available")
         plugin_manager = self.lifecycle.plugin_manager
         if not plugin_manager.has_plugin(plugin_id):
@@ -517,7 +517,7 @@ class PluginsRoutes(Routes):
 
     async def get_plugin_readme(self, plugin_id: str):
         """Return the optional README from an installed plugin directory."""
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=503, detail="Plugin manager not available")
 
         plugin_manager = self.lifecycle.plugin_manager
@@ -545,9 +545,7 @@ class PluginsRoutes(Routes):
 
     async def set_plugin_enabled(self, plugin_id: str, payload: dict):
         async with self._plugin_install_guard():
-            if not self.lifecycle or not getattr(
-                self.lifecycle, "plugin_manager", None
-            ):
+            if not getattr(self.lifecycle, "plugin_manager", None):
                 raise HTTPException(
                     status_code=503, detail="Plugin manager not available"
                 )
@@ -576,9 +574,7 @@ class PluginsRoutes(Routes):
 
     async def reload_plugin(self, plugin_id: str):
         async with self._plugin_install_guard():
-            if not self.lifecycle or not getattr(
-                self.lifecycle, "plugin_manager", None
-            ):
+            if not getattr(self.lifecycle, "plugin_manager", None):
                 raise HTTPException(
                     status_code=503, detail="Plugin manager not available"
                 )
@@ -613,9 +609,7 @@ class PluginsRoutes(Routes):
         delete_data: bool = Query(False),
     ):
         async with self._plugin_install_guard():
-            if not self.lifecycle or not getattr(
-                self.lifecycle, "plugin_manager", None
-            ):
+            if not getattr(self.lifecycle, "plugin_manager", None):
                 raise HTTPException(
                     status_code=503, detail="Plugin manager not available"
                 )
@@ -794,9 +788,7 @@ class PluginsRoutes(Routes):
         return await self._load_installed_plugin(plugin_dir, plugin_manager, on_stage)
 
     def _get_pypi_mirror(self) -> str | None:
-        config = getattr(self.lifecycle, "kira_config", None)
-        if not config:
-            return None
+        config = self.lifecycle.kira_config
         return (config.get("network") or {}).get("pypi_mirror") or None
 
     @staticmethod
@@ -830,7 +822,7 @@ class PluginsRoutes(Routes):
         )
 
     async def check_plugin_updates(self) -> list[PluginUpdateCheckItem]:
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             return []
 
         plugin_manager = self.lifecycle.plugin_manager
@@ -905,7 +897,7 @@ class PluginsRoutes(Routes):
         ]
 
     def _require_plugin_manager(self):
-        if not self.lifecycle or not getattr(self.lifecycle, "plugin_manager", None):
+        if not getattr(self.lifecycle, "plugin_manager", None):
             raise HTTPException(status_code=503, detail="Plugin manager not available")
         return self.lifecycle.plugin_manager
 

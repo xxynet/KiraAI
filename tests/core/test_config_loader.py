@@ -1,5 +1,6 @@
 import os
 import stat
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -118,7 +119,7 @@ async def test_subagent_settings_are_validated_and_saved(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
     config = KiraConfig()
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config))
+    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, event_bus=AsyncMock()))
     assert config["bot_config"]["subagent"][field] == default
 
     invalid_sections = [None, {field: -1}, {field: True}, {field: 1.5}, {field: "7"}]
@@ -272,12 +273,11 @@ async def test_stale_system_settings_preserve_adapter_changes(tmp_path, monkeypa
 
     monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
     config = KiraConfig()
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, provider_manager=None))
+    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, provider_manager=None, event_bus=AsyncMock()))
     config["adapters"] = {"removed": {}, "edited": {"enabled": False}}
     snapshot = deepcopy((await routes.get_configuration())["configuration"])
     config["adapters"] = {"edited": {"enabled": True}, "added": {}}
     await config.save_config_async()
-    routes.lifecycle._apply_network_env = lambda: None
     snapshot["locale"]["lang"] = "zh"
     response = await routes.update_configuration(snapshot)
     expected = {"edited": {"enabled": True}, "added": {}}

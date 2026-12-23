@@ -41,7 +41,7 @@ def routes(tmp_path, monkeypatch):
         plugin_dir=tmp_path, get_plugin_info=infos.get,
         get_plugin_module_path=lambda plugin_id: tmp_path / plugin_id if plugin_id in infos else None,
     )
-    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager))
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
 
     async def update(plugin_id, payload, manager, on_stage=None):
         return install_result(plugin_id)
@@ -259,7 +259,7 @@ async def test_real_update_reports_stages_and_keeps_requested_commit(tmp_path, m
         get_plugin_module_path=lambda _: path,
         prepare_plugin_reload=prepare, load_plugin_from_dir=load,
     )
-    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager))
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
     monkeypatch.setattr(plugin_routes, "install_from_github", download)
     monkeypatch.setattr(plugin_routes, "install_requirements", requirements)
     monkeypatch.setattr(routes, "_build_install_result", lambda manager, plugin_id, warnings: SimpleNamespace(warnings=warnings))

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import logging
 import re
@@ -7,11 +9,16 @@ from collections import deque
 from copy import copy
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import colorlog
 from colorlog.escape_codes import escape_codes
 
 from core.utils.path_utils import get_data_path
+
+if TYPE_CHECKING:
+    from core.config import KiraConfig
+    from core.event_bus import EventBus, SystemEvent
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -200,12 +207,28 @@ def _get_shared_file_handler() -> RotatingFileHandler:
     return _shared_file_handler
 
 
-def setup_logging(
+def init_logging(config: KiraConfig, event_bus: EventBus) -> None:
+    def apply() -> None:
+        apply_logging_config(
+            log_level=config.get_config("logging.log_level", "INFO"),
+            log_file_path=config.get_config("logging.log_file_path"),
+            log_file_max_size=config.get_config("logging.log_file_max_size", 10),
+        )
+
+    async def on_config_changed(event: SystemEvent) -> None:
+        if "logging" in event.payload["sections"]:
+            apply()
+
+    apply()
+    event_bus.subscribe("config_changed", on_config_changed)
+
+
+def apply_logging_config(
     log_level: str = "INFO",
     log_file_path: str | None = None,
     log_file_max_size: int = 10,
 ):
-    """Called once after config is loaded to apply logging settings."""
+    """Apply logging settings at startup or after a configuration change."""
     global _log_level, _log_file_path, _log_file_max_size, _shared_file_handler
 
     log_level = str(log_level) if log_level else "INFO"

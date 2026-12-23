@@ -27,7 +27,7 @@ class OverviewRoutes(Routes):
 
     async def get_overview(self):
         runtime_duration = 0
-        if self.lifecycle and self.lifecycle.stats:
+        if self.lifecycle.stats:
             started_ts = self.lifecycle.stats.get_stats("started_ts")
             if started_ts:
                 runtime_duration = int(time.time()) - started_ts
@@ -44,7 +44,7 @@ class OverviewRoutes(Routes):
 
         total_adapters = 0
         active_adapters = 0
-        if self.lifecycle and getattr(self.lifecycle, "adapter_manager", None):
+        if getattr(self.lifecycle, "adapter_manager", None):
             try:
                 adapter_mgr = self.lifecycle.adapter_manager
                 adapter_infos = adapter_mgr.get_adapters_info()
@@ -62,7 +62,7 @@ class OverviewRoutes(Routes):
 
         total_providers = 0
         active_providers = 0
-        if self.lifecycle and getattr(self.lifecycle, "provider_manager", None):
+        if getattr(self.lifecycle, "provider_manager", None):
             try:
                 providers_config = self.lifecycle.kira_config.get("providers", {}) or {}
                 total_providers = len(providers_config)
@@ -75,7 +75,7 @@ class OverviewRoutes(Routes):
                 logger.error(f"Failed to collect provider stats for overview: {e}")
 
         total_messages = 0
-        if self.lifecycle and getattr(self.lifecycle, "stats", None):
+        if getattr(self.lifecycle, "stats", None):
             try:
                 message_stats = self.lifecycle.stats.get_stats("messages") or {}
                 total_messages = int(message_stats.get("total_messages", 0) or 0)
@@ -83,7 +83,7 @@ class OverviewRoutes(Routes):
                 logger.error(f"Failed to collect message stats for overview: {e}")
 
         widgets = []
-        if self.lifecycle and getattr(self.lifecycle, "plugin_manager", None):
+        if getattr(self.lifecycle, "plugin_manager", None):
             try:
                 widgets = self.lifecycle.plugin_manager.get_all_widgets()
             except Exception as e:
@@ -92,7 +92,7 @@ class OverviewRoutes(Routes):
         # --- Message distribution charts (last 24 hours) ---
         message_hourly = []
         message_by_platform = []
-        if self.lifecycle and getattr(self.lifecycle, "db_service", None):
+        if getattr(self.lifecycle, "db_service", None):
             try:
                 since_ts = int(time.time()) - 86400  # 24 hours ago
                 message_hourly = (
@@ -108,7 +108,7 @@ class OverviewRoutes(Routes):
 
         # --- LLM usage summary (last 24 hours) ---
         llm_summary = {}
-        if self.lifecycle and getattr(self.lifecycle, "db_service", None):
+        if getattr(self.lifecycle, "db_service", None):
             try:
                 since_ts = int(time.time()) - 86400
                 llm_summary = await self.lifecycle.db_service.get_llm_summary(since_ts)
@@ -119,7 +119,7 @@ class OverviewRoutes(Routes):
         cache_hit_hourly = []
         cache_hit_since_ts = 0
         cache_hit_avg = None
-        if self.lifecycle and getattr(self.lifecycle, "db_service", None):
+        if getattr(self.lifecycle, "db_service", None):
             try:
                 # Hour-align the window so these backend buckets match the 24
                 # hourly buckets the frontend renders (current hour included).
