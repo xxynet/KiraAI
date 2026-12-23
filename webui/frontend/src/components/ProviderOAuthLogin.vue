@@ -1,21 +1,19 @@
 <template>
   <LoginPanel
     :title="localize(loginUi, 'title', t('provider.oauth.start'))"
-    :hint="localize(loginUi, 'hint')"
     :action="busy ? '' : localize(loginUi, 'start', t('provider.oauth.start'))"
     @start="start()"
   >
-    <template v-if="loginUi?.link_url?.startsWith('https://') && localize(loginUi, 'link')" #hint>
-      <a class="whitespace-nowrap text-status-info underline" :href="loginUi.link_url" target="_blank" rel="noopener noreferrer">
-        <IconExternalLink class="inline-block h-[1em] w-[1em] align-[-0.125em]" aria-hidden="true" />
-        {{ localize(loginUi, 'link') }}
-      </a>
+    <template v-if="hint" #hint>
+      <LinkifiedText :text="hint" link-class="text-status-info" />
     </template>
     <p v-if="account && !busy" class="mt-3 break-all text-sm text-theme-body">
       {{ localize(loginUi, 'account', '{account}').replace('{account}', () => account) }}
     </p>
     <Modal v-if="welcome" v-model="welcome" content-class="max-w-md" :title="localize(loginUi, 'welcome')">
-      <p class="px-6 py-4 text-sm leading-6 text-theme-body">{{ localize(loginUi, 'hint') }}</p>
+      <p class="px-6 py-4 text-sm leading-6 text-theme-body">
+        <LinkifiedText :text="hint" link-class="text-status-info" />
+      </p>
       <template #footer>
         <UiButton @click="welcome = false">{{ localize(loginUi, 'dismiss', t('provider.cancel')) }}</UiButton>
       </template>
@@ -29,7 +27,14 @@
         <p class="text-theme-subtle">{{ t(session.listening ? 'provider.oauth.wait' : 'provider.oauth.manual') }}</p>
         <label class="block">
           <span class="block text-sm font-medium text-theme-body mb-2">{{ t('provider.oauth.callback') }}</span>
-          <UiInput v-model="callback" class="w-full rounded-lg px-3 py-2" autocomplete="off" spellcheck="false" @keydown.enter.prevent="submit" />
+          <UiInput
+            v-model="callback"
+            :placeholder="localize(loginUi, 'callback_placeholder')"
+            class="w-full rounded-lg px-3 py-2"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.enter.prevent="submit"
+          />
         </label>
       </template>
       <div class="flex flex-wrap gap-3">
@@ -48,6 +53,7 @@ import { isAxiosError } from 'axios'
 import { useLocalized } from '@/composables/useLocalized'
 import { IconExternalLink } from '@/components/icons'
 import LoginPanel from '@/components/common/LoginPanel.vue'
+import LinkifiedText from '@/components/common/LinkifiedText.vue'
 import Modal from '@/components/common/Modal.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -61,11 +67,13 @@ const props = defineProps<{
   loginUi?: {
     account_field?: string
     required_field?: string
-    link_url?: string
+    hint?: string
+    callback_placeholder?: string
     locales?: Record<string, Record<string, string>>
   } | null
 }>()
 const { localize } = useLocalized()
+const hint = computed(() => localize(props.loginUi, 'hint'))
 const config = defineModel<Record<string, unknown>>({ required: true })
 const busy = defineModel<boolean>('busy', { required: true })
 const { t } = useI18n()
