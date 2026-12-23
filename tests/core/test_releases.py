@@ -1,10 +1,14 @@
 import asyncio
 import io
+import json
+import logging
 import shutil
 import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from core.utils import dist_checker
 from core.utils.update_transaction import (
@@ -286,3 +290,59 @@ def test_run_update_passes_max_update_source_bytes_to_download_asset(tmp_path: P
     ]
     assert routes._progress[task_id]["status"] == "failed"
     assert not (tmp_path / "updates" / "v2.0.0.zip").exists()
+
+
+def test_partial_rollback_retry_preserves_already_restored_files(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "first.py").write_text("old first", encoding="utf-8")
+    (root / "second.py").write_text("old second", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    for name, text in (("first.py", "new first"), ("second.py", "new second"), ("added.py", "new added")):
+        (stage / name).write_text(text, encoding="utf-8")
+
+    tx = UpdateTransaction(root, stage, ["first.py", "second.py", "added.py"])
+    tx.apply()
+    real_rename = Path.rename
+
+    def fail_first_restore(self: Path, target: Path):
+        if self.parent == tx.backup_dir and self.name == "first.py":
+            raise OSError("locked")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fail_first_restore)
+    assert len(tx.rollback()) == 1
+    assert (root / "second.py").read_text(encoding="utf-8") == "old second" and not (root / "added.py").exists()
+    states = {a["name"]: a["state"] for a in json.loads((root / JOURNAL_NAME).read_text(encoding="utf-8"))["actions"]}
+    assert states == {"first.py": "applied", "second.py": "rolled_back", "added.py": "rolled_back"}
+
+    monkeypatch.undo()
+    assert recover_interrupted_update(root) == []
+    assert (root / "first.py").read_text(encoding="utf-8") == "old first"
+    assert (root / "second.py").read_text(encoding="utf-8") == "old second"
+    assert not (root / "added.py").exists() and not (root / JOURNAL_NAME).exists() and not tx.backup_dir.exists()
+
+
+def test_recovery_preserves_restored_file_when_backup_missing_before_journal_save(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    target = root / "core_file.py"
+    target.write_text("old core", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    (stage / "core_file.py").write_text("new core", encoding="utf-8")
+    tx = UpdateTransaction(root, stage, ["core_file.py"])
+    tx.apply()
+    target.unlink()
+    (tx.backup_dir / "core_file.py").rename(target)
+    assert recover_interrupted_update(root) == []
+    assert target.read_text(encoding="utf-8") == "old core" and not (root / JOURNAL_NAME).exists()
+
+
+def test_apply_failure_logs_rollback_errors(tmp_path: Path, monkeypatch, caplog) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    tx = UpdateTransaction(root, Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root)), ["missing.py"])
+    monkeypatch.setattr(tx, "rollback", lambda: ["Update recovery could not restore 'x': locked"])
+    with caplog.at_level(logging.ERROR, logger="core.utils.update_transaction"), pytest.raises(ValueError, match="missing.py"):
+        tx.apply()
+    assert "Update recovery could not restore 'x': locked" in caplog.messages
