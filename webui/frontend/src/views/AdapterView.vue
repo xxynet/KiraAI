@@ -107,22 +107,40 @@
     <!-- Create/Edit Modal -->
     <Modal
       v-model="dialogVisible"
-      content-class="max-w-md"
+      :content-class="choosingPlatform ? 'max-w-3xl' : 'max-w-md'"
       :title="editMode ? $t('adapter.edit_title') : $t('adapter.add')"
     >
-      <div class="px-6 py-4 flex-1 overflow-y-auto">
+      <TypeCardPicker
+        v-if="choosingPlatform"
+        v-model="platformSearch"
+        :types="platformDetails"
+        :loading="loadingPlatforms"
+        :pending="pendingPlatform"
+        :placeholder="$t('adapter.search_platform')"
+        :empty-text="$t('adapter.no_matching_platforms')"
+        @select="onPlatformChange"
+      >
+        <template #fallback><IconTerminal class="w-6 h-6 text-theme-subtle" /></template>
+      </TypeCardPicker>
+      <div v-else class="px-6 py-4 flex-1 overflow-y-auto">
+        <button v-if="!editMode" type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-accent)]" :disabled="saving" @click="onPlatformChange('')">
+          <IconChevronDown class="w-4 h-4 rotate-90" />
+          {{ $t('adapter.change_platform') }}
+          <span class="font-semibold">{{ localize(selectedPlatformDetails, 'display_name', form.platform) }}</span>
+        </button>
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">
             {{ $t('adapter.modal_name_label') }}
           </label>
           <UiInput
             v-model="form.name"
+            @update:model-value="nameEdited = !!String($event).trim()"
             type="text"
             class="w-full rounded-lg px-3 py-2 transition-colors"
             :placeholder="$t('adapter.name')"
           />
         </div>
-        <div class="mb-4">
+        <div v-if="editMode" class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">
             {{ $t('adapter.modal_platform_label') }}
           </label>
@@ -130,8 +148,7 @@
             :model-value="form.platform"
             :options="platformOptions"
             :placeholder="$t('adapter.platform_placeholder') || 'Select adapter platform...'"
-            :disabled="editMode"
-            @update:model-value="onCreatePlatformChange"
+            disabled
           />
         </div>
         <div class="mb-4">
@@ -189,7 +206,7 @@
           <ConfigForm ref="configFormRef" v-model="form.config" :schema="adapterSchema" />
         </div>
       </div>
-      <template #footer>
+      <template v-if="!choosingPlatform" #footer>
         <UiButton variant="secondary" @click="dialogVisible = false">
           {{ $t('adapter.modal_cancel') }}
         </UiButton>
@@ -224,6 +241,7 @@ import {
 } from '@/api/adapter'
 import LoginPanel from '@/components/common/LoginPanel.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
+import TypeCardPicker from '@/components/common/TypeCardPicker.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
@@ -231,7 +249,7 @@ import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { IconPlus, IconTerminal } from '@/components/icons'
+import { IconChevronDown, IconPlus, IconTerminal } from '@/components/icons'
 import type { AdapterError, AdapterPlatform, AdapterResponse, QRCodeLoginStatus } from '@/types'
 
 const { t, te } = useI18n()
@@ -248,7 +266,10 @@ let disposed = false
 let adapterLoadId = 0
 
 const adapters = ref<AdapterResponse[]>([])
-const platforms = ref<string[]>([])
+const nameEdited = ref(false)
+const platformSearch = ref('')
+const pendingPlatform = ref('')
+const loadingPlatforms = ref(false)
 const platformDetails = ref<AdapterPlatform[]>([])
 const dialogVisible = ref(false)
 const editMode = ref(false)
@@ -277,6 +298,7 @@ const form = ref({
   config: {} as Record<string, any>,
 })
 
+const choosingPlatform = computed(() => !editMode.value && !form.value.platform)
 const selectedPlatformDetails = computed(() =>
   platformDetails.value.find(item => item.id === form.value.platform)
 )
@@ -295,17 +317,12 @@ const qrLoginStatusText = computed(() => {
   }
 })
 const platformOptions = computed(() =>
-  platforms.value.map(id => {
-    const platform = platformDetails.value.find(item => item.id === id)
-    return {
-      value: id,
-      label: platform
-        ? localize(platform, 'display_name', id)
-        : id,
-      icon: platform?.icon || null,
-      iconDark: platform?.icon_dark || null,
-    }
-  })
+  platformDetails.value.map(platform => ({
+    value: platform.id,
+    label: localize(platform, 'display_name', platform.id),
+    icon: platform.icon || null,
+    iconDark: platform.icon_dark || null,
+  }))
 )
 
 function adapterIcon(adapter: AdapterResponse): string | undefined {
@@ -413,16 +430,16 @@ async function loadAdapters(silent = false) {
 }
 
 async function loadPlatforms() {
+  if (loadingPlatforms.value || platformDetails.value.length) return
+  loadingPlatforms.value = true
   try {
-    const [idsRes, detailsRes] = await Promise.all([
-      getAdapterPlatforms(),
-      getAdapterPlatforms(true),
-    ])
-    platforms.value = Array.isArray(idsRes.data) ? idsRes.data : []
-    platformDetails.value = Array.isArray(detailsRes.data) ? detailsRes.data : []
+    const { data } = await getAdapterPlatforms(true)
+    platformDetails.value = Array.isArray(data) ? data : []
   } catch (e) {
     notify(t('adapter.platform_load_failed'), 'error')
     console.error('Failed to load platforms:', e)
+  } finally {
+    loadingPlatforms.value = false
   }
 }
 
@@ -444,7 +461,10 @@ function openCreateDialog() {
   schemaLoadError.value = false
   ++platformChangeId
   dialogVisible.value = true
-  if (platforms.value.length === 0) loadPlatforms()
+  nameEdited.value = false
+  platformSearch.value = ''
+  pendingPlatform.value = ''
+  void loadPlatforms()
 }
 
 async function openEditDialog(adapter: AdapterResponse) {
@@ -460,11 +480,9 @@ async function openEditDialog(adapter: AdapterResponse) {
   adapterSchema.value = null
   schemaLoadError.value = false
   ++platformChangeId
-  if (platforms.value.length === 0) {
-    await loadPlatforms()
-  }
   dialogVisible.value = true
-  onPlatformChange(adapter.platform, true)
+  void loadPlatforms()
+  void onPlatformChange(adapter.platform)
 }
 
 function deepClone<T>(obj: T): T {
@@ -475,34 +493,39 @@ function deepClone<T>(obj: T): T {
   }
 }
 
-function onCreatePlatformChange(platform: string) {
-  if (platform !== form.value.platform) {
-    const baseName = platform.replace(/:/g, '-')
-    form.value.platform = platform
-    form.value.name = platform ? getAvailableName(baseName, adapters.value.map(adapter => adapter.name)) : ''
-  }
-  void onPlatformChange(platform)
-}
-
-async function onPlatformChange(platform: string, preserveConfig = false) {
-  await disposeQRCodeLogin()
-  if (!platform) { ++platformChangeId; adapterSchema.value = null; schemaLoadError.value = false; return }
+async function onPlatformChange(platform: string) {
+  if (platform && pendingPlatform.value === platform) return
+  const requestId = ++platformChangeId
+  pendingPlatform.value = platform
+  void disposeQRCodeLogin()
   adapterSchema.value = null
   schemaLoadError.value = false
-  if (!preserveConfig) {
+  if (!platform) {
+    form.value.platform = ''
     form.value.config = {}
+    return
   }
-  const requestId = ++platformChangeId
+
   try {
-    const res = await getAdapterSchema(platform)
-    if (requestId === platformChangeId) {
-      adapterSchema.value = res.data
-      schemaLoadError.value = false
-    }
-  } catch {
-    if (requestId === platformChangeId) {
-      adapterSchema.value = null
+    const { data } = await getAdapterSchema(platform)
+    if (requestId !== platformChangeId || !dialogVisible.value || disposed) return
+    if (!data) {
       schemaLoadError.value = true
+      return
+    }
+    if (!editMode.value) {
+      form.value.platform = platform
+      if (!nameEdited.value) {
+        form.value.name = getAvailableName(platform.replace(/:/g, '-'), adapters.value.map(adapter => adapter.name))
+      }
+    }
+    adapterSchema.value = data
+  } catch {
+    if (requestId === platformChangeId) schemaLoadError.value = true
+  } finally {
+    if (requestId === platformChangeId) {
+      pendingPlatform.value = ''
+      if (schemaLoadError.value && dialogVisible.value && !disposed) notify(t('adapter.schema_load_failed'), 'error')
     }
   }
 }
@@ -589,7 +612,11 @@ async function onConfirmDelete() {
 }
 
 watch(dialogVisible, (visible) => {
-  if (!visible) void disposeQRCodeLogin()
+  if (!visible) {
+    ++platformChangeId
+    pendingPlatform.value = ''
+    void disposeQRCodeLogin()
+  }
 })
 
 async function refreshAdapters() {

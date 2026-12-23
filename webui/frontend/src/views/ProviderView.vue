@@ -189,25 +189,28 @@
     </div>
 
     <!-- Create Provider Dialog -->
-    <Modal v-model="createDialogVisible" content-class="max-w-md" :title="$t('provider.add')">
-      <div class="px-6 py-4 flex-1 overflow-y-auto">
+    <Modal v-model="createDialogVisible" :content-class="createForm.type ? 'max-w-md' : 'max-w-3xl'" :title="$t('provider.add')">
+      <TypeCardPicker
+        v-if="!createForm.type"
+        v-model="providerSearch"
+        :types="providerTypes"
+        :loading="loadingTypes"
+        :pending="createDialogVisible ? pendingCreateType : ''"
+        :placeholder="$t('provider.search_type')"
+        :empty-text="$t('provider.no_matching_types')"
+        @select="onCreateTypeChange"
+      >
+        <template #fallback><IconCpu class="w-6 h-6 text-theme-subtle" /></template>
+      </TypeCardPicker>
+      <div v-else class="px-6 py-4 flex-1 overflow-y-auto">
+        <button type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-accent)]" :disabled="creating || creatingLogin" @click="onCreateTypeChange('')">
+          <IconChevronDown class="w-4 h-4 rotate-90" />
+          {{ $t('provider.change_type') }}
+          <span class="font-semibold">{{ localize(selectedCreateType, 'display_name', createForm.type) }}</span>
+        </button>
         <div class="mb-4">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.name') }}</label>
           <UiInput :model-value="createForm.name" @update:modelValue="onCreateNameInput" type="text" class="w-full rounded-lg px-3 py-2" :placeholder="$t('provider.name_placeholder') || 'Enter provider name...'" />
-        </div>
-        <div class="mb-4">
-          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.type') }}</label>
-          <CustomSelect
-            :model-value="createForm.type"
-            :options="providerTypes.map(type => ({
-              value: type.id,
-              label: localize(type, 'display_name', type.id),
-              icon: type.icon || null,
-              iconDark: type.icon_dark || null,
-            }))"
-            :placeholder="$t('provider.select_type') || 'Select provider type...'"
-            @update:modelValue="onCreateTypeChange"
-          />
         </div>
         <div v-if="createSchema">
           <ProviderOAuthLogin
@@ -221,7 +224,7 @@
           <ConfigForm ref="createConfigFormRef" v-model="createForm.config" :schema="createSchema" />
         </div>
       </div>
-      <template #footer>
+      <template v-if="createForm.type" #footer>
         <UiButton variant="secondary" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
         <UiButton :disabled="creatingLogin || creating || !createSchema || loginRequired" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
       </template>
@@ -386,9 +389,9 @@ import {
 } from '@/api/provider'
 import ProviderOAuthLogin from '@/components/ProviderOAuthLogin.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
-import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
+import TypeCardPicker from '@/components/common/TypeCardPicker.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
@@ -451,6 +454,10 @@ let createTypeChangeId = 0
 const createDialogVisible = ref(false)
 const createForm = ref({ name: '', nameEdited: false, type: '', config: {} as Record<string, any> })
 const createSchema = ref<any>(null)
+const pendingCreateType = ref('')
+const providerSearch = ref('')
+const loadingTypes = ref(false)
+const selectedCreateType = computed(() => providerTypes.value.find(type => type.id === createForm.value.type))
 const loginRequired = computed(() => {
   const field = createSchema.value?.login_ui?.required_field
   return !!field && !createForm.value.config[field]
@@ -626,14 +633,17 @@ async function selectProvider(id: string) {
 }
 
 function openCreateDialog() {
+  pendingCreateType.value = ''
+  providerSearch.value = ''
   ++createTypeChangeId
   createForm.value = { name: '', nameEdited: false, type: '', config: {} }
   createSchema.value = null
   createDialogVisible.value = true
-  if (providerTypes.value.length === 0) {
+  if (!providerTypes.value.length && !loadingTypes.value) {
+    loadingTypes.value = true
     getProviderTypes(true).then(res => { providerTypes.value = res.data }).catch(() => {
       notify(t('provider.load_types_failed'), 'error')
-    })
+    }).finally(() => { loadingTypes.value = false })
   }
 }
 
@@ -643,28 +653,37 @@ function onCreateNameInput(value: string | number) {
 }
 
 async function onCreateTypeChange(type: string) {
-  const form = createForm.value
-  if (type !== form.type) {
-    form.type = type
-    if (!form.nameEdited) {
-      const providerType = providerTypes.value.find(item => item.id === type)
-      const baseName = localize(providerType, 'display_name', type).trim() || type
-      form.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
-    }
-  }
-  if (!type) { ++createTypeChangeId; createSchema.value = null; createForm.value.config = {}; return }
-  createSchema.value = null
-  createForm.value.config = {}
+  if (type && pendingCreateType.value === type) return
   const requestId = ++createTypeChangeId
-  try {
-    const res = await getProviderSchema(type)
-    if (requestId === createTypeChangeId) {
-      createSchema.value = res.data
+  pendingCreateType.value = type
+  if (type) {
+    try {
+      const { data } = await getProviderSchema(type)
+      if (requestId !== createTypeChangeId || !createDialogVisible.value) return
+      if (!data) {
+        notify(t('provider.schema_error'), 'error')
+        return
+      }
+      createSchema.value = data
+    } catch {
+      if (requestId === createTypeChangeId && createDialogVisible.value) {
+        notify(t('provider.schema_error'), 'error')
+      }
+      return
+    } finally {
+      if (requestId === createTypeChangeId) pendingCreateType.value = ''
     }
-  } catch {
-    if (requestId === createTypeChangeId) {
-      createSchema.value = null
-    }
+  } else {
+    createSchema.value = null
+  }
+
+  const form = createForm.value
+  form.type = type
+  form.config = {}
+  if (!form.nameEdited) {
+    const providerType = providerTypes.value.find(item => item.id === type)
+    const baseName = localize(providerType, 'display_name', type).trim() || type
+    form.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
   }
 }
 
