@@ -57,6 +57,21 @@ async def test_delivery_resolution_preserves_objects_and_does_not_persist_new_ta
 
 
 @pytest.mark.anyio
+async def test_session_objects_and_sids_share_storage(session_db):
+    manager = manager_for(session_db)
+    session = Session.from_sid("adapter:dm:peer:123")
+    stored = await manager.get_session(session, ensure_session=True)
+    await manager.update_session(stored, title="updated")
+    await manager.update_memory(session, [{"role": "user", "content": "hello"}])
+    assert (await manager.get_session(session.sid)).session_title == "updated"
+    assert (await manager.get_session(stored)).content[0][0]["content"] == "hello"
+    assert await manager.get_session_message_counts(session) == {session.sid: 1}
+    await manager.delete_session(stored)
+    assert await manager.get_session(session.sid) is None
+    await wait_for_event_tasks(manager)
+
+
+@pytest.mark.anyio
 async def test_restart_and_delete_keep_database_authoritative(session_db):
     manager = manager_for(session_db)
     await manager.update_session(

@@ -28,13 +28,17 @@ class WebChatIMCapability(IMCapability):
                     message_id=message_id,
                     self_id="webchat",
                     timestamp=timestamp,
-                    bot=User("webchat", profile["peer_nickname"]),
+                    bot=self.bot,
                     sender=User("admin", profile["nickname"]),
                     chain=chain,
                     is_mentioned=True,
                 ),
             )
         )
+
+    @property
+    def bot(self) -> User | None:
+        return User("webchat", self.adapter.peer_nickname)
 
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements)

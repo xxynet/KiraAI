@@ -813,6 +813,7 @@ async def test_client_initialization_failure_can_retry(manager, monkeypatch):
         ("volcengine", "VolcengineVideoClient", ModelType.VIDEO),
         ("modelscope", "ModelScopeEmbeddingClient", ModelType.EMBEDDING),
         ("aliyun_bailian", "BailianRerankClient", ModelType.RERANK),
+        ("aliyun_bailian", "BailianCosyVoiceTTSClient", ModelType.TTS),
         ("typesafe", "TypeSafeDecisionClient", ModelType.DECISION),
     ],
 )
@@ -834,7 +835,7 @@ async def test_concrete_client_releases_transport(manager, monkeypatch, module, 
     assert client.client is transport
     await manager.terminate()
     assert client.client is None
-    if module == "gptsovits":
+    if name in {"GptSovitsTTSClient", "BailianCosyVoiceTTSClient"}:
         assert transport.closed
     else:
         closed = transport.is_closed

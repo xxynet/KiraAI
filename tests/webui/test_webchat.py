@@ -401,6 +401,29 @@ async def test_media_has_independent_copy_and_cannot_read_arbitrary_paths(store,
         assert (await client.get("/api/webchat/messages/unknown/media?element_path=0")).status_code == 404
 
 @pytest.mark.anyio
+async def test_proactive_delivery_snapshots_loaded_and_updated_profile(store):
+    from core.chat.message_elements import Text
+    from core.chat.message_utils import MessageChain
+    from core.workflow.src.im.message_delivery import MessageDeliveryService
+
+    await store.set_setting("profile", PROFILE)
+    adapter = make_adapter(store)
+    service = WebChatService(adapter, Sessions())
+    await service.initialize()
+    history = AsyncMock()
+    delivery = MessageDeliveryService(
+        Mock(), SimpleNamespace(get_adapter=lambda _: adapter), None, history,
+    )
+    chain = MessageChain([Text("hello")])
+    assert (await delivery.send_message_chain(adapter.SID, chain)).ok
+    await service.save_profile({**PROFILE, "peer_nickname": "Renamed"})
+    assert (await delivery.send_message_chain(adapter.SID, chain)).ok
+    calls = history.record_outgoing.await_args_list
+    assert [call.kwargs["sender_name"] for call in calls] == ["Kira", "Renamed"]
+    assert all(call.kwargs["self_id"] == "webchat" for call in calls)
+
+
+@pytest.mark.anyio
 async def test_service_publishes_once_without_reply_lock_or_model_gate(store):
     adapter = make_adapter(store)
     service = WebChatService(adapter, Sessions())

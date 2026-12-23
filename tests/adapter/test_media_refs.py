@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from core.chat.message_elements import Image
+from core.chat.message_utils import MessageChain
 from core.utils import media_refs
 from core.workflow.src.im.message_formatter import MessageFormatter
 from core.workflow.src.im.workflow import DefaultIMWorkflow
@@ -99,10 +100,10 @@ async def test_session_media_store_leaves_no_temporary_file(tmp_path, monkeypatc
 
 @pytest.mark.asyncio
 async def test_native_mode_keeps_each_image_and_its_path(tmp_path, monkeypatch):
-    from core.chat.message_utils import MessageChain
     from core.workflow.src.im.native_content import MessageMediaService
 
     monkeypatch.setattr("core.utils.path_utils._data_dir", tmp_path)
+
     class NativeConfig:
         @staticmethod
         def get_config(key, default=None):
@@ -137,7 +138,7 @@ async def test_native_mode_keeps_attachment_marker_on_path_failure():
     image = Image(PNG_DATA_URL)
     image.to_path = AsyncMock(side_effect=OSError("unavailable"))
     result = await MessageFormatter(Mock()).format_to_text(
-        [image], capabilities={"image_recognition": {"mode": "native"}}
+        MessageChain([image]), capabilities={"image_recognition": {"mode": "native"}}
     )
     assert result == "[Image attached]"
 
@@ -179,7 +180,7 @@ async def test_stopped_batch_does_not_persist_native_media(monkeypatch):
         session=SimpleNamespace(sid="adapter:dm:user"),
         messages=[
             SimpleNamespace(
-                chain=[Image(PNG_DATA_URL)],
+                chain=MessageChain([Image(PNG_DATA_URL)]),
                 message_str=None,
             )
         ],
@@ -568,7 +569,6 @@ async def test_image_validation_runs_off_event_loop_for_store_and_resolve(tmp_pa
 @pytest.mark.asyncio
 async def test_native_content_skips_empty_quoted_image_and_keeps_valid_image(tmp_path, monkeypatch):
     from core.chat.message_elements import Reply
-    from core.chat.message_utils import MessageChain
     from core.workflow.src.im.native_content import MessageMediaService
 
     monkeypatch.setattr(media_refs, "get_data_path", lambda: tmp_path)

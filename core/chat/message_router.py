@@ -3,10 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .message_utils import KiraIMSentResult, MessageChain
-from .session import Session, User
+from .session import Session
 
 if TYPE_CHECKING:
-    from core.agent.message import OpenAIMessage
     from core.chat.session_manager import SessionManager
 
 
@@ -21,9 +20,6 @@ class MessageRoute(Protocol):
         self,
         session: Session,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult: ...
 
 
@@ -79,8 +75,10 @@ class MessageRouter:
             event,
         )
 
-    async def receive_message(self, session: Session, message: object) -> None:
+    async def receive_message(self, session: Session | str, message: object) -> None:
         """Hand an incoming message to the handler selected for its session."""
+        if isinstance(session, str):
+            session = await self.session_manager.resolve_session(session)
         await self._resolve(session).receive_message(
             session,
             message,
@@ -88,16 +86,10 @@ class MessageRouter:
 
     async def send_message_chain(
         self,
-        session: Session,
+        session: Session | str,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult:
         """Return the target handler's delivery receipt without joining its work."""
-        return await self._resolve(session).send_message_chain(
-            session,
-            chain,
-            memory_message=memory_message,
-            bot=bot,
-        )
+        if isinstance(session, str):
+            session = await self.session_manager.resolve_session(session)
+        return await self._resolve(session).send_message_chain(session, chain)

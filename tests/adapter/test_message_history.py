@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import copy
 import json
@@ -78,6 +79,7 @@ def incoming(identity="in-1", bot="bot"):
 
 def processor(history, result=None, error=None, persona_mgr=None):
     target = SimpleNamespace(
+        bot=None,
         send_direct_message=AsyncMock(return_value=result, side_effect=error),
         send_group_message=AsyncMock(return_value=result, side_effect=error),
     )
@@ -161,10 +163,11 @@ async def test_new_outgoing_messages_snapshot_account_nickname(history, chat_typ
     sid = f"adapter:{chat_type}:user"
     instance, target = processor(history, KiraIMSentResult("sent-id"))
     bot = User("bot", "Kira")
-    first = await instance.message_delivery.send_message_chain(sid, MessageChain([Text("first")]), bot=bot)
+    target.bot = bot
+    first = await instance.message_delivery.send_message_chain(sid, MessageChain([Text("first")]))
     first_id = first.history_id
     bot.nickname = "Renamed Kira"
-    second = await instance.message_delivery.send_message_chain(sid, MessageChain([Text("second")]), bot=bot)
+    second = await instance.message_delivery.send_message_chain(sid, MessageChain([Text("second")]))
     assert (await history.get_message(first_id)).sender_name == "Kira"
     assert (await history.get_message(second.history_id)).sender_name == "Renamed Kira"
     sender = target.send_direct_message if chat_type == "dm" else target.send_group_message
@@ -177,7 +180,8 @@ async def test_new_outgoing_messages_snapshot_account_nickname(history, chat_typ
 @pytest.mark.parametrize("name", [None, "", "  ", 123])
 async def test_missing_or_invalid_bot_nickname_preserves_send_and_history(history, name):
     instance, target = processor(history, KiraIMSentResult("sent-id"))
-    result = await instance.send_message_chain(SID, MessageChain([Text("out")]), bot=User("bot", name))
+    target.bot = User("bot", name)
+    result = await instance.send_message_chain(SID, MessageChain([Text("out")]))
     record = (await history.get_message(result.history_id)).to_dict()
     assert result.ok and record["status"] == "sent"
     assert record["sender_name"] is None
@@ -204,6 +208,7 @@ async def test_outgoing_success_failure_exception_and_proactive(history):
     rows = (await history.list_messages(SID)).to_dict()["messages"]
     uncertain = next(row for row in rows if row["status"] == "unknown")
     assert uncertain["error_type"] == "TimeoutError"
+    assert uncertain["llm_message_id"] is None
     assert "private endpoint" not in json.dumps(rows)
 
 
@@ -218,8 +223,8 @@ async def test_many_messages_link_to_exact_user_and_assistant_and_survive_prunin
     instance, _ = processor(history, KiraIMSentResult("out-id"))
     emitted = []
     for memory in (first, first, second):
-        result = await instance.send_message_chain(SID, MessageChain([Text(memory.content)]),
-                                                    memory_message=memory)
+        result = await instance.send_message_chain(SID, MessageChain([Text(memory.content)]))
+        await history.link_outgoing(SID, memory.to_memory_dict()["_extra"]["llm_message_id"], result.history_id)
         emitted.append(result.history_id)
     await history.session_manager.update_memory(SID, [user, first, second])
     linked_inputs = (await history.get_messages_by_llm_message_id(SID, user.extra["llm_message_id"])).to_dict()["messages"]
@@ -321,7 +326,10 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
     from core.provider.llm_model import LLMResponse
 
     monkeypatch.setattr("core.plugin.handlers.event_handler_reg.get_handlers", lambda *a, **kw: [])
-    instance, target = processor(history, KiraIMSentResult("platform-id"))
+    instance, target = processor(history)
+    target.send_direct_message.side_effect = [
+        KiraIMSentResult("platform-1"), KiraIMSentResult(ok=False), KiraIMSentResult("platform-3")
+    ]
     first = LLMResponse('<msg><text>one</text></msg><msg><text>two</text></msg>', tool_calls=[
         {"id": "call-1", "type": "function", "function": {"name": "check", "arguments": "{}"}}
     ])
@@ -332,8 +340,8 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
     async def execute_tools(self, response, tool_set, *, config=None, **kwargs):
         response.tool_results = [{"role": "tool", "tool_call_id": "call-1", "content": "result"}]
 
-    async def parse(text, tag_set):
-        return [MessageChain([Text(value)]) for value in (["one", "two"] if "one" in text else ["three"])]
+    text_tag = SimpleNamespace(name="text", parent="msg", description="text", handle=AsyncMock(side_effect=Text))
+    monkeypatch.setattr("core.tag.tag_registry.get_all", lambda: [text_tag])
 
     instance.im_workflow.ctx.session_manager = history.session_manager
     instance.im_workflow.ctx.config = SimpleNamespace(get_config=lambda key, default=None: {"bot_config.agent.max_tool_loop": 2, "bot_config.bot.min_message_delay": 0, "bot_config.bot.max_message_delay": 0}.get(key, default))
@@ -346,7 +354,6 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
     instance.im_workflow.ctx.db = SimpleNamespace(add_telemetry_llm_usage=AsyncMock())
     instance.message_delivery.session_locks = {}
     instance.message_delivery.kira_config = instance.im_workflow.ctx.config
-    instance.message_delivery.parse_xml = parse
     event = KiraMessageBatchEvent(
         supported_elements=["text"], timestamp=1,
         adapter=AdapterInfo(True, "test", "adapter", "test"),
@@ -360,6 +367,8 @@ async def test_full_batch_and_tool_loop_link_each_assistant_separately(history, 
         assert set(message["_extra"]) == {"llm_message_id"}
         records = (await history.get_messages_by_llm_message_id(SID, message["_extra"]["llm_message_id"])).messages
         assert len(records) == count
+        if message is memory[1]:
+            assert sorted(record.status for record in records) == ["failed", "sent"]
         for record in records:
             assert (await history.get_linked_memory(record)) == message
     persisted = await history.db.list_chat_sessions()
@@ -562,6 +571,33 @@ async def test_database_links_survive_memory_edits_without_reverse_links(history
 
 
 @pytest.mark.anyio
+async def test_outgoing_link_update_is_scoped_to_session_and_direction(history):
+    from core.chat.session import Session
+
+    session = Session.from_sid(SID)
+    source = await history.record_incoming(incoming(), SID, "test")
+    record = await history.record_outgoing(SID, MessageChain([Text("out")]), platform="test", self_id="bot")
+    await history.link_outgoing(SID, "wrong-direction", source)
+    await history.link_outgoing("other:dm:user", "wrong-session", record)
+    assert (await history.get_message(source)).llm_message_id is None
+    assert (await history.get_message(record)).llm_message_id is None
+    await history.link_outgoing(session, "assistant", record)
+    linked = await history.get_messages_by_llm_message_id(session, "assistant")
+    assert [item.id for item in linked.messages] == [record]
+
+
+@pytest.mark.anyio
+async def test_cancelled_delivery_keeps_unlinked_unknown_record(history):
+    instance, target = processor(history, error=asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        await instance.send_message_chain(SID, MessageChain([Text("interrupted")]))
+    target.send_direct_message.assert_awaited_once()
+    record, = (await history.list_messages(SID)).messages
+    assert record.status == "unknown"
+    assert record.llm_message_id is None
+
+
+@pytest.mark.anyio
 async def test_incoming_link_update_is_scoped_to_session_and_direction(history):
     source = await history.record_incoming(incoming(), SID, "test")
     other = await history.record_incoming(incoming(), "other:dm:user", "test")
@@ -606,10 +642,11 @@ async def test_forward_placeholder_does_not_archive_contents(history, tmp_path, 
     assert len(forward.chains[0]) == 3
 
 @pytest.mark.anyio
-async def test_outgoing_history_uses_explicit_bot_identity(history):
-    instance, _ = processor(history, KiraIMSentResult("sent-id"))
+async def test_outgoing_history_uses_capability_bot_identity(history):
+    instance, target = processor(history, KiraIMSentResult("sent-id"))
+    target.bot = User("event-bot", "Event Kira")
     result = await instance.message_delivery.send_message_chain(
-        SID, MessageChain([Text("out")]), bot=User("event-bot", "Event Kira"),
+        SID, MessageChain([Text("out")]),
     )
     record = (await history.get_message(result.history_id)).to_dict()
     assert record["sender_name"] == "Event Kira"
@@ -624,10 +661,11 @@ async def test_missing_bot_nickname_snapshots_active_persona_name(history, bot):
     await history.db.add_persona("first", "First Persona", "first", is_active=True)
     await history.db.add_persona("second", "Second Persona", "second")
     instance, target = processor(history, KiraIMSentResult("sent-id"), persona_mgr=personas)
-    first = await instance.send_message_chain(SID, MessageChain([Text("first")]), bot=bot)
+    target.bot = bot
+    first = await instance.send_message_chain(SID, MessageChain([Text("first")]))
     first_id = first.history_id
     assert await personas.set_active_persona("second")
-    second = await instance.send_message_chain(SID, MessageChain([Text("second")]), bot=bot)
+    second = await instance.send_message_chain(SID, MessageChain([Text("second")]))
     first_record = (await history.get_message(first_id)).to_dict()
     second_record = (await history.get_message(second.history_id)).to_dict()
     assert first_record["sender_name"] == "First Persona"
@@ -641,8 +679,9 @@ async def test_missing_bot_nickname_snapshots_active_persona_name(history, bot):
 @pytest.mark.anyio
 async def test_platform_nickname_skips_persona_lookup(history):
     personas = SimpleNamespace(get_persona=AsyncMock(side_effect=AssertionError("No fallback needed")))
-    instance, _ = processor(history, KiraIMSentResult("sent-id"), persona_mgr=personas)
-    result = await instance.send_message_chain(SID, MessageChain([Text("out")]), bot=User("bot", "Platform Kira"))
+    instance, target = processor(history, KiraIMSentResult("sent-id"), persona_mgr=personas)
+    target.bot = User("bot", "Platform Kira")
+    result = await instance.send_message_chain(SID, MessageChain([Text("out")]))
     assert (await history.get_message(result.history_id)).sender_name == "Platform Kira"
     personas.get_persona.assert_not_awaited()
 
@@ -653,7 +692,8 @@ async def test_platform_nickname_skips_persona_lookup(history):
 async def test_missing_persona_name_preserves_default_label(history, persona):
     personas = SimpleNamespace(get_persona=AsyncMock(return_value=persona))
     instance, target = processor(history, KiraIMSentResult("sent-id"), persona_mgr=personas)
-    result = await instance.send_message_chain(SID, MessageChain([Text("out")]), bot=User("bot"))
+    target.bot = User("bot")
+    result = await instance.send_message_chain(SID, MessageChain([Text("out")]))
     record = (await history.get_message(result.history_id)).to_dict()
     assert result.ok and record["status"] == "sent"
     assert record["sender_id"] == "bot"
@@ -665,7 +705,8 @@ async def test_missing_persona_name_preserves_default_label(history, persona):
 async def test_persona_lookup_failure_preserves_history_and_send(history):
     personas = SimpleNamespace(get_persona=AsyncMock(side_effect=RuntimeError("Lookup failed")))
     instance, target = processor(history, KiraIMSentResult("sent-id"), persona_mgr=personas)
-    result = await instance.send_message_chain(SID, MessageChain([Text("out")]), bot=User("bot"))
+    target.bot = User("bot")
+    result = await instance.send_message_chain(SID, MessageChain([Text("out")]))
     record = (await history.get_message(result.history_id)).to_dict()
     assert result.ok and record["status"] == "sent"
     assert record["sender_name"] is None

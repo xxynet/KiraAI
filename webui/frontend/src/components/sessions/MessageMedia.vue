@@ -1,8 +1,10 @@
 <template>
-  <div :class="element.type === 'file' ? 'w-72 max-w-full rounded-2xl bg-[var(--color-chat-surface)] p-4' : ['chat-media rounded-lg border p-3 space-y-2', { 'w-48 max-w-full': element.type === 'sticker' }]">
+  <div :data-chat-media="compact ? element.type : undefined" :class="frameless ? 'w-fit max-w-full space-y-2' : compact ? 'chat-media w-fit max-w-full rounded-xl border px-3 py-2 space-y-2' : element.type === 'file' ? 'w-72 max-w-full rounded-2xl bg-[var(--color-chat-surface)] p-4' : ['chat-media rounded-lg border p-3 space-y-2', { 'w-48 max-w-full': element.type === 'sticker' }]">
+    <ChatFile v-if="compact && element.type === 'file'" :name="element.name || $t('sessions.history.file')" :size="fileSize != null ? formatFileSize(fileSize) : ''" :url="url" :download-name="downloadName" :aria-busy="loading" />
+    <ChatVoice v-else-if="compact && url && voice" :key="url" :url="url" :blob="voice" @error="failed = true" />
     <component
       :is="url ? 'a' : 'div'"
-      v-if="element.type === 'file'"
+      v-else-if="element.type === 'file'"
       :href="url || undefined"
       :download="url ? downloadName : undefined"
       :title="url ? $t('sessions.history.download') : undefined"
@@ -20,7 +22,7 @@
         <path d="M23 21v16m-6-6 6 6 6-6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </component>
-    <div v-else class="flex items-center justify-between gap-3" :class="{ 'min-h-6': element.type === 'sticker' }">
+    <div v-else-if="!compact" class="flex items-center justify-between gap-3" :class="{ 'min-h-6': element.type === 'sticker' }">
       <p class="min-w-0 break-all text-xs text-theme-subtle">{{ $t(`sessions.history.${element.type}`) }}<span v-if="element.name"> · {{ element.name }}</span><span v-if="element.size != null"> · {{ Math.ceil(element.size / 1024) }} KB</span></p>
       <a
         v-if="(url || element.type === 'sticker') && ['image', 'sticker', 'record'].includes(element.type)"
@@ -34,17 +36,18 @@
         <IconDownload aria-hidden="true" class="h-4 w-4" />
       </a>
     </div>
+    <a v-if="compact && element.type !== 'file' && url" hidden :href="url" :download="downloadName" />
     <p v-if="element.type !== 'sticker' && element.caption" class="whitespace-pre-wrap">{{ element.caption }}</p>
     <p v-if="element.type !== 'sticker' && element.description" class="whitespace-pre-wrap">{{ element.description }}</p>
     <p v-if="element.transcript" class="whitespace-pre-wrap">{{ element.transcript }}</p>
-    <div v-if="element.type === 'sticker'" class="flex h-40 items-center justify-center" :aria-busy="loading">
+    <div v-if="element.type === 'sticker'" class="flex items-center justify-center" :class="frameless ? 'max-w-40' : 'h-40'" :aria-busy="loading">
       <p v-if="element.file_type !== 'archive'" class="text-xs text-theme-subtle">{{ $t('sessions.history.media_unavailable') }}</p>
       <div v-else-if="failed" class="space-y-2">
         <button type="button" class="chat-media-link" @click="loadMedia">{{ $t('sessions.history.retry') }}</button>
         <p role="alert" class="text-xs text-status-danger">{{ $t('sessions.history.media_failed') }}</p>
       </div>
       <p v-else-if="loading" role="status" class="text-xs text-theme-subtle">{{ $t('sessions.history.loading') }}</p>
-      <img v-else-if="url" :src="url" :alt="$t('sessions.history.sticker')" class="max-h-full max-w-full rounded object-contain" @error="failed = true" />
+      <img v-else-if="url" :src="url" :alt="$t('sessions.history.sticker')" class="max-w-full rounded object-contain" :class="frameless ? 'max-h-40' : 'max-h-full'" @error="failed = true" />
     </div>
     <p v-else-if="element.file_type !== 'archive'" class="text-xs text-theme-subtle">{{ $t('sessions.history.media_unavailable') }}</p>
     <template v-else>
@@ -55,7 +58,7 @@
       <p v-if="failed" role="alert" class="text-xs text-status-danger">{{ $t('sessions.history.media_failed') }}</p>
       <template v-if="url">
         <img v-if="element.type === 'image'" :src="url" :alt="element.caption || element.description || element.name || $t('sessions.history.image')" class="max-h-80 max-w-full rounded object-contain" @error="failed = true" />
-        <audio v-else-if="element.type === 'record'" :src="url" controls preload="metadata" class="max-w-full" @error="failed = true" />
+        <audio v-else-if="!compact && element.type === 'record'" :src="url" controls preload="metadata" class="max-w-full" @error="failed = true" />
         <video v-else-if="element.type === 'video'" :src="url" controls preload="metadata" class="max-h-80 max-w-full rounded" @error="failed = true" />
         <a v-if="element.type === 'video'" :href="url" :download="downloadName" class="inline-block chat-media-link">{{ $t('sessions.history.download') }}</a>
       </template>
@@ -64,12 +67,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import ChatFile from '../webchat/ChatFile.vue'
+import ChatVoice from '../webchat/ChatVoice.vue'
+import { computed, shallowRef, ref, onMounted, onBeforeUnmount } from 'vue'
 import { getMessageMedia } from '@/api/session'
 import { IconDownload } from '@/components/icons'
 import type { MessageElement } from '@/types'
 
 const props = defineProps<{ element: MessageElement; messageId: string; elementPath: string; mediaScope?: 'sessions' | 'webchat' | `webchat/agents/${string}` }>()
+const compact = computed(() => props.mediaScope?.startsWith('webchat') && ['record', 'file', 'image', 'sticker'].includes(props.element.type))
+const frameless = computed(() => compact.value && ['image', 'sticker'].includes(props.element.type))
+const voice = shallowRef<Blob>()
 const url = ref('')
 const fileSize = ref(props.element.size)
 const downloadName = ref(props.element.name || props.element.type)
@@ -125,6 +133,7 @@ async function loadMedia() {
     const response = await getMessageMedia(props.messageId, props.elementPath, controller.signal, props.mediaScope)
     const name = await getDownloadName(response.data)
     if (!controller.signal.aborted) {
+      if (compact.value && props.element.type === 'record') voice.value = response.data
       downloadName.value = name
       url.value = URL.createObjectURL(response.data)
       fileSize.value = props.element.size ?? response.data.size

@@ -1,13 +1,11 @@
 import asyncio
-import base64
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
 
 import aiohttp
 
 from core.chat.message_elements import Record
 from core.logging_manager import get_logger
-from core.provider import ModelInfo, TTSModelClient
+from core.provider import ModelInfo, StreamingTTSModelClient
 
 logger = get_logger("provider", "purple")
 
@@ -16,7 +14,7 @@ class _UnexpectedTTSStatus(RuntimeError):
     pass
 
 
-class GptSovitsTTSClient(TTSModelClient):
+class GptSovitsTTSClient(StreamingTTSModelClient):
     """Synthesize WAV audio through the GPT-SoVITS API."""
 
     def __init__(self, model: ModelInfo) -> None:
@@ -47,22 +45,16 @@ class GptSovitsTTSClient(TTSModelClient):
 
         Raise ValueError if a successful response contains no audio.
         """
-        audio_bytes = bytearray()
         try:
-            async with aclosing(self.text_to_speech_stream(text, **kwargs)) as chunks:
-                async for chunk in chunks:
-                    audio_bytes.extend(chunk)
+            return await self._audio_record(self._request_audio(text, streaming=False))
         except (_UnexpectedTTSStatus, asyncio.TimeoutError, aiohttp.ClientError):
             return None
 
-        if not audio_bytes:
-            raise ValueError("Speech synthesis returned no audio")
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        return self._request_audio(text, streaming=True)
 
-        b64_str = base64.b64encode(audio_bytes).decode("utf-8")
-        return Record(record=b64_str)
-
-    async def text_to_speech_stream(
-        self, text: str, **kwargs
+    async def _request_audio(
+        self, text: str, *, streaming: bool
     ) -> AsyncGenerator[bytes, None]:
         """Yield raw WAV fragments as they arrive, propagating request failures."""
         mp = self.model.provider_config
@@ -75,7 +67,7 @@ class GptSovitsTTSClient(TTSModelClient):
             "text": text,
             "text_lang": mc.get("text_language", "auto"),
             "media_type": "wav",
-            "streaming_mode": True,
+            "streaming_mode": streaming,
         }
 
         # Model settings take precedence over shared reference audio and text.

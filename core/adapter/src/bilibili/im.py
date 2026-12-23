@@ -45,6 +45,11 @@ class BiliBiliIMCapability(IMCapability["BiliBiliAdapter"]):
             emojis=load_emoji_mapping(Path(__file__).with_name("emoji.json")),
         )
 
+    @property
+    def bot(self) -> User | None:
+        uid = self.adapter.bot_uid
+        return User(uid, self.adapter._self_name) if uid else None
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(
             self._supported_elements, emojis=self._metadata.emojis
@@ -186,7 +191,7 @@ class BiliBiliIMCapability(IMCapability["BiliBiliAdapter"]):
                     is_mentioned=True,
                     message_id=str(event.msg_key),
                     self_id=self.adapter.bot_uid,
-                    bot=User(self.adapter.bot_uid, self.adapter._self_name),
+                    bot=self.bot,
                     chain=message_chain,
                 ),
                 timestamp=ts,

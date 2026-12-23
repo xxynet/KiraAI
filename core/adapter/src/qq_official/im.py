@@ -72,6 +72,12 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
         "emoji",
     ]
 
+    @property
+    def bot(self) -> User | None:
+        robot = getattr(self.adapter.client, "robot", None)
+        uid = getattr(robot, "id", None) or self.adapter.app_id
+        return User(str(uid), getattr(robot, "name", None)) if uid else None
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements, emojis={})
 
@@ -267,7 +273,7 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 or self._parser.is_mentioned(message, self_ids),
                 message_id=display_id or message_id,
                 self_id=robot_id or self.adapter.app_id,
-                bot=User(robot_id or self.adapter.app_id, getattr(robot, "name", None)),
+                bot=self.bot,
                 chain=self._message_chain(message, is_group, target_id),
             ),
             timestamp=int(time.time()),

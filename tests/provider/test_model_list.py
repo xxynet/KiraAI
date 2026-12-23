@@ -76,6 +76,34 @@ async def test_bailian_merges_native_models_only_after_success(get, model_catalo
     assert any(model.model_type is ModelType.STT for model in models)
 
 
+async def test_bailian_native_tts_catalog_respects_provider_region(get, model_catalog):
+    get.return_value = httpx.Response(
+        200,
+        request=httpx.Request("GET", "https://example.org/models"),
+        json={
+            "models": [
+                "cosyvoice-future",
+                "cosyvoice-v2",
+                {"id": "cosyvoice-v3.5-plus", "name": "Beijing only"},
+                {"id": "cosyvoice-v3-plus", "name": "Remote"},
+            ]
+        },
+    )
+    provider = BailianProvider("p", "Test", {"api_key": "key", "region": "Singapore"})
+    models = await provider.get_model_list(ModelType.TTS)
+    assert {m.id for m in models if m.model_type is ModelType.TTS} == {
+        "cosyvoice-future",
+        "cosyvoice-v3-plus",
+        "cosyvoice-v3-flash",
+    }
+    assert next(m.name for m in models if m.id == "cosyvoice-v3-plus") == "Remote"
+    provider.provider_config["region"] = "beijing"
+    models = await provider.get_model_list(ModelType.TTS)
+    assert {"cosyvoice-v2", "cosyvoice-v3.5-plus", "cosyvoice-v3.5-flash"} <= {
+        m.id for m in models
+    }
+
+
 @pytest.mark.parametrize("provider_cls", [ModelScopeProvider, BailianProvider])
 async def test_remote_context_limits(get, model_catalog, provider_cls):
     get.return_value = httpx.Response(

@@ -23,7 +23,7 @@ from core.plugin.handlers import EventType, event_handler_reg
 from core.plugin.plugin_context import PluginContext
 from core.prompt_manager import Prompt
 from core.provider import LLMResponse
-from core.tag import RootTagAction
+from core.tag import RootTagAction, tag_registry
 from core.workflow.src.im.workflow import DefaultIMWorkflow
 from tests.im_workflow_helpers import make_message_router, make_workflow_context
 from tests.image_samples import PNG_DATA_URL
@@ -72,9 +72,12 @@ def processor(monkeypatch):
         message_history=SimpleNamespace(
             record_incoming_safely=AsyncMock(side_effect=lambda msg, *_: msg.message_id),
             link_incoming_messages=AsyncMock(),
+            link_outgoing=AsyncMock(),
         ),
     )
-    services.message_delivery.parse_xml = AsyncMock(return_value=[MessageChain([Text("reply")])])
+    text_tag = SimpleNamespace(name="text", parent="msg", description="text", handle=AsyncMock(side_effect=Text))
+    monkeypatch.setattr(tag_registry, "get_all", lambda: [text_tag])
+    services.output_parser = Mock(wraps=services.output_parser)
     services.message_delivery.send_message_chain = AsyncMock(return_value=KiraIMSentResult("sent-id"))
     services.message_media.build_native_content = AsyncMock(return_value=[])
     services.session_manager.resolve_session = SessionManager.resolve_session.__get__(services.session_manager)
@@ -88,6 +91,13 @@ def processor(monkeypatch):
         ),
     )
     return instance, model
+
+
+def _stub_output(instance):
+    parsed = Mock(prepare=AsyncMock())
+    instance.im_workflow.ctx.output_parser.parse.return_value = parsed
+    parsed.serialize.return_value = "<msg/>"
+    return parsed
 
 
 @pytest.fixture
@@ -474,7 +484,6 @@ async def test_receive_keeps_original_buffer_sid_when_plugin_changes_session(pro
 async def test_batch_runs_with_injected_services_without_processor(processor):
     from dataclasses import replace
 
-    from core.workflow.src.im.message_delivery import MessageDeliveryService
     from core.workflow.src.im.workflow import DefaultIMWorkflow
 
     instance, model = processor
@@ -486,11 +495,9 @@ async def test_batch_runs_with_injected_services_without_processor(processor):
     )
     delivery = SimpleNamespace(
         get_session_lock=lambda sid: asyncio.Lock(),
-        parse_xml=AsyncMock(return_value=[MessageChain([Text("reply")])]),
         send_message_chain=AsyncMock(return_value=KiraIMSentResult("injected-id")),
         min_message_delay=0,
         max_message_delay=0,
-        add_message_ids=MessageDeliveryService.add_message_ids,
     )
     services = replace(
         original, message_formatter=formatter, message_media=media, message_delivery=delivery,
@@ -511,7 +518,7 @@ async def test_batch_runs_with_injected_services_without_processor(processor):
 
     model.chat.assert_awaited_once()
     media.build_native_content.assert_awaited_once()
-    delivery.parse_xml.assert_awaited_once()
+    services.output_parser.parse.assert_called_once()
     delivery.send_message_chain.assert_awaited_once()
     services.db.add_telemetry_llm_usage.assert_awaited_once()
     services.message_history.link_incoming_messages.assert_awaited_once()
@@ -553,8 +560,8 @@ async def test_automatic_im_reply_uses_the_session_route_and_keeps_result_hooks(
     assert target is session
     assert target.content[0][0]["content"] == "previous instruction"
     assert chain[0].text == "reply"
-    assert route.send_message_chain.await_args.kwargs["memory_message"] is not None
-    assert route.send_message_chain.await_args.kwargs["bot"].user_id == "bot"
+    assert "memory_message" not in route.send_message_chain.await_args.kwargs
+    assert not route.send_message_chain.await_args.kwargs
     services.message_delivery.send_message_chain.assert_not_awaited()
     sent.assert_awaited_once()
     assert sent.await_args.args[2] is receipt
@@ -692,7 +699,7 @@ async def test_execution_preserves_message_and_root_action_order(processor, monk
             raise ValueError("control failed")
 
     delivery.send_message_chain = send
-    delivery.parse_xml.return_value = [
+    _stub_output(instance).actions = [
         MessageChain([Text("first")]),
         RootTagAction(tag=SimpleNamespace(name="control", handle=root), value="control", attrs={}),
         MessageChain([Text("second")]),
@@ -735,7 +742,7 @@ async def test_execution_continues_after_invalid_runtime_delay_update(processor,
         config["bot_config"]["bot"] = {"min_message_delay": 0, "max_message_delay": 0}
 
     delivery.send_message_chain = send
-    delivery.parse_xml.return_value = [
+    _stub_output(instance).actions = [
         MessageChain([Text("first")]),
         RootTagAction(tag=SimpleNamespace(name="control", handle=root), value="control", attrs={}),
         MessageChain([Text("second")]),
@@ -753,21 +760,22 @@ async def test_execution_continues_after_invalid_runtime_delay_update(processor,
 
 
 @pytest.mark.anyio
-async def test_execution_passes_history_provenance(processor):
+async def test_execution_omits_bot_and_skips_link_without_archive(processor):
     instance, _ = processor
     event = batch("channel/123")
     event.bot.nickname = "Kira"
     assert event.bot is event.messages[-1].bot
     chain = MessageChain([Text("reply")])
-    instance.message_delivery.parse_xml.return_value = [chain]
+    _stub_output(instance).actions = [chain]
 
     await instance.im_workflow.handle_batch_event(event)
 
-    memory = instance.im_workflow.ctx.session_manager.update_memory.call_args.args[1]
-    instance.message_delivery.send_message_chain.assert_awaited_once_with(
-        event.sid, chain, memory_message=memory[-1], bot=event.bot,
-    )
-    assert instance.message_delivery.send_message_chain.await_args.kwargs["memory_message"] is memory[-1]
+    sent = instance.message_delivery.send_message_chain
+    sent.assert_awaited_once()
+    session = sent.await_args.args[0]
+    assert isinstance(session, Session) and session.sid == event.sid
+    sent.assert_awaited_once_with(session, chain)
+    instance.im_workflow.ctx.message_history.link_outgoing.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -778,7 +786,12 @@ async def test_message_sent_stop_skips_remaining_actions_and_preserves_results(p
     sleep = AsyncMock()
     monkeypatch.setattr("core.workflow.src.im.stages.execute.asyncio.sleep", sleep)
 
+    link = instance.im_workflow.ctx.message_history.link_outgoing
+    instance.message_delivery.send_message_chain.return_value.history_id = "first-record"
+    observed = []
+
     async def stop(event, *args):
+        observed.append(link.await_count)
         event.stop()
 
     callbacks = {EventType.ON_MESSAGE_SENT: stop, EventType.ON_FINAL_RESULT: final}
@@ -786,7 +799,7 @@ async def test_message_sent_stop_skips_remaining_actions_and_preserves_results(p
         [SimpleNamespace(exec_handler=callbacks[event_type])] if event_type in callbacks else []
     ))
     first = MessageChain([Text("first")])
-    instance.message_delivery.parse_xml.return_value = [
+    _stub_output(instance).actions = [
         first,
         RootTagAction(tag=SimpleNamespace(name="control", handle=root), value="control", attrs={}),
         MessageChain([Text("second")]),
@@ -801,13 +814,132 @@ async def test_message_sent_stop_skips_remaining_actions_and_preserves_results(p
     final.assert_awaited_once()
     results = final.await_args.args[1].step_results[0].message_results
     assert [result.message_id for result in results] == ["sent-id"]
-    instance.im_workflow.ctx.session_manager.update_memory.assert_called_once()
+    assert observed == [1]
+    update = instance.im_workflow.ctx.session_manager.update_memory
+    update.assert_called_once()
+    sid, memory = update.call_args.args[:2]
+    link.assert_awaited_once_with(sid, memory[-1].extra["llm_message_id"], "first-record")
+
+
+@pytest.mark.anyio
+async def test_redirected_reply_links_destination_and_keeps_source_memory(processor, monkeypatch):
+    instance, _ = processor
+    services = instance.im_workflow.ctx
+    event = batch()
+    source_sid = event.sid
+    destination = Session("adapter", "dm", "other")
+    send = services.message_delivery.send_message_chain
+    send.return_value.history_id = "redirected-record"
+
+    async def redirect(event, actions):
+        event.session = destination
+
+    monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
+        [SimpleNamespace(exec_handler=redirect)] if event_type == EventType.AFTER_XML_PARSE else []
+    ))
+
+    await instance.im_workflow.handle_batch_event(event)
+
+    assert send.await_args.args[0].sid == destination.sid
+    sid, memory = services.session_manager.update_memory.await_args.args[:2]
+    assert sid == source_sid
+    services.message_history.link_outgoing.assert_awaited_once_with(
+        destination.sid, memory[-1].extra["llm_message_id"], "redirected-record"
+    )
+
+
+@pytest.mark.anyio
+async def test_link_failure_does_not_retry_or_block_next_send(processor, monkeypatch):
+    instance, _ = processor
+    link = instance.im_workflow.ctx.message_history.link_outgoing
+    link.side_effect = [RuntimeError("database unavailable"), None]
+    send = instance.message_delivery.send_message_chain
+    send.side_effect = [KiraIMSentResult("p1", history_id="a"), KiraIMSentResult("p2", history_id="b")]
+    chains = [MessageChain([Text("one")]), MessageChain([Text("two")])]
+    _stub_output(instance).actions = chains
+    log = Mock()
+    monkeypatch.setattr("core.workflow.src.im.stages.execute.logger.exception", log)
+
+    await instance.im_workflow.handle_batch_event(batch())
+
+    assert [c.args[1] for c in send.await_args_list] == chains
+    assert [c.args[2] for c in link.await_args_list] == ["a", "b"]
+    assert link.await_args_list[0].args[1] == link.await_args_list[1].args[1]
+    log.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_injected_parser_owns_receipts_and_memory_output(processor):
+    instance, model = processor
+    services = instance.im_workflow.ctx
+    model.chat.side_effect = [LLMResponse("plain response")]
+    chain = MessageChain([Text("plain response")])
+    parsed = _stub_output(instance)
+    parsed.actions = [chain]
+    parsed.serialize.return_value = "stored response"
+
+    await instance.im_workflow.handle_batch_event(batch())
+
+    services.output_parser.parse.assert_called_once()
+    assert services.output_parser.parse.call_args.args[0] == "plain response"
+    parsed.prepare.assert_awaited_once_with()
+    parsed.attach_message_id.assert_called_once_with(
+        chain, services.message_delivery.send_message_chain.return_value
+    )
+    parsed.serialize.assert_called_once_with()
+    assert services.session_manager.update_memory.call_args.args[1][-1].content == "stored response"
+
+
+@pytest.mark.anyio
+async def test_prepare_before_dispatch_and_map_reordered_receipts(processor, monkeypatch):
+    instance, model = processor
+    services = instance.im_workflow.ctx
+    started, release = asyncio.Event(), asyncio.Event()
+    sent = []
+
+    async def video(value):
+        started.set()
+        await release.wait()
+        return Text("video")
+
+    async def edit(event, actions):
+        first, _, last = actions
+        actions[:] = [last, MessageChain([Text("extra")]), first]
+
+    async def send(sid, chain, **kwargs):
+        sent.append(chain[0].text)
+        return KiraIMSentResult(str(len(sent)))
+
+    text_tag = tag_registry.get_all()[0]
+    video_tag = SimpleNamespace(name="video", parent="msg", description="video", handle=video)
+    monkeypatch.setattr(tag_registry, "get_all", lambda: [text_tag, video_tag])
+    monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
+        [SimpleNamespace(exec_handler=edit)] if event_type == EventType.AFTER_XML_PARSE else []
+    ))
+    services.message_delivery.send_message_chain.side_effect = send
+    model.chat.side_effect = [LLMResponse(
+        "<msg><text>first</text></msg><msg><text>removed</text></msg><msg><video/></msg>"
+    )]
+    task = asyncio.create_task(instance.im_workflow.handle_batch_event(batch()))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        services.message_delivery.send_message_chain.assert_not_awaited()
+    finally:
+        release.set()
+        await task
+
+    assert sent == ["video", "extra", "first"]
+    memory = services.session_manager.update_memory.call_args.args[1]
+    assert memory[-1].content == (
+        '<msg message_id="3"><text>first</text></msg><msg><text>removed</text></msg>'
+        '<msg message_id="1"><video /></msg>'
+    )
 
 
 @pytest.mark.anyio
 async def test_xml_parse_failure_still_finalizes(processor, monkeypatch):
     instance, _ = processor
-    instance.message_delivery.parse_xml.side_effect = ValueError("invalid XML")
+    instance.im_workflow.ctx.output_parser.parse.side_effect = ValueError("invalid XML")
     final = AsyncMock()
     monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
         [SimpleNamespace(exec_handler=final)] if event_type == EventType.ON_FINAL_RESULT else []
@@ -1207,7 +1339,7 @@ async def test_provider_error_stays_internal(processor, monkeypatch, error_type,
     await instance.im_workflow.handle_batch_event(batch())
 
     assert response_handler.await_count == observer.await_count == 1 + int(after_tool_step)
-    assert instance.message_delivery.parse_xml.await_count == int(after_tool_step)
+    assert instance.im_workflow.ctx.output_parser.parse.call_count == int(after_tool_step)
     assert instance.message_delivery.send_message_chain.await_count == int(after_tool_step)
     plugin_ctx.get_default_fast_llm_client.assert_not_called()
     plugin_ctx.get_default_llm_client.assert_not_called()
@@ -1308,7 +1440,7 @@ async def test_error_status_response_is_context_only(processor, monkeypatch, wit
     response_hook.assert_awaited_once()
     assert response_hook.await_args.args[1] is response
     assert response_hook.await_args.args[1].status == "error"
-    instance.message_delivery.parse_xml.assert_not_awaited()
+    instance.im_workflow.ctx.output_parser.parse.assert_not_called()
     instance.message_delivery.send_message_chain.assert_not_awaited()
     memory = instance.im_workflow.ctx.session_manager.update_memory.call_args.args[1]
     assert [message.role for message in memory] == ["user", "assistant"]

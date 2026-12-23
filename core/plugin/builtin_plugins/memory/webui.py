@@ -10,7 +10,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.chat.session import Session
+
 from .scope import MemoryInputError, MemoryScope
+
+
+def recall_session(sid: str) -> Session:
+    try:
+        session = Session.from_sid(sid)
+    except ValueError as exc:
+        raise MemoryInputError("invalid_recall") from exc
+    if session.session_type not in {"dm", "gm"}:
+        raise MemoryInputError("invalid_recall")
+    return session
+
 
 # Display columns kept from the raw row. The normalized text is an internal
 # search artefact and never leaves the server.
@@ -141,23 +154,18 @@ def parse_recall(payload: dict) -> tuple[MemoryScope, list[str]]:
     persona_id = identifier(payload.get("persona_id"))
     adapter = identifier(payload.get("adapter"))
     session_id = identifier(payload.get("session_id"))
-    parts = session_id.split(":", 2)
-    if (
-        len(parts) != 3
-        or parts[0] != adapter
-        or parts[1] not in {"dm", "gm"}
-        or not parts[2]
-    ):
+    session = recall_session(session_id)
+    if session.adapter_name != adapter:
         raise MemoryInputError("invalid_recall")
     users = payload.get("user_ids", [])
     messages = payload.get("messages", [])
     if not isinstance(users, list) or len(users) > 30:
         raise MemoryInputError("invalid_recall")
     users = tuple(sorted({identifier(user) for user in users}))
-    if parts[1] == "dm":
-        if users and users != (parts[2],):
+    if session.session_type == "dm":
+        if users and users != (session.peer_id,):
             raise MemoryInputError("invalid_recall")
-        users = (parts[2],)
+        users = (session.peer_id,)
     if (
         not isinstance(messages, list)
         or len(messages) > 3
@@ -169,7 +177,7 @@ def parse_recall(payload: dict) -> tuple[MemoryScope, list[str]]:
         session_id,
         adapter,
         users,
-        parts[2] if parts[1] == "gm" else None,
+        session.peer_id if session.session_type == "gm" else None,
         (),
     ), messages
 
@@ -187,14 +195,7 @@ def parse_recall_preview(payload: dict) -> tuple[dict, list[str]]:
             raise MemoryInputError("invalid_recall")
     session_id = filters["session_id"]
     if session_id:
-        parts = session_id.split(":", 2)
-        if (
-            len(parts) != 3
-            or not parts[0]
-            or parts[1] not in {"dm", "gm"}
-            or not parts[2]
-        ):
-            raise MemoryInputError("invalid_recall")
+        recall_session(session_id)
     if "user_ids" in payload:
         raise MemoryInputError("invalid_recall")
     messages = payload.get("messages", [])
