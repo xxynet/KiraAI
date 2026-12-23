@@ -5,7 +5,13 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    DefaultAsyncHttpxClient,
+)
 
 from core.chat.message_elements import Image
 from core.logging_manager import get_logger
@@ -25,6 +31,12 @@ from core.provider.openai_compatible import (
 from core.provider.openai_responses import OpenAICompatibleResponsesClient
 
 logger = get_logger("provider", "purple")
+
+
+def proxy_url(config: dict | None) -> str | None:
+    advanced = (config or {}).get("section_advanced") or {}
+    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
+    return (proxy.strip() or None) if isinstance(proxy, str) else None
 
 
 class OpenAILLMModelClient(OpenAICompatibleLLMClient, OpenAICompatibleResponsesClient):
@@ -111,7 +123,9 @@ class OpenAIImageClient(ImageModelClient):
             default_headers = None
         timeout_val = self.model.model_config.get("timeout", 120)
         timeout = Timeout(timeout_val, connect=10)
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             base_url=(self.model.provider_config.get("base_url") or "").strip() or None,
             api_key=self.model.provider_config.get("api_key", ""),
             default_headers=default_headers,
@@ -434,7 +448,9 @@ class OpenAIEmbeddingClient(EmbeddingModelClient):
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
 
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url=(self.model.provider_config.get("base_url") or "").strip() or None,
             timeout=timeout_sec,

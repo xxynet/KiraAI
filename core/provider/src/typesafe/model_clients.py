@@ -83,6 +83,12 @@ ResponseT = TypeVar("ResponseT", bound=DecisionResponse)
 _validate_call = validate_call(config=ConfigDict(hide_input_in_errors=True))
 
 
+def proxy_url(config: dict | None) -> str | None:
+    advanced = (config or {}).get("section_advanced") or {}
+    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
+    return (proxy.strip() or None) if isinstance(proxy, str) else None
+
+
 class TypeSafeDecisionClient(DecisionModelClient):
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
@@ -90,7 +96,8 @@ class TypeSafeDecisionClient(DecisionModelClient):
 
     async def initialize(self) -> None:
         self.client = httpx.AsyncClient(
-            timeout=float(self.model.model_config.get("timeout", 30))
+            proxy=proxy_url(self.model.provider_config),
+            timeout=float(self.model.model_config.get("timeout", 30)),
         )
 
     async def terminate(self) -> None:

@@ -27,11 +27,15 @@ def parse_model_limits(item: dict) -> ModelLimits:
 
 
 async def fetch_openai_models(
-    base_url: str, api_key: str, *, model_type: ModelType | None = None
+    base_url: str,
+    api_key: str,
+    *,
+    model_type: ModelType | None = None,
+    proxy: str | None = None,
 ) -> list[RemoteModelInfo]:
     """Only set model_type when the endpoint lists a single capability."""
     headers = {"Authorization": f"Bearer {api_key}"}
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with httpx.AsyncClient(timeout=10, proxy=proxy) as client:
         response = await client.get(f"{base_url}/models", headers=headers)
         response.raise_for_status()
         data = response.json()

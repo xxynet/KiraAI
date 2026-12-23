@@ -8,6 +8,7 @@ from .model_clients import (
     SiliconflowRerankClient,
     SiliconflowSTTClient,
     SiliconflowTTSClient,
+    proxy_url,
 )
 
 
@@ -29,7 +30,9 @@ class SiliconflowCNProvider(BaseProvider):
             return []
         base_url = "https://api.siliconflow.cn/v1"
         api_key = self.provider_config.get("api_key", "")
-        models = await fetch_openai_models(base_url, api_key)
+        models = await fetch_openai_models(
+            base_url, api_key, proxy=proxy_url(self.provider_config)
+        )
         return await models_dev_client.enrich_models(
             models, base_url=base_url, provider_id="siliconflow-cn"
         )

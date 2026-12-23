@@ -6,6 +6,7 @@ from pathlib import Path
 from openai import (
     NOT_GIVEN,
     AsyncOpenAI,
+    DefaultAsyncHttpxClient,
 )
 
 from core.agent.message import provider_message_dict
@@ -25,6 +26,12 @@ from core.provider.token_usage import (
 )
 
 DEFAULT_USER_AGENT = f"kira-ai/{VERSION.removeprefix('v')}"
+
+
+def _proxy_url(config: dict | None) -> str | None:
+    advanced = (config or {}).get("section_advanced") or {}
+    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
+    return (proxy.strip() or None) if isinstance(proxy, str) else None
 
 
 def build_llm_default_headers(provider_config: dict | None) -> dict[str, str]:
@@ -67,7 +74,9 @@ class OpenAILLMClientBase(LLMModelClient):
 
     def _build_client(self) -> AsyncOpenAI:
         """Create an AsyncOpenAI client from provider config."""
+        proxy = _proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url=self.model.provider_config.get("base_url", "").strip(),
             default_headers=build_llm_default_headers(self.model.provider_config),
@@ -294,7 +303,9 @@ class OpenAICompatibleTTSClient(StreamingTTSModelClient):
         )
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
+        proxy = _proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url=self.model.provider_config.get("base_url", "").strip(),
             default_headers=default_headers,
@@ -367,7 +378,9 @@ class OpenAICompatibleSTTClient(STTModelClient):
         if not isinstance(default_headers, dict) or not default_headers:
             default_headers = None
         timeout = model_config.get("timeout", 120)
+        proxy = _proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=provider_config.get("api_key", ""),
             base_url=provider_config.get("base_url", "").strip(),
             default_headers=default_headers,

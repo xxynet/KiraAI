@@ -9,6 +9,7 @@ from .model_clients import (
     OpenAIEmbeddingClient,
     OpenAIImageClient,
     OpenAILLMModelClient,
+    proxy_url,
 )
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -33,7 +34,9 @@ class OpenAIProvider(BaseProvider):
             (self.provider_config.get("base_url") or "").strip() or DEFAULT_BASE_URL
         ).rstrip("/")
         api_key = self.provider_config.get("api_key", "")
-        models = await fetch_openai_models(base_url, api_key)
+        models = await fetch_openai_models(
+            base_url, api_key, proxy=proxy_url(self.provider_config)
+        )
         provider_id = "openai" if base_url == DEFAULT_BASE_URL else None
         return await models_dev_client.enrich_models(
             models, base_url=base_url, provider_id=provider_id

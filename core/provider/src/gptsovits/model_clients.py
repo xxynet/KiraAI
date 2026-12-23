@@ -35,7 +35,10 @@ class GptSovitsTTSClient(StreamingTTSModelClient):
         return advanced.get("timeout", 60) if isinstance(advanced, dict) else 60
 
     def _build_client(self) -> aiohttp.ClientSession:
+        advanced = self.model.provider_config.get("section_advanced") or {}
+        proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
         return aiohttp.ClientSession(
+            proxy=(proxy.strip() or None) if isinstance(proxy, str) else None,
             connector=aiohttp.TCPConnector(limit_per_host=4),
             timeout=aiohttp.ClientTimeout(total=self.timeout),
         )

@@ -4,7 +4,7 @@ import json
 import time
 from collections.abc import AsyncGenerator
 
-from anthropic import AnthropicError, AsyncAnthropic
+from anthropic import AnthropicError, AsyncAnthropic, DefaultAsyncHttpxClient
 
 from core.provider import LLMModelClient, ModelInfo, ProviderAPIError
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
@@ -40,7 +40,11 @@ def build_anthropic_client(
     timeout: float,
 ) -> AsyncAnthropic:
     """Create the official async SDK client for a compatible endpoint."""
+    advanced = provider_config.get("section_advanced") or {}
+    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
+    proxy = proxy.strip() if isinstance(proxy, str) else None
     return AsyncAnthropic(
+        http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
         api_key=provider_config.get("api_key") or "",
         base_url=normalize_anthropic_base_url(
             provider_config.get("base_url", DEFAULT_BASE_URL)

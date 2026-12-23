@@ -6,7 +6,13 @@ import wave
 from io import BytesIO
 
 import httpx
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    DefaultAsyncHttpxClient,
+)
 
 from core.chat.message_elements import Image, Record
 from core.logging_manager import get_logger
@@ -27,6 +33,12 @@ from core.provider.openai_compatible import (
 logger = get_logger("provider", "purple")
 
 
+def proxy_url(config: dict | None) -> str | None:
+    advanced = (config or {}).get("section_advanced") or {}
+    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
+    return (proxy.strip() or None) if isinstance(proxy, str) else None
+
+
 class SiliconflowLLMClient(OpenAICompatibleLLMClient):
     pass
 
@@ -37,7 +49,9 @@ class SiliconflowImageClient(ImageModelClient):
         self.client: httpx.AsyncClient | None = None
 
     async def initialize(self) -> None:
-        self.client = httpx.AsyncClient(timeout=30)
+        self.client = httpx.AsyncClient(
+            proxy=proxy_url(self.model.provider_config), timeout=30
+        )
 
     async def terminate(self) -> None:
         if self.client is not None:
@@ -79,7 +93,9 @@ class SiliconflowSTTClient(STTModelClient):
         self.client: httpx.AsyncClient | None = None
 
     async def initialize(self) -> None:
-        self.client = httpx.AsyncClient(timeout=30)
+        self.client = httpx.AsyncClient(
+            proxy=proxy_url(self.model.provider_config), timeout=30
+        )
 
     async def terminate(self) -> None:
         if self.client is not None:
@@ -153,7 +169,9 @@ class SiliconflowEmbeddingClient(EmbeddingModelClient):
 
     def _build_client(self) -> AsyncOpenAI:
         timeout_sec = (self.model.model_config or {}).get("timeout", 60)
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url="https://api.siliconflow.cn/v1",
             timeout=timeout_sec,
@@ -198,7 +216,9 @@ class SiliconflowRerankClient(RerankModelClient):
         self.client: httpx.AsyncClient | None = None
 
     async def initialize(self) -> None:
-        self.client = httpx.AsyncClient(timeout=20)
+        self.client = httpx.AsyncClient(
+            proxy=proxy_url(self.model.provider_config), timeout=20
+        )
 
     async def terminate(self) -> None:
         if self.client is not None:

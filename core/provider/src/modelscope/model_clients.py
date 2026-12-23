@@ -3,7 +3,13 @@ import base64
 import time
 
 import httpx
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    DefaultAsyncHttpxClient,
+)
 
 from core.chat.message_elements import Image
 from core.logging_manager import get_logger
@@ -13,9 +19,17 @@ from core.provider import (
     ModelInfo,
     ProviderAPIError,
 )
-from core.provider.openai_compatible import OpenAICompatibleLLMClient
+from core.provider.openai_compatible import (
+    OpenAICompatibleLLMClient,
+)
 
 logger = get_logger("provider", "purple")
+
+
+def proxy_url(config: dict | None) -> str | None:
+    advanced = (config or {}).get("section_advanced") or {}
+    proxy = advanced.get("proxy") if isinstance(advanced, dict) else None
+    return (proxy.strip() or None) if isinstance(proxy, str) else None
 
 
 class ImageGenerationTimeoutError(TimeoutError):
@@ -33,7 +47,9 @@ class ModelScopeImageClient(ImageModelClient):
         self.client: httpx.AsyncClient | None = None
 
     async def initialize(self) -> None:
-        self.client = httpx.AsyncClient(timeout=self.timeout)
+        self.client = httpx.AsyncClient(
+            proxy=proxy_url(self.model.provider_config), timeout=self.timeout
+        )
 
     async def terminate(self) -> None:
         if self.client is not None:
@@ -118,7 +134,9 @@ class ModelScopeEmbeddingClient(EmbeddingModelClient):
             "timeout",
             model_cfg.get("timeout", 60) if isinstance(model_cfg, dict) else 60,
         )
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
             base_url="https://api-inference.modelscope.cn/v1",
             timeout=timeout_sec,
