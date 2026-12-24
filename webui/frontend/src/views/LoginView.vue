@@ -5,6 +5,8 @@
     <div class="login-light-spot login-light-spot-2"></div>
     <div class="login-light-spot login-light-spot-3"></div>
 
+    <WinterSnow v-if="snow" />
+
     <!-- Theme Toggle Button -->
     <button
       type="button"
@@ -22,7 +24,8 @@
       <div class="bg-white/70 backdrop-blur-xl rounded-2xl shadow-xl border border-white/30 p-8 dark:bg-gray-800/70 dark:border-gray-700/30">
         <!-- Logo and Title -->
         <div class="text-center mb-8">
-          <div class="inline-flex items-center justify-center w-16 h-16 bg-transparent border border-control rounded-2xl mb-4">
+          <div class="relative inline-flex items-center justify-center w-16 h-16 bg-transparent border border-control rounded-2xl mb-4">
+            <SantaHat v-if="christmas" class="absolute -top-5 -left-4 w-12 -rotate-[24deg]" />
             <IconLightning class="w-8 h-8 text-theme-high" />
           </div>
           <h1 class="text-3xl font-bold text-theme-high mb-2">{{ $t('login.title') }}</h1>
@@ -92,6 +95,9 @@ import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
+import SantaHat from '@/components/seasonal/SantaHat.vue'
+import WinterSnow from '@/components/seasonal/WinterSnow.vue'
 import { useAppStore } from '@/stores/app'
 import { useI18n } from 'vue-i18n'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -101,6 +107,7 @@ const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 const appStore = useAppStore()
+const { christmas, snow } = useSeasonalTouches()
 
 const accessToken = ref('')
 const loading = ref(false)

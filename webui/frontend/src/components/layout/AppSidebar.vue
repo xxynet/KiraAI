@@ -6,8 +6,12 @@
     :aria-hidden="hidden"
   >
     <!-- Logo -->
-    <div v-if="!collapsed" class="p-6 shrink-0 border-b sidebar-accent-border">
-      <h1 class="text-2xl font-bold text-theme-strong">{{ $t('app.title') }}</h1>
+    <div v-if="!collapsed" class="relative p-6 shrink-0 border-b sidebar-accent-border">
+      <WinterSnow v-if="snow" compact />
+      <h1 class="relative w-fit text-2xl font-bold text-theme-strong">
+        {{ $t('app.title') }}
+        <SantaHat v-if="christmas" class="absolute -top-3 -left-3 w-7 -rotate-[24deg]" />
+      </h1>
       <p id="app-version" class="text-sm text-theme-supporting mt-1">{{ appVersion }}</p>
     </div>
 
@@ -94,6 +98,9 @@
 import { computed, ref, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
+import SantaHat from '@/components/seasonal/SantaHat.vue'
+import WinterSnow from '@/components/seasonal/WinterSnow.vue'
 import { useAppStore } from '@/stores/app'
 import { useSidebarStore } from '@/stores/sidebar'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
@@ -108,6 +115,7 @@ const props = defineProps<{ open: boolean; mobile: boolean }>()
 const appVersion = ref('-')
 const route = useRoute()
 const appStore = useAppStore()
+const { christmas, snow } = useSeasonalTouches()
 const collapsed = computed(() => !props.open && !props.mobile && appStore.sidebarCollapsedIcons)
 const hidden = computed(() => !props.open && !collapsed.value)
 const sidebarStore = useSidebarStore()

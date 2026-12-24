@@ -43,6 +43,9 @@ export const useAppStore = defineStore('app', () => {
   const sidebarGroupStyle = ref<SidebarGroupStyle>(sanitizeSidebarGroupStyle(localStorage.getItem('sidebar_group_style')))
   const sidebarCollapsedIcons = ref(localStorage.getItem('sidebar_collapsed_icons') !== 'false')
 
+  const christmasDecorations = ref(localStorage.getItem('christmas_decorations') !== 'false')
+  const winterSnow = ref(localStorage.getItem('winter_snow') !== 'false')
+
   const isDark = ref(theme.value === 'dark')
   const isThemeTransitioning = ref(false)
 
@@ -115,6 +118,13 @@ export const useAppStore = defineStore('app', () => {
     sidebarCollapsedIcons.value = show
   }
 
+  function setSeasonalTouches(christmas: boolean, snow: boolean) {
+    localStorage.setItem('christmas_decorations', String(christmas))
+    localStorage.setItem('winter_snow', String(snow))
+    christmasDecorations.value = christmas
+    winterSnow.value = snow
+  }
+
   // Theme side effects are applied by App.vue on mount via
   // appStore.setTheme(appStore.theme); the store only holds validated state
   // so we don't double-write to the DOM and localStorage on creation.
@@ -124,6 +134,9 @@ export const useAppStore = defineStore('app', () => {
     language,
     sidebarGroupStyle,
     sidebarCollapsedIcons,
+    christmasDecorations,
+    winterSnow,
+    setSeasonalTouches,
     isDark,
     setTheme,
     toggleTheme,
