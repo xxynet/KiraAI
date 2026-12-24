@@ -132,7 +132,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Setting, Document, Close, CloseBold } from '@element-plus/icons-vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
@@ -213,6 +213,7 @@ const messageContent = ref<HTMLElement | null>(null)
 let messageObserver: ResizeObserver | undefined
 let followLatest = true
 let lastScrollTop = 0
+let chatActive = true
 const controller = new AbortController()
 let timer: ReturnType<typeof setTimeout> | undefined
 let refreshing = false
@@ -295,17 +296,26 @@ function clearSubmission(submission: NonNullable<typeof pending>) {
 }
 function scrollToLatest() {
   const container = messageList.value
-  if (!container || !followLatest || editing.value || loadingOlder.value || controller.signal.aborted) return
+  if (!chatActive || !container || !followLatest || editing.value || loadingOlder.value || controller.signal.aborted) return
   container.scrollTop = container.scrollHeight
   lastScrollTop = container.scrollTop
 }
 function onMessageScroll() {
   const container = messageList.value
-  if (!container || editing.value || loadingOlder.value) return
+  if (!chatActive || !container || editing.value || loadingOlder.value) return
   const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100
   if (container.scrollTop < lastScrollTop || nearBottom) followLatest = nearBottom
   lastScrollTop = container.scrollTop
 }
+// KeepAlive detaches the list, so use the last visible offset instead of reading it on deactivation.
+onDeactivated(() => { chatActive = false })
+onActivated(() => {
+  chatActive = true
+  const container = messageList.value
+  if (!container || editing.value) return
+  if (followLatest) scrollToLatest()
+  else container.scrollTop = lastScrollTop
+})
 watch([messageList, messageContent], ([container, content]) => {
   messageObserver?.disconnect()
   if (!container || !content) return
@@ -480,7 +490,7 @@ async function loadOlder() {
     mergeMessages(page.data.messages)
     hasOlder.value = page.data.has_more
     await nextTick()
-    if (container && messageList.value === container) {
+    if (chatActive && container && messageList.value === container) {
       container.scrollTop += container.scrollHeight - height
       lastScrollTop = container.scrollTop
     }
