@@ -22,15 +22,15 @@ async def test_background_plugin_install_task_can_be_cancelled(tmp_path, monkeyp
     plugin_manager = SimpleNamespace(plugin_dir=Path(tmp_path), has_plugin=lambda _: False)
     routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=plugin_manager))
 
-    created = await routes.start_github_install_task(
+    created = await routes.enqueue_github_install(
         PluginInstallGithubRequest(repo_url="https://github.com/example/plugin")
     )
     await started.wait()
 
-    await routes.cancel_install_task(created.task_id)
+    await routes.cancel_plugin_task(created.task_id)
     await asyncio.wait_for(routes._plugin_task_worker, 2)
 
-    result = await routes.get_install_task(created.task_id)
+    result, = await routes.list_plugin_tasks()
     assert result.status == "cancelled"
     assert result.stage == "cancelled"
 

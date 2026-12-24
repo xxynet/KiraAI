@@ -1107,6 +1107,59 @@
       </div>
     </Modal>
 
+    <Modal
+      v-if="versionWarnings.length"
+      :model-value="true"
+      :title="t('plugin.version_warning_title')"
+      content-class="max-w-lg"
+      :close-disabled="answeringVersionWarning"
+      @close="answerVersionWarning(false)"
+    >
+      <div class="overflow-y-auto px-6 py-5 text-sm text-theme-body">
+        <div class="flex items-center gap-3">
+          <div class="shrink-0 rounded-full bg-status-warning-soft p-3">
+            <IconWarning class="h-6 w-6 text-status-warning" />
+          </div>
+          <p>{{ t('plugin.version_warning', {
+            count: versionWarnings.length,
+            current: versionWarnings[0]?.current_core_version,
+          }) }}</p>
+        </div>
+        <fieldset class="mt-4 min-w-0" :disabled="answeringVersionWarning">
+          <label class="flex cursor-pointer items-center gap-3 py-2">
+            <input
+              type="checkbox"
+              class="ui-checkbox"
+              :checked="selectedWarnings.length === versionWarnings.length"
+              :indeterminate="selectedWarnings.length > 0 && selectedWarnings.length < versionWarnings.length"
+              @change="selectedWarnings = ($event.target as HTMLInputElement).checked ? versionWarnings.map(task => task.confirmation_id) : []"
+            />
+            {{ t('plugin.select_all') }}
+          </label>
+          <label
+            v-for="task in versionWarnings"
+            :key="task.confirmation_id"
+            class="flex cursor-pointer items-center gap-3 border-t border-gray-200 py-3 dark:border-gray-700"
+          >
+            <input v-model="selectedWarnings" type="checkbox" class="ui-checkbox shrink-0" :value="task.confirmation_id" />
+            <span class="min-w-0 flex-1 break-words text-theme-high">
+              {{ pluginTaskName(task) }}
+              <small v-if="mixedOperations">{{ t(task.operation === 'update' ? 'plugin.update' : 'pluginStore.install') }}</small>
+            </span>
+            <span class="max-w-[50%] break-words text-right">{{ t('plugin.version_required', { required: task.required_core_version }) }}</span>
+          </label>
+        </fieldset>
+      </div>
+      <template #footer>
+        <UiButton variant="secondary" :disabled="answeringVersionWarning" @click="answerVersionWarning(false)">
+          {{ t('plugin.skip_all') }}
+        </UiButton>
+        <UiButton variant="danger" :disabled="answeringVersionWarning || !selectedWarnings.length" @click="answerVersionWarning(true)">
+          {{ t(versionAction, { count: selectedWarnings.length }) }}
+        </UiButton>
+      </template>
+    </Modal>
+
     <!-- Confirm Modal -->
     <ConfirmModal
       ref="confirmModalRef"
@@ -1139,6 +1192,7 @@ import { useLocalized } from '@/composables/useLocalized'
 import { notify } from '@/composables/useNotification'
 import { useTheme } from '@/composables/useTheme'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
+import { IconWarning } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
@@ -1158,7 +1212,7 @@ import {
   togglePlugin as apiTogglePlugin, deletePlugin,
   enqueueGithubInstall, enqueueUploadInstall, retryPluginTask,
   reloadPlugin as apiReloadPlugin,
-  checkPluginUpdates, enqueueTaskUpdates, getPluginTasks, cancelPluginTask, clearFinishedPluginTasks,
+  checkPluginUpdates, enqueueTaskUpdates, getPluginTasks, confirmPluginTask, cancelPluginTask, clearFinishedPluginTasks,
 } from '@/api/plugin'
 import {
   getMcpServers, getMcpServerConfig, getMcpServerTools, createMcpServer, updateMcpServerConfig,
@@ -1648,6 +1702,7 @@ function taskStageLabel(stage: PluginTask['stage']): string {
   if (['queued', 'completed', 'failed', 'cancelled'].includes(stage)) {
     return t('plugin.task_stage_' + stage)
   }
+  if (stage === 'awaiting_confirmation') return t('plugin.task_stage_awaiting_confirmation')
   if (stage === 'extracting') return t('plugin.task_stage_extracting')
   return t('pluginStore.install_stage_' + (stage === 'installing_dependencies' ? 'dependencies' : stage))
 }
@@ -1731,6 +1786,43 @@ async function refreshPluginTasks() {
     scheduleTaskPoll(Math.min(30000, 1500 * 2 ** Math.min(taskPollFailures, 5)))
   } finally {
     refreshingPluginTasks.value = false
+  }
+}
+
+const answeringVersionWarning = ref(false)
+const selectedWarnings = ref<string[]>([])
+const versionWarnings = computed(() => {
+  // Wait for the worker to finish checking the rest of the queue.
+  if (pluginTasks.value.some(task => ['queued', 'running'].includes(task.status) && !task.confirmation_id)) return []
+  return pluginTasks.value.filter((task): task is PluginTask & { confirmation_id: string } => !!task.confirmation_id)
+})
+const mixedOperations = computed(() => versionWarnings.value.some(task => task.operation !== versionWarnings.value[0]?.operation))
+const versionAction = computed(() => {
+  if (mixedOperations.value) return 'plugin.continue_anyway'
+  return versionWarnings.value[0]?.operation === 'update' ? 'plugin.update_anyway' : 'plugin.install_anyway'
+})
+
+watch(versionWarnings, tasks => {
+  const ids = new Set(tasks.map(task => task.confirmation_id))
+  selectedWarnings.value = selectedWarnings.value.filter(id => ids.has(id))
+})
+
+async function answerVersionWarning(approved: boolean) {
+  if (answeringVersionWarning.value || !versionWarnings.value.length) return
+  answeringVersionWarning.value = true
+  const selected = new Set(approved ? selectedWarnings.value : [])
+  try {
+    const results = await Promise.allSettled(versionWarnings.value.map(task =>
+      selected.has(task.confirmation_id)
+        ? confirmPluginTask(task.task_id, task.confirmation_id)
+        : cancelPluginTask(task.task_id),
+    ))
+    acceptPluginTasks(results.flatMap(result => result.status === 'fulfilled' ? [result.value.data] : []))
+    if (results.some(result => result.status === 'rejected')) {
+      notify(t('plugin.version_action_failed'), 'error')
+    }
+  } finally {
+    answeringVersionWarning.value = false
   }
 }
 
@@ -2331,9 +2423,7 @@ const storeInstallTask = computed(() => pluginTasks.value.find(task => task.task
 const storeInstallPending = computed(() => !!storeInstallTask.value && ['queued', 'running'].includes(storeInstallTask.value.status))
 const storeInstallStageLabel = computed(() => {
   const stage = storeInstallTask.value?.stage
-  if (!stage) return ''
-  if (stage === 'extracting') return taskStageLabel(stage)
-  return t('pluginStore.install_stage_' + (stage === 'installing_dependencies' ? 'dependencies' : stage))
+  return stage ? taskStageLabel(stage) : ''
 })
 
 function storeTaskItem(task: PluginTask): PluginStoreItem | undefined {

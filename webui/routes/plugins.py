@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -16,9 +17,11 @@ from core.plugin.manager import PLUGIN_CONFIG_DIR, PLUGIN_DATA_DIR, _compare_ver
 from core.plugin.plugin_installer import (
     MAX_PLUGIN_ARCHIVE_BYTES,
     PluginAlreadyInstalledError,
+    PluginVersionMismatch,
     install_from_github,
     install_from_zip,
     install_requirements,
+    remove_plugin_download,
 )
 from core.plugin.store import PluginStore, extract_plugins
 from webui.models import (
@@ -27,13 +30,11 @@ from webui.models import (
     PluginConfigUpdateRequest,
     PluginInstallGithubRequest,
     PluginInstallResult,
-    PluginInstallTask,
     PluginItem,
     PluginTask,
     PluginUpdateCheckItem,
     PluginUpdateQueueRequest,
     PluginUpdateRequest,
-    PluginUpdateTask,
 )
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
@@ -97,6 +98,14 @@ class PluginsRoutes(Routes):
                 methods=["DELETE"],
                 endpoint=self.clear_finished_plugin_tasks,
                 response_model=list[PluginTask],
+                tags=["plugins"],
+                dependencies=[Depends(require_auth)],
+            ),
+            RouteDefinition(
+                path="/api/plugins/tasks/{task_id}/confirm/{confirmation_id}",
+                methods=["POST"],
+                endpoint=self.confirm_plugin_task,
+                response_model=PluginTask,
                 tags=["plugins"],
                 dependencies=[Depends(require_auth)],
             ),
@@ -189,98 +198,10 @@ class PluginsRoutes(Routes):
                 dependencies=[Depends(require_auth)],
             ),
             RouteDefinition(
-                path="/api/plugins/install/github",
-                methods=["POST"],
-                endpoint=self.install_from_github,
-                response_model=PluginInstallResult,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/install/upload",
-                methods=["POST"],
-                endpoint=self.install_from_upload,
-                response_model=PluginInstallResult,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/install/github/tasks",
-                methods=["POST"],
-                endpoint=self.start_github_install_task,
-                response_model=PluginInstallTask,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/install/tasks/active",
-                methods=["GET"],
-                endpoint=self.get_active_install_task,
-                response_model=PluginInstallTask | None,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/install/tasks/{task_id}",
-                methods=["GET"],
-                endpoint=self.get_install_task,
-                response_model=PluginInstallTask,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/install/tasks/{task_id}/cancel",
-                methods=["POST"],
-                endpoint=self.cancel_install_task,
-                response_model=PluginInstallTask,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
                 path="/api/plugins/updates/check",
                 methods=["POST"],
                 endpoint=self.check_plugin_updates,
                 response_model=list[PluginUpdateCheckItem],
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/updates/tasks",
-                methods=["POST"],
-                endpoint=self.enqueue_plugin_updates,
-                response_model=list[PluginUpdateTask],
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/updates/tasks",
-                methods=["GET"],
-                endpoint=self.list_update_tasks,
-                response_model=list[PluginUpdateTask],
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/updates/tasks",
-                methods=["DELETE"],
-                endpoint=self.clear_finished_update_tasks,
-                response_model=list[PluginUpdateTask],
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/updates/tasks/{task_id}/cancel",
-                methods=["POST"],
-                endpoint=self.cancel_update_task,
-                response_model=PluginUpdateTask,
-                tags=["plugins"],
-                dependencies=[Depends(require_auth)],
-            ),
-            RouteDefinition(
-                path="/api/plugins/{plugin_id}/update",
-                methods=["POST"],
-                endpoint=self.update_plugin,
-                response_model=PluginInstallResult,
                 tags=["plugins"],
                 dependencies=[Depends(require_auth)],
             ),
@@ -587,6 +508,13 @@ class PluginsRoutes(Routes):
                         status_code=400, detail="Built-in plugins cannot be reloaded"
                     )
                 await plugin_manager.reload(plugin_id)
+                info = plugin_manager.get_plugin_info(plugin_id)
+                if info and info.status == "error":
+                    return {
+                        "plugin_id": plugin_id,
+                        "reloaded": False,
+                        "error": info.error,
+                    }
                 # Check if the plugin reloaded successfully
                 if plugin_id in plugin_manager.get_registered_plugins():
                     return {"plugin_id": plugin_id, "reloaded": True}
@@ -668,17 +596,13 @@ class PluginsRoutes(Routes):
 
             return {"plugin_id": plugin_id, "deleted": True}
 
-    async def install_from_github(
-        self, payload: PluginInstallGithubRequest
-    ) -> PluginInstallResult:
-        task = await self.enqueue_github_install(payload)
-        return await self._wait_for_plugin_task(task.task_id)
-
     async def _install_from_github_locked(
         self,
         payload: PluginInstallGithubRequest,
         plugin_manager,
         on_stage: Callable[[str], None] | None = None,
+        approved_core_version: str | None = None,
+        cached_archive: Path | None = None,
     ) -> PluginInstallResult:
         try:
             plugin_dir = await install_from_github(
@@ -688,6 +612,8 @@ class PluginsRoutes(Routes):
                 gh_proxy=payload.gh_proxy,
                 commit_sha=payload.commit_sha,
                 is_plugin_installed=plugin_manager.has_plugin,
+                approved_core_version=approved_core_version,
+                cached_archive=cached_archive,
             )
         except PluginAlreadyInstalledError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
@@ -717,44 +643,10 @@ class PluginsRoutes(Routes):
             await asyncio.to_thread(shutil.rmtree, plugin_dir, ignore_errors=True)
             raise
 
-    async def start_github_install_task(
-        self, payload: PluginInstallGithubRequest
-    ) -> PluginInstallTask:
-        task = await self.enqueue_github_install(payload)
-        return await self.get_install_task(task.task_id)
-
-    async def get_active_install_task(self) -> PluginInstallTask | None:
-        task = next(
-            (
-                task
-                for task in self._pending_plugin_tasks()
-                if task["operation"] == "install"
-            ),
-            None,
-        )
-        return self._serialize_install_task(task) if task else None
-
-    async def get_install_task(self, task_id: str) -> PluginInstallTask:
-        return self._serialize_install_task(self._get_plugin_task(task_id, "install"))
-
-    async def cancel_install_task(self, task_id: str) -> PluginInstallTask:
-        self._get_plugin_task(task_id, "install")
-        await self.cancel_plugin_task(task_id)
-        return await self.get_install_task(task_id)
-
-    @staticmethod
-    def _serialize_install_task(task_data: dict[str, Any]) -> PluginInstallTask:
-        values = {key: task_data.get(key) for key in PluginInstallTask.model_fields}
-        values["repo_url"] = task_data.get("repo_url") or ""
-        # Legacy clients treat all pending installation work as installing.
-        if values["status"] in {"queued", "running"}:
-            values["status"] = "installing"
-        if values["stage"] in {"queued", "extracting"}:
-            values["stage"] = "downloading"
-        return PluginInstallTask(**values)
-
     def _ensure_plugin_install_available(self) -> None:
-        if self._plugin_install_lock.locked() or self._pending_plugin_tasks():
+        if self._plugin_install_lock.locked() or any(
+            not task.get("confirmation_id") for task in self._pending_plugin_tasks()
+        ):
             raise HTTPException(
                 status_code=409,
                 detail="Another plugin installation or update is already in progress",
@@ -766,20 +658,19 @@ class PluginsRoutes(Routes):
         async with self._plugin_install_lock:
             yield
 
-    async def install_from_upload(
-        self, file: UploadFile = File(...)
-    ) -> PluginInstallResult:
-        task = await self.enqueue_upload_install(file)
-        return await self._wait_for_plugin_task(task.task_id)
-
     async def _install_from_upload_locked(
-        self, zip_bytes: bytes, plugin_manager, on_stage=None
+        self,
+        zip_bytes: bytes,
+        plugin_manager,
+        on_stage=None,
+        approved_core_version=None,
     ) -> PluginInstallResult:
         try:
             plugin_dir = await install_from_zip(
                 zip_bytes,
                 plugin_manager.plugin_dir,
                 is_plugin_installed=plugin_manager.has_plugin,
+                approved_core_version=approved_core_version,
             )
         except PluginAlreadyInstalledError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
@@ -905,9 +796,9 @@ class PluginsRoutes(Routes):
         if len(self._pending_plugin_tasks()) + count > MAX_PENDING_PLUGIN_TASKS:
             raise HTTPException(status_code=409, detail="Plugin task queue is full")
 
-    def _get_plugin_task(self, task_id, operation=None):
+    def _get_plugin_task(self, task_id):
         task = self._plugin_tasks.get(task_id)
-        if task is None or (operation and task["operation"] != operation):
+        if task is None:
             raise HTTPException(status_code=404, detail="Plugin task not found")
         return task
 
@@ -917,16 +808,6 @@ class PluginsRoutes(Routes):
             **{
                 key: task_data[key]
                 for key in PluginTask.model_fields
-                if key in task_data
-            }
-        )
-
-    @staticmethod
-    def _serialize_update_task(task_data) -> PluginUpdateTask:
-        return PluginUpdateTask(
-            **{
-                key: task_data[key]
-                for key in PluginUpdateTask.model_fields
                 if key in task_data
             }
         )
@@ -945,12 +826,14 @@ class PluginsRoutes(Routes):
             "error": None,
             "warnings": [],
             "payload": payload,
-            "done": asyncio.Event(),
         }
         self._plugin_tasks[task["task_id"]] = task
+        self._start_plugin_worker()
+        return task
+
+    def _start_plugin_worker(self):
         if self._plugin_task_worker is None or self._plugin_task_worker.done():
             self._plugin_task_worker = asyncio.create_task(self._run_plugin_queue())
-        return task
 
     async def enqueue_github_install(
         self, payload: PluginInstallGithubRequest
@@ -1041,54 +924,54 @@ class PluginsRoutes(Routes):
             created.append(self._serialize_plugin_task(task))
         return created
 
-    async def enqueue_plugin_updates(
-        self, payload: PluginUpdateQueueRequest
-    ) -> list[PluginUpdateTask]:
-        tasks = await self.enqueue_task_updates(payload)
-        return [
-            self._serialize_update_task(self._plugin_tasks[task.task_id])
-            for task in tasks
-        ]
-
     async def list_plugin_tasks(self) -> list[PluginTask]:
         return [
             self._serialize_plugin_task(task) for task in self._plugin_tasks.values()
         ]
 
-    async def list_update_tasks(self) -> list[PluginUpdateTask]:
-        return [
-            self._serialize_update_task(task)
-            for task in self._plugin_tasks.values()
-            if task["operation"] == "update"
-        ]
-
     async def clear_finished_plugin_tasks(self) -> list[PluginTask]:
-        self._clear_finished_tasks()
-        return await self.list_plugin_tasks()
-
-    def _clear_finished_tasks(self, operation=None):
         finished = [
             task_id
             for task_id, task in self._plugin_tasks.items()
             if task["status"] not in {"queued", "running"}
-            and (operation is None or task["operation"] == operation)
         ]
         for task_id in finished:
             self._plugin_tasks.pop(task_id, None)
+        return await self.list_plugin_tasks()
 
-    async def clear_finished_update_tasks(self) -> list[PluginUpdateTask]:
-        self._clear_finished_tasks("update")
-        return await self.list_update_tasks()
+    async def confirm_plugin_task(
+        self, task_id: str, confirmation_id: str
+    ) -> PluginTask:
+        task = self._get_plugin_task(task_id)
+        if task.get("confirmation_id") != confirmation_id:
+            raise HTTPException(
+                status_code=409, detail="Plugin confirmation is no longer valid"
+            )
+        task.update(
+            stage="queued",
+            approved_core_version=task["required_core_version"],
+        )
+        self._clear_version_warning(task)
+        self._start_plugin_worker()
+        return self._serialize_plugin_task(task)
 
-    async def cancel_update_task(self, task_id: str) -> PluginUpdateTask:
-        self._get_plugin_task(task_id, "update")
-        await self.cancel_plugin_task(task_id)
-        return self._serialize_update_task(self._plugin_tasks[task_id])
+    @staticmethod
+    def _clear_version_warning(task):
+        task["error"] = None
+        for key in (
+            "required_core_version",
+            "current_core_version",
+            "confirmation_id",
+        ):
+            task.pop(key, None)
 
     async def cancel_plugin_task(self, task_id: str) -> PluginTask:
         task = self._get_plugin_task(task_id)
         if task["status"] == "queued":
+            self._clear_version_warning(task)
             self._finish_plugin_task(task, status="cancelled", stage="cancelled")
+            if archive := task.pop("cached_archive", None):
+                await asyncio.to_thread(remove_plugin_download, archive)
         elif task["status"] == "running":
             if task["operation"] == "update" or task["stage"] == "loading":
                 raise HTTPException(
@@ -1124,8 +1007,6 @@ class PluginsRoutes(Routes):
         task_data.pop("task", None)
         if task_data.get("source") == "upload":
             task_data.pop("payload", None)
-        if "done" in task_data:
-            task_data["done"].set()
         terminal = sorted(
             (
                 task
@@ -1137,45 +1018,40 @@ class PluginsRoutes(Routes):
         for task in terminal[:-MAX_RETAINED_PLUGIN_TASKS]:
             self._plugin_tasks.pop(task["task_id"], None)
 
-    async def _wait_for_plugin_task(self, task_id) -> PluginInstallResult:
-        task = self._get_plugin_task(task_id)
-        await task["done"].wait()
-        if "result" in task:
-            return task["result"]
-        raise HTTPException(
-            status_code=task.get("error_status", 500),
-            detail=task["error"] or "Plugin task cancelled",
-        )
-
     async def _execute_plugin_task(self, task):
         manager = self._require_plugin_manager()
 
         def on_stage(stage):
             return task.update(stage=stage)
 
+        options = {"on_stage": on_stage}
+        if archive := task.get("cached_archive"):
+            options["cached_archive"] = archive
+        if approved := task.pop("approved_core_version", None):
+            options["approved_core_version"] = approved
         if task["operation"] == "update":
             return await self._update_plugin_locked(
-                task["plugin_id"], task["payload"], manager, on_stage=on_stage
+                task["plugin_id"], task["payload"], manager, **options
             )
         if task["source"] == "upload":
             return await self._install_from_upload_locked(
-                task["payload"], manager, on_stage=on_stage
+                task["payload"], manager, **options
             )
         return await self._install_from_github_locked(
-            task["payload"], manager, on_stage=on_stage
+            task["payload"], manager, **options
         )
 
     async def _run_plugin_queue(self) -> None:
         try:
             while any(
-                task["status"] == "queued" for task in self._plugin_tasks.values()
+                task["stage"] == "queued" for task in self._plugin_tasks.values()
             ):
                 async with self._plugin_install_lock:
                     task = next(
                         (
                             task
                             for task in self._plugin_tasks.values()
-                            if task["status"] == "queued"
+                            if task["stage"] == "queued"
                         ),
                         None,
                     )
@@ -1184,13 +1060,12 @@ class PluginsRoutes(Routes):
                     task.update(
                         status="running",
                         stage="extracting"
-                        if task["source"] == "upload"
+                        if task["source"] == "upload" or task.get("cached_archive")
                         else "downloading",
                     )
                     task["task"] = asyncio.create_task(self._execute_plugin_task(task))
                     try:
                         result = await task["task"]
-                        task["result"] = result
                         task.update(plugin_id=result.id, name=result.name)
                         if result.error or result.status == "error":
                             self._finish_plugin_task(
@@ -1221,19 +1096,35 @@ class PluginsRoutes(Routes):
                                 error="Plugin task was interrupted",
                             )
                             raise
+                    except PluginVersionMismatch as exc:
+                        task.pop("task", None)
+                        if exc.archive:
+                            task["cached_archive"] = exc.archive
+                        task.update(
+                            status="queued",
+                            stage="awaiting_confirmation",
+                            error=str(exc),
+                            required_core_version=exc.required,
+                            current_core_version=exc.current,
+                            confirmation_id=uuid4().hex,
+                        )
                     except HTTPException as e:
                         self._finish_plugin_task(
                             task,
                             status="failed",
                             stage="failed",
                             error=str(e.detail),
-                            error_status=e.status_code,
                         )
                     except Exception as e:
                         logger.exception("Queued plugin task failed")
                         self._finish_plugin_task(
                             task, status="failed", stage="failed", error=str(e)
                         )
+                    finally:
+                        if task["stage"] != "awaiting_confirmation" and (
+                            archive := task.pop("cached_archive", None)
+                        ):
+                            await asyncio.to_thread(remove_plugin_download, archive)
         finally:
             self._plugin_task_worker = None
 
@@ -1256,22 +1147,14 @@ class PluginsRoutes(Routes):
             )
         return info
 
-    async def update_plugin(
-        self, plugin_id: str, payload: PluginUpdateRequest
-    ) -> PluginInstallResult:
-        tasks = await self.enqueue_task_updates(
-            PluginUpdateQueueRequest(
-                items=[dict(plugin_id=plugin_id, **payload.model_dump())]
-            )
-        )
-        return await self._wait_for_plugin_task(tasks[0].task_id)
-
     async def _update_plugin_locked(
         self,
         plugin_id: str,
         payload: PluginUpdateRequest,
         plugin_manager,
         on_stage: Callable[[str], None] | None = None,
+        approved_core_version: str | None = None,
+        cached_archive: Path | None = None,
     ) -> PluginInstallResult:
         info = self._validate_plugin_update(plugin_id, plugin_manager)
         plugin_dir = plugin_manager.get_plugin_module_path(plugin_id)
@@ -1288,6 +1171,8 @@ class PluginsRoutes(Routes):
                 commit_sha=payload.commit_sha,
                 target_dir=plugin_dir,
                 expected_plugin_id=plugin_id,
+                approved_core_version=approved_core_version,
+                cached_archive=cached_archive,
             )
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))

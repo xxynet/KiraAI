@@ -390,26 +390,6 @@ class PluginInstallResult(PluginItem):
     warnings: list[str] = Field(default_factory=list)
 
 
-class PluginInstallTask(BaseModel):
-    """A background GitHub plugin installation task."""
-
-    task_id: str
-    repo_url: str
-    commit_sha: str | None = None
-    status: Literal["installing", "completed", "failed", "cancelled"]
-    stage: Literal[
-        "downloading",
-        "installing_dependencies",
-        "loading",
-        "completed",
-        "failed",
-        "cancelled",
-    ]
-    plugin_id: str | None = None
-    error: str | None = None
-    warnings: list[str] = Field(default_factory=list)
-
-
 class PluginUpdateCheckItem(BaseModel):
     plugin_id: str
     current_version: str = ""
@@ -444,27 +424,6 @@ class PluginUpdateQueueRequest(BaseModel):
     items: list[PluginUpdateQueueItem] = Field(min_length=1, max_length=100)
 
 
-class PluginUpdateTask(BaseModel):
-    """An in-memory queued plugin update."""
-
-    task_id: str
-    plugin_id: str
-    name: str
-    commit_sha: str | None = None
-    status: Literal["queued", "running", "completed", "failed", "cancelled"]
-    stage: Literal[
-        "queued",
-        "downloading",
-        "installing_dependencies",
-        "loading",
-        "completed",
-        "failed",
-        "cancelled",
-    ]
-    error: str | None = None
-    warnings: list[str] = Field(default_factory=list)
-
-
 class PluginTask(BaseModel):
     """An installation or update in the shared in-memory FIFO queue."""
 
@@ -476,7 +435,11 @@ class PluginTask(BaseModel):
     repo_url: str | None = None
     commit_sha: str | None = None
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    required_core_version: str | None = None
+    current_core_version: str | None = None
+    confirmation_id: str | None = None
     stage: Literal[
+        "awaiting_confirmation",
         "queued",
         "downloading",
         "extracting",
