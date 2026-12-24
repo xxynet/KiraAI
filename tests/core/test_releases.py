@@ -339,14 +339,28 @@ def test_recovery_preserves_restored_file_when_backup_missing_before_journal_sav
     assert target.read_text(encoding="utf-8") == "old core" and not (root / JOURNAL_NAME).exists()
 
 
-def test_apply_failure_logs_rollback_errors(tmp_path: Path, monkeypatch, caplog) -> None:
+def test_apply_failure_logs_rollback_errors(tmp_path: Path, monkeypatch) -> None:
+    from core.logging_manager import get_logger
+
     root = tmp_path / "app"
     root.mkdir()
     tx = UpdateTransaction(root, Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root)), ["missing.py"])
     monkeypatch.setattr(tx, "rollback", lambda: ["Update recovery could not restore 'x': locked"])
-    with caplog.at_level(logging.ERROR, logger="core.utils.update_transaction"), pytest.raises(ValueError, match="missing.py"):
-        tx.apply()
-    assert "Update recovery could not restore 'x': locked" in caplog.messages
+    records: list[str] = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record.getMessage())
+
+    tx_logger = get_logger("update_transaction", "blue")
+    handler = _CaptureHandler(level=logging.ERROR)
+    tx_logger.addHandler(handler)
+    try:
+        with pytest.raises(ValueError, match="missing.py"):
+            tx.apply()
+    finally:
+        tx_logger.removeHandler(handler)
+    assert "Update recovery could not restore 'x': locked" in records
 
 
 def test_rollback_preserves_original_dangling_symlink(tmp_path: Path) -> None:
