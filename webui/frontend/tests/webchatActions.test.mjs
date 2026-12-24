@@ -21,6 +21,7 @@ const message = { id: 'original', chain: [{ type: 'text', text: '**Raw text**' }
 function setup(code = compiled, props = { message, disabled: false }, api = {}) {
   const exports = {}, events = [], notifications = [], errors = [], copied = []
   let timeout, cleared = false
+  const activated = [], deactivated = []
   const mounted = [], documentListeners = new Map(), windowListeners = new Map()
   const context = {
     exports, AbortController, Event,
@@ -39,7 +40,7 @@ function setup(code = compiled, props = { message, disabled: false }, api = {}) 
     setTimeout: fn => { timeout = fn; cleared = false; return 1 },
     clearTimeout: () => { cleared = true },
     require(id) {
-      if (id === 'vue') return { ...Vue, onMounted: fn => mounted.push(fn), onBeforeUnmount() {}, onDeactivated() {}, useId: () => 'test-menu', watch() {} }
+      if (id === 'vue') return { ...Vue, onMounted: fn => mounted.push(fn), onBeforeUnmount() {}, onActivated: fn => activated.push(fn), onDeactivated: fn => deactivated.push(fn), useId: () => 'test-menu', watch() {} }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key, locale: Vue.ref('en') }) }
       if (id === '@/composables/useNotification') return { notify: (...args) => notifications.push(args) }
       if (id === './messageText' || id === '@/components/webchat/messageText') return textExports
@@ -50,8 +51,33 @@ function setup(code = compiled, props = { message, disabled: false }, api = {}) 
   }
   runInNewContext(code, context)
   const state = exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) })
-  return { state, context, events, notifications, copied, errors, mount: () => mounted.forEach(fn => fn()), documentListeners, windowListeners, fire: () => { if (!cleared) timeout?.() } }
+  return { state, context, events, notifications, copied, errors,
+    activate: () => activated.forEach(fn => fn()), deactivate: () => deactivated.forEach(fn => fn()),
+    mount: () => mounted.forEach(fn => fn()), documentListeners, windowListeners, fire: () => { if (!cleared) timeout?.() } }
 }
+
+test('main chat restores history or follows new messages after switching to an agent', () => {
+  const { state, activate, deactivate } = setup(viewCompiled, {})
+  const list = { scrollHeight: 1200, clientHeight: 400, scrollTop: 800 }
+  state.messageList.value = list
+  state.onMessageScroll()
+  list.scrollTop = 320
+  state.onMessageScroll()
+  deactivate()
+  list.scrollTop = 0
+  state.onMessageScroll()
+  list.scrollHeight += 200
+  activate()
+  assert.equal(list.scrollTop, 320)
+
+  list.scrollTop = 1000
+  state.onMessageScroll()
+  deactivate()
+  list.scrollTop = 0
+  list.scrollHeight += 200
+  activate()
+  assert.equal(list.scrollTop, list.scrollHeight)
+})
 
 test('copy preserves raw Markdown and represents quotes and media without archive paths', () => {
   assert.equal(textExports.messageText([
