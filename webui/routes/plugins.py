@@ -836,6 +836,9 @@ class PluginsRoutes(Routes):
             "warnings": [],
             "payload": payload,
         }
+        if source == "github":
+            # Snapshot this attempt's mirror, keeping the original request for retries.
+            task["github_mirror"] = self._resolve_github_mirror(payload)
         self._plugin_tasks[task["task_id"]] = task
         self._start_plugin_worker()
         return task
@@ -859,9 +862,6 @@ class PluginsRoutes(Routes):
                     )
                 return self._serialize_plugin_task(task)
         self._check_queue_capacity()
-        payload = payload.model_copy(
-            update={"gh_proxy": self._resolve_github_mirror(payload)}
-        )
         task = self._add_plugin_task(
             "install", "github", display_name or repo_url, payload
         )
@@ -924,10 +924,7 @@ class PluginsRoutes(Routes):
                     "update",
                     "github",
                     info.display_name or item.plugin_id,
-                    PluginUpdateRequest(
-                        gh_proxy=self._resolve_github_mirror(item),
-                        commit_sha=item.commit_sha,
-                    ),
+                    item,
                 )
                 task.update(
                     plugin_id=item.plugin_id,
@@ -1009,9 +1006,7 @@ class PluginsRoutes(Routes):
             )
         if task["operation"] == "install":
             return await self.enqueue_github_install(task["payload"])
-        request = PluginUpdateQueueRequest(
-            items=[dict(plugin_id=task["plugin_id"], **task["payload"].model_dump())]
-        )
+        request = PluginUpdateQueueRequest(items=[task["payload"]])
         return (await self.enqueue_task_updates(request))[0]
 
     def _finish_plugin_task(self, task_data, **values):
@@ -1042,17 +1037,16 @@ class PluginsRoutes(Routes):
             options["cached_archive"] = archive
         if approved := task.pop("approved_core_version", None):
             options["approved_core_version"] = approved
-        if task["operation"] == "update":
-            return await self._update_plugin_locked(
-                task["plugin_id"], task["payload"], manager, **options
-            )
         if task["source"] == "upload":
             return await self._install_from_upload_locked(
                 task["payload"], manager, **options
             )
-        return await self._install_from_github_locked(
-            task["payload"], manager, **options
-        )
+        payload = task["payload"].model_copy(update={"gh_proxy": task["github_mirror"]})
+        if task["operation"] == "update":
+            return await self._update_plugin_locked(
+                task["plugin_id"], payload, manager, **options
+            )
+        return await self._install_from_github_locked(payload, manager, **options)
 
     async def _run_plugin_queue(self) -> None:
         try:
