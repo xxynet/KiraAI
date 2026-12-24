@@ -320,36 +320,10 @@ export interface PluginInstallGithubRequest {
   commit_sha?: string | null
 }
 
-export interface PluginInstallResult extends PluginItem {
-  warnings: string[]
-}
-
-export interface PluginInstallTask {
-  task_id: string
-  repo_url: string
-  commit_sha?: string | null
-  status: 'installing' | 'completed' | 'failed' | 'cancelled'
-  stage: 'downloading' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
-  plugin_id?: string | null
-  error?: string | null
-  warnings: string[]
-}
-
 export interface PluginUpdateQueueItem {
   plugin_id: string
   gh_proxy?: string | null
   commit_sha?: string | null
-}
-
-export interface PluginUpdateTask {
-  task_id: string
-  plugin_id: string
-  name: string
-  commit_sha?: string | null
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-  stage: 'queued' | 'downloading' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
-  error?: string | null
-  warnings: string[]
 }
 
 export interface PluginTask {

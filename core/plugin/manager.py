@@ -919,6 +919,13 @@ class PluginManager:
                     f"Plugin {plugin_id} still failed after dependency install"
                 )
 
+    def _record_initialization_error(self, plugin_id: str, message: str) -> None:
+        logger.error(message)
+        info = self.get_plugin_info(plugin_id)
+        if info is not None:
+            info.status = "error"
+            info.error = message
+
     async def init_plugin(self, plugin_id: str | None = None):
         if plugin_id is None:
             for pid in list(registry._plugin_classes.keys()):
@@ -960,7 +967,9 @@ class PluginManager:
         try:
             instance = plugin_cls(self.ctx, cfg)
         except Exception as e:
-            logger.error(f"Failed to instantiate plugin {plugin_id}: {e}")
+            self._record_initialization_error(
+                plugin_id, f"Failed to instantiate plugin {plugin_id}: {e}"
+            )
             self.clear_plugin_webui_theme(plugin_id)
             return
         self.plugin_instances[plugin_id] = instance
@@ -969,11 +978,13 @@ class PluginManager:
             await instance.initialize()
             initialized = True
         except BaseException as e:
-            logger.error(f"Failed to initialize plugin {plugin_id}: {e}")
             self.plugin_instances.pop(plugin_id, None)
             await self._cleanup_plugin_components(plugin_id)
             if not isinstance(e, Exception):
                 raise
+            self._record_initialization_error(
+                plugin_id, f"Failed to initialize plugin {plugin_id}: {e}"
+            )
         if initialized:
             self._register_plugin_tools_for(plugin_id)
             self._register_plugin_hooks_for(plugin_id)
@@ -985,6 +996,10 @@ class PluginManager:
                 bindings.register_pages(plugin_id)
                 bindings.register_static(plugin_id)
             self._register_plugin_widgets_for(plugin_id)
+            info = self.get_plugin_info(plugin_id)
+            if info is not None:
+                info.error = None
+                info.status = "ready"
 
     async def terminate(self, plugin_id: str | None = None):
         """Terminate a specific plugin if plugin_id is given, terminate all if not given"""

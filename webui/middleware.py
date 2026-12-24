@@ -7,7 +7,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-PLUGIN_UPLOAD_PATH = "/api/plugins/install/upload"
+PLUGIN_UPLOAD_PATH = "/api/plugins/tasks/install/upload"
 MAX_PLUGIN_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
@@ -22,8 +22,7 @@ class PluginUploadSizeLimitMiddleware:
         if (
             scope["type"] != "http"
             or scope["method"] != "POST"
-            or scope["path"]
-            not in {PLUGIN_UPLOAD_PATH, "/api/plugins/tasks/install/upload"}
+            or scope["path"] != PLUGIN_UPLOAD_PATH
         ):
             await self.app(scope, receive, send)
             return

@@ -67,18 +67,18 @@ async def test_fifo_deduplicates_queued_and_running_updates(routes, monkeypatch)
 
     monkeypatch.setattr(routes, "_update_plugin_locked", update)
     await routes._plugin_install_lock.acquire()
-    first = await routes.enqueue_plugin_updates(queue_request("a", "b", "a", commit_sha="a" * 40, gh_proxy="auto"))
-    duplicate = await routes.enqueue_plugin_updates(queue_request("b", commit_sha="b" * 40))
+    first = await routes.enqueue_task_updates(queue_request("a", "b", "a", commit_sha="a" * 40, gh_proxy="auto"))
+    duplicate = await routes.enqueue_task_updates(queue_request("b", commit_sha="b" * 40))
     worker = routes._plugin_task_worker
     assert len(first) == 2
     assert duplicate[0].task_id == first[1].task_id
     assert duplicate[0].commit_sha == "a" * 40
-    assert all(task.status == "queued" for task in await routes.list_update_tasks())
+    assert all(task.status == "queued" for task in await routes.list_plugin_tasks())
     routes._plugin_install_lock.release()
 
     try:
         await asyncio.wait_for(started.wait(), 2)
-        duplicate = await routes.enqueue_plugin_updates(queue_request("a", "c"))
+        duplicate = await routes.enqueue_task_updates(queue_request("a", "c"))
         assert duplicate[0].task_id == first[0].task_id
         assert routes._plugin_tasks[first[0].task_id]["stage"] == "installing_dependencies"
         assert len(calls) == 1
@@ -87,7 +87,7 @@ async def test_fifo_deduplicates_queued_and_running_updates(routes, monkeypatch)
         await asyncio.wait_for(worker, 2)
 
     assert calls == [("a", "a" * 40, "auto"), ("b", "a" * 40, "auto"), ("c", None, None)]
-    assert all(task.status == "completed" for task in await routes.list_update_tasks())
+    assert all(task.status == "completed" for task in await routes.list_plugin_tasks())
 
 
 @pytest.mark.asyncio
@@ -106,16 +106,16 @@ async def test_failure_does_not_stop_queue_and_failed_item_can_be_retried(routes
         return install_result(plugin_id)
 
     monkeypatch.setattr(routes, "_update_plugin_locked", update)
-    first = await routes.enqueue_plugin_updates(queue_request("a", "b"))
+    first = await routes.enqueue_task_updates(queue_request("a", "b"))
     await asyncio.wait_for(routes._plugin_task_worker, 2)
-    tasks = await routes.list_update_tasks()
+    tasks = await routes.list_plugin_tasks()
     assert [task.status for task in tasks] == ["failed", "completed"]
     assert tasks[0].error
-    retried = await routes.enqueue_plugin_updates(queue_request("a"))
+    retried = await routes.enqueue_task_updates(queue_request("a"))
     assert retried[0].task_id != first[0].task_id
     await asyncio.wait_for(routes._plugin_task_worker, 2)
     assert calls == ["a", "b", "a"]
-    assert (await routes.list_update_tasks())[-1].status == "completed"
+    assert (await routes.list_plugin_tasks())[-1].status == "completed"
 
 
 @pytest.mark.asyncio
@@ -132,18 +132,18 @@ async def test_cancel_only_waiting_items_and_continue_after_cancel(routes, monke
         return install_result(plugin_id)
 
     monkeypatch.setattr(routes, "_update_plugin_locked", update)
-    tasks = await routes.enqueue_plugin_updates(queue_request("a", "b", "c"))
+    tasks = await routes.enqueue_task_updates(queue_request("a", "b", "c"))
     worker = routes._plugin_task_worker
     try:
         await asyncio.wait_for(started.wait(), 2)
         with pytest.raises(HTTPException) as error:
-            await routes.cancel_update_task(tasks[0].task_id)
+            await routes.cancel_plugin_task(tasks[0].task_id)
         assert error.value.status_code == 409
-        cancelled = await routes.cancel_update_task(tasks[1].task_id)
+        cancelled = await routes.cancel_plugin_task(tasks[1].task_id)
         assert cancelled.status == "cancelled"
-        assert (await routes.cancel_update_task(tasks[1].task_id)).status == "cancelled"
+        assert (await routes.cancel_plugin_task(tasks[1].task_id)).status == "cancelled"
         with pytest.raises(HTTPException) as error:
-            await routes.cancel_update_task("missing")
+            await routes.cancel_plugin_task("missing")
         assert error.value.status_code == 404
     finally:
         release.set()
@@ -154,11 +154,11 @@ async def test_cancel_only_waiting_items_and_continue_after_cancel(routes, monke
 @pytest.mark.asyncio
 async def test_update_waits_for_installation_and_protects_runtime_mutations(routes):
     await routes._plugin_install_lock.acquire()
-    tasks = await routes.enqueue_plugin_updates(queue_request("a"))
+    tasks = await routes.enqueue_task_updates(queue_request("a"))
     worker = routes._plugin_task_worker
     try:
         await asyncio.sleep(0)
-        assert (await routes.list_update_tasks())[0].status == "queued"
+        assert (await routes.list_plugin_tasks())[0].status == "queued"
         mutations = [
             lambda: routes.reload_plugin("a"),
             lambda: routes.delete_plugin("a", False, False),
@@ -177,18 +177,18 @@ async def test_update_waits_for_installation_and_protects_runtime_mutations(rout
 @pytest.mark.asyncio
 async def test_batch_validation_is_atomic_and_capacity_does_not_drop_work(routes, monkeypatch):
     with pytest.raises(HTTPException) as error:
-        await routes.enqueue_plugin_updates(queue_request("a", "missing"))
+        await routes.enqueue_task_updates(queue_request("a", "missing"))
     assert error.value.status_code == 404
     assert not routes._plugin_tasks
     assert routes._plugin_task_worker is None
     monkeypatch.setattr(plugin_routes, "MAX_PENDING_PLUGIN_TASKS", 1)
     await routes._plugin_install_lock.acquire()
     try:
-        first = await routes.enqueue_plugin_updates(queue_request("a"))
+        first = await routes.enqueue_task_updates(queue_request("a"))
         with pytest.raises(HTTPException) as error:
-            await routes.enqueue_plugin_updates(queue_request("b"))
+            await routes.enqueue_task_updates(queue_request("b"))
         assert error.value.status_code == 409
-        assert (await routes.enqueue_plugin_updates(queue_request("a")))[0].task_id == first[0].task_id
+        assert (await routes.enqueue_task_updates(queue_request("a")))[0].task_id == first[0].task_id
     finally:
         routes._plugin_install_lock.release()
         await asyncio.wait_for(routes._plugin_task_worker, 2)
@@ -213,7 +213,7 @@ async def test_queue_api_returns_immediately_and_can_restore_tasks(routes):
     transport = httpx.ASGITransport(app=routes.app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post("/api/plugins/updates/tasks", json={
+            response = await client.post("/api/plugins/tasks/updates", json={
                 "items": [{"plugin_id": "a", "commit_sha": "A" * 40, "gh_proxy": "auto"}],
             })
             assert response.status_code == 200
@@ -221,11 +221,11 @@ async def test_queue_api_returns_immediately_and_can_restore_tasks(routes):
             assert task["status"] == "queued"
             assert task["commit_sha"] == "a" * 40
             assert "payload" not in task
-            restored = await client.get("/api/plugins/updates/tasks")
+            restored = await client.get("/api/plugins/tasks")
             assert restored.json() == [task]
-            invalid = await client.post("/api/plugins/updates/tasks", json={"items": []})
+            invalid = await client.post("/api/plugins/tasks/updates", json={"items": []})
             assert invalid.status_code == 422
-            cancelled = await client.post(f"/api/plugins/updates/tasks/{task['task_id']}/cancel")
+            cancelled = await client.post(f"/api/plugins/tasks/{task['task_id']}/cancel")
             assert cancelled.json()["status"] == "cancelled"
     finally:
         routes._plugin_install_lock.release()
@@ -285,7 +285,7 @@ async def test_clear_finished_records_preserves_running_and_queued_updates(route
         return install_result(plugin_id)
 
     monkeypatch.setattr(routes, "_update_plugin_locked", update)
-    tasks = await routes.enqueue_plugin_updates(queue_request("a", "b", "c"))
+    tasks = await routes.enqueue_task_updates(queue_request("a", "b", "c"))
     worker = routes._plugin_task_worker
     try:
         await asyncio.wait_for(started.wait(), 2)
@@ -293,11 +293,11 @@ async def test_clear_finished_records_preserves_running_and_queued_updates(route
         for status in ("failed", "cancelled"):
             record = {**finished, "task_id": status, "status": status, "stage": status}
             routes._plugin_tasks[status] = record
-        remaining = await routes.clear_finished_update_tasks()
+        remaining = await routes.clear_finished_plugin_tasks()
         assert [(task.plugin_id, task.status) for task in remaining] == [("b", "running"), ("c", "queued")]
         assert set(routes._plugin_tasks) == {tasks[1].task_id, tasks[2].task_id}
         assert routes._plugin_task_worker is worker
-        assert [(task.plugin_id, task.status) for task in await routes.clear_finished_update_tasks()] == [
+        assert [(task.plugin_id, task.status) for task in await routes.clear_finished_plugin_tasks()] == [
             ("b", "running"), ("c", "queued"),
         ]
     finally:
@@ -305,32 +305,32 @@ async def test_clear_finished_records_preserves_running_and_queued_updates(route
         await asyncio.wait_for(worker, 2)
 
     assert calls == ["a", "b", "c"]
-    assert [(task.plugin_id, task.status) for task in await routes.list_update_tasks()] == [
+    assert [(task.plugin_id, task.status) for task in await routes.list_plugin_tasks()] == [
         ("b", "completed"), ("c", "completed"),
     ]
-    assert await routes.clear_finished_update_tasks() == []
-    assert await routes.clear_finished_update_tasks() == []
+    assert await routes.clear_finished_plugin_tasks() == []
+    assert await routes.clear_finished_plugin_tasks() == []
 
 
 @pytest.mark.asyncio
 async def test_clear_history_api_requires_auth_and_stays_cleared_after_refresh(routes):
     routes.register()
-    created = await routes.enqueue_plugin_updates(queue_request("a"))
+    created = await routes.enqueue_task_updates(queue_request("a"))
     await asyncio.wait_for(routes._plugin_task_worker, 2)
     transport = httpx.ASGITransport(app=routes.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        unauthorized = await client.delete("/api/plugins/updates/tasks")
+        unauthorized = await client.delete("/api/plugins/tasks")
         assert unauthorized.status_code == 401
         assert created[0].task_id in routes._plugin_tasks
         routes.app.dependency_overrides[require_auth] = lambda: "test-user"
-        cleared = await client.delete("/api/plugins/updates/tasks")
+        cleared = await client.delete("/api/plugins/tasks")
         assert cleared.status_code == 200
         assert cleared.json() == []
-        assert (await client.get("/api/plugins/updates/tasks")).json() == []
-        assert (await client.delete("/api/plugins/updates/tasks")).json() == []
-        new_tasks = await routes.enqueue_plugin_updates(queue_request("a"))
+        assert (await client.get("/api/plugins/tasks")).json() == []
+        assert (await client.delete("/api/plugins/tasks")).json() == []
+        new_tasks = await routes.enqueue_task_updates(queue_request("a"))
         await asyncio.wait_for(routes._plugin_task_worker, 2)
-        restored = (await client.get("/api/plugins/updates/tasks")).json()
+        restored = (await client.get("/api/plugins/tasks")).json()
         assert len(restored) == 1
         assert restored[0]["task_id"] == new_tasks[0].task_id
         assert restored[0]["task_id"] != created[0].task_id

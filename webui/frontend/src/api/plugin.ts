@@ -4,11 +4,8 @@ import type {
   PluginComponent,
   PluginConfigUpdateRequest,
   PluginInstallGithubRequest,
-  PluginInstallResult,
-  PluginInstallTask,
   PluginUpdateCheckItem,
   PluginUpdateQueueItem,
-  PluginUpdateTask,
   PluginTask,
 } from '@/types'
 
@@ -48,54 +45,8 @@ export function deletePlugin(pluginId: string, options?: { deleteConfig?: boolea
   return apiClient.delete(`/plugins/${encodeURIComponent(pluginId)}${qs ? '?' + qs : ''}`)
 }
 
-export function installFromGithub(data: PluginInstallGithubRequest) {
-  return apiClient.post<PluginInstallResult>('/plugins/install/github', data)
-}
-
-export function installFromUpload(file: File) {
-  const formData = new FormData()
-  formData.append('file', file)
-  return apiClient.post<PluginInstallResult>('/plugins/install/upload', formData)
-}
-
-export function startGithubInstallTask(data: PluginInstallGithubRequest) {
-  return apiClient.post<PluginInstallTask>('/plugins/install/github/tasks', data)
-}
-
-export function getActivePluginInstallTask() {
-  return apiClient.get<PluginInstallTask | null>('/plugins/install/tasks/active')
-}
-
-export function getPluginInstallTask(taskId: string) {
-  return apiClient.get<PluginInstallTask>(`/plugins/install/tasks/${encodeURIComponent(taskId)}`)
-}
-
-export function cancelPluginInstallTask(taskId: string) {
-  return apiClient.post<PluginInstallTask>(`/plugins/install/tasks/${encodeURIComponent(taskId)}/cancel`)
-}
-
 export function checkPluginUpdates() {
   return apiClient.post<PluginUpdateCheckItem[]>('/plugins/updates/check')
-}
-
-export function updatePlugin(pluginId: string, data?: { gh_proxy?: string | null; commit_sha?: string | null }) {
-  return apiClient.post<PluginInstallResult>(`/plugins/${encodeURIComponent(pluginId)}/update`, data || {})
-}
-
-export function enqueuePluginUpdates(items: PluginUpdateQueueItem[]) {
-  return apiClient.post<PluginUpdateTask[]>('/plugins/updates/tasks', { items })
-}
-
-export function getPluginUpdateTasks() {
-  return apiClient.get<PluginUpdateTask[]>('/plugins/updates/tasks')
-}
-
-export function cancelPluginUpdateTask(taskId: string) {
-  return apiClient.post<PluginUpdateTask>('/plugins/updates/tasks/' + encodeURIComponent(taskId) + '/cancel')
-}
-
-export function clearFinishedPluginUpdateTasks() {
-  return apiClient.delete<PluginUpdateTask[]>('/plugins/updates/tasks')
 }
 
 export function enqueueGithubInstall(data: PluginInstallGithubRequest) {

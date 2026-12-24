@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -16,7 +17,6 @@ from webui.models import (
     PluginInstallGithubRequest,
     PluginInstallResult,
     PluginUpdateQueueRequest,
-    PluginUpdateRequest,
 )
 from webui.routes.auth import require_auth
 from webui.routes.plugins import PluginsRoutes
@@ -158,9 +158,8 @@ async def test_cancel_running_install_keeps_queue_alive_and_cleans_directory(tmp
     await routes.cancel_plugin_task(task.task_id)
     await routes.cancel_plugin_task(task.task_id)
     monkeypatch.setattr(routes, "_install_from_upload_locked", later)
-    next_task = await routes.enqueue_upload_install(upload())
+    await routes.enqueue_upload_install(upload())
     await asyncio.wait_for(worker, 2)
-    await asyncio.wait_for(routes._plugin_tasks[next_task.task_id]["done"].wait(), 2)
     assert not install_dir.exists()
     assert [task.status for task in await routes.list_plugin_tasks()] == ["cancelled", "completed"]
 
@@ -215,7 +214,7 @@ async def test_install_failure_continues_queue_and_retry_keeps_commit(routes, mo
     assert (await routes.list_plugin_tasks())[-1].status == "completed"
     assert attempts[1].commit_sha == "a" * 40
     assert attempts[1].gh_proxy == "auto"
-    assert (await routes.list_update_tasks())[0].plugin_id == "existing"
+    assert tasks[2].plugin_id == "existing"
 
 
 @pytest.mark.asyncio
@@ -268,8 +267,7 @@ async def test_unified_api_auth_restore_cancel_retry_and_private_fields(routes):
             assert archive.status_code == 200
             restored = (await client.get("/api/plugins/tasks")).json()
             assert [item["operation"] for item in restored] == ["install", "update", "install"]
-            legacy = (await client.get("/api/plugins/updates/tasks")).json()
-            assert len(legacy) == 1 and legacy[0]["task_id"] == updated.json()[0]["task_id"]
+            assert restored[1]["task_id"] == updated.json()[0]["task_id"]
             assert (await client.post(f"/api/plugins/tasks/{task['task_id']}/cancel")).json()["status"] == "cancelled"
             retry = await client.post(f"/api/plugins/tasks/{task['task_id']}/retry")
             assert retry.status_code == 200 and retry.json()["task_id"] != task["task_id"]
@@ -278,54 +276,6 @@ async def test_unified_api_auth_restore_cancel_retry_and_private_fields(routes):
             worker = routes._plugin_task_worker
     await asyncio.wait_for(worker, 2)
     assert [call[0] for call in routes.calls] == ["update", "upload", "install"]
-
-
-@pytest.mark.asyncio
-async def test_legacy_synchronous_endpoints_join_shared_queue(routes, monkeypatch):
-    upload_queued = asyncio.Event()
-    enqueue_upload = routes.enqueue_upload_install
-
-    async def signal_upload(file):
-        task = await enqueue_upload(file)
-        upload_queued.set()
-        return task
-
-    monkeypatch.setattr(routes, "enqueue_upload_install", signal_upload)
-    async with routes._plugin_install_lock:
-        first = await routes.start_github_install_task(github("first"))
-        assert first.status == "installing"
-        legacy = asyncio.create_task(routes.install_from_github(github("second")))
-        await asyncio.sleep(0)
-        legacy_upload = asyncio.create_task(routes.install_from_upload(upload()))
-        await asyncio.wait_for(upload_queued.wait(), 2)
-        legacy_update = asyncio.create_task(routes.update_plugin("existing", PluginUpdateRequest()))
-        await asyncio.sleep(0)
-        assert len(await routes.list_plugin_tasks()) == 4
-        worker = routes._plugin_task_worker
-    installed, archived, updated = await asyncio.wait_for(asyncio.gather(legacy, legacy_upload, legacy_update), 2)
-    await asyncio.wait_for(worker, 2)
-    assert [installed.id, archived.id, updated.id] == ["second", "uploaded", "existing"]
-    assert [call[0] for call in routes.calls] == ["install", "install", "upload", "update"]
-    assert (await routes.get_install_task(first.task_id)).status == "completed"
-
-
-@pytest.mark.asyncio
-async def test_legacy_result_preserves_initialization_error_and_http_status(routes, monkeypatch):
-    async def failed_load(*args, **kwargs):
-        return result("new", status="error", error="Initialization failed")
-
-    monkeypatch.setattr(routes, "_install_from_github_locked", failed_load)
-    installed = await routes.install_from_github(github())
-    assert installed.status == "error" and installed.error == "Initialization failed"
-    assert (await routes.list_plugin_tasks())[0].status == "failed"
-
-    async def failed_download(*args, **kwargs):
-        raise HTTPException(422, "Download failed")
-
-    monkeypatch.setattr(routes, "_install_from_github_locked", failed_download)
-    with pytest.raises(HTTPException) as error:
-        await routes.install_from_github(github("other"))
-    assert error.value.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -484,10 +434,6 @@ async def test_version_warning_does_not_block_batch(routes, monkeypatch):
     first, second = await routes.list_plugin_tasks()
     assert first.stage == "awaiting_confirmation"
     assert second.status == "completed"
-    assert (await routes.list_update_tasks())[0].status == "failed"
-    with pytest.raises(HTTPException) as blocked:
-        await routes._wait_for_plugin_task(first.task_id)
-    assert blocked.value.status_code == 409
 
 
 @pytest.mark.asyncio
@@ -520,3 +466,50 @@ def test_incompatible_plugin_load_only_warns(tmp_path, monkeypatch):
     assert manager._load_plugin_meta(tmp_path, "existing") == "existing"
     assert "existing" not in registry._plugin_load_errors
     assert any("existing" in msg and ">=9999" in msg for msg in warnings)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["__init__", "initialize"])
+async def test_initialization_failure_marks_plugin_and_install_task_failed(tmp_path, monkeypatch, method):
+    for field in ("_plugin_module_dirs", "_plugin_module_paths", "_plugin_manifests",
+                  "_plugin_infos", "_plugin_load_errors", "_plugin_components",
+                  "_plugin_classes", "_module_to_plugin", "_plugin_schemas"):
+        monkeypatch.setattr(registry, field, {})
+    for name in ("plugins", "plugins.existing", "plugins.existing.main"):
+        monkeypatch.setitem(sys.modules, name, None)
+        sys.modules.pop(name)
+    monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
+    monkeypatch.setattr(manager_module, "PLUGIN_CONFIG_DIR", tmp_path / "config")
+    manager = manager_module.PluginManager()
+    manager.plugin_dir = tmp_path / "plugins"
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
+    source = f'''
+from core.plugin.base import BasePlugin
+
+class Example(BasePlugin):
+    fail = True
+
+    def __init__(self, ctx, cfg):
+        if self.fail and "{method}" == "__init__":
+            raise RuntimeError("constructor failed")
+
+    async def initialize(self):
+        if self.fail:
+            raise RuntimeError("initialize failed")
+
+    async def terminate(self):
+        pass
+'''
+    await routes.enqueue_upload_install(upload(versioned_archive(">=0", source)))
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    task, = await routes.list_plugin_tasks()
+    info = manager.get_plugin_info("existing")
+    assert info.status == "error"
+    assert task.status == "failed" and task.error == info.error
+    expected = "constructor failed" if method == "__init__" else "initialize failed"
+    assert expected in task.error
+    assert "existing" not in manager.plugin_instances
+    registry._plugin_classes["existing"].fail = False
+    await manager.init_plugin("existing")
+    assert info.status == "ready" and info.error is None
+    await manager.terminate("existing")
