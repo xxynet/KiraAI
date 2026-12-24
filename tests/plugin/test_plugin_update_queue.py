@@ -267,7 +267,7 @@ async def test_real_update_reports_stages_and_keeps_requested_commit(tmp_path, m
         "a", PluginUpdateRequest(commit_sha="a" * 40, gh_proxy="auto"), manager, on_stage=stages.append,
     )
     assert stages == ["installing_dependencies", "loading", "reload"]
-    assert calls == [{"gh_proxy": "auto", "commit_sha": "a" * 40, "target_dir": path, "expected_plugin_id": "a", "approved_core_version": None}]
+    assert calls == [{"gh_proxy": "auto", "commit_sha": "a" * 40, "target_dir": path, "expected_plugin_id": "a", "approved_core_version": None, "cached_archive": None}]
     assert result.warnings == ["Dependency warning"]
 
 

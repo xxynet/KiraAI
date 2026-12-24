@@ -3,10 +3,10 @@ Utilities for installing plugins at runtime from a GitHub URL or a zip archive.
 
 Flow
 ----
-  GitHub  : URL → stream-download to data/temp/<name>.zip
+  GitHub  : URL → stream-download to data/.plugin-downloads/<uuid>.zip
                   → extract to data/temp/extract_<id>/
                   → move   to data/plugins/<plugin_id>/
-                  → delete data/temp/<name>.zip
+                  → delete data/.plugin-downloads/<uuid>.zip
 
   Upload  : zip bytes → write to data/temp/upload_<uuid>.zip
                        → (same extract / move / delete steps)
@@ -71,6 +71,7 @@ class PluginVersionMismatch(Exception):
         super().__init__(error)
         self.required = required
         self.current = VERSION
+        self.archive: Path | None = None
 
 
 class PluginAlreadyInstalledError(ValueError):
@@ -105,6 +106,24 @@ async def _run_thread_worker(func: Callable, *args) -> Any:
         raise
 
 
+def _plugin_download_dir() -> Path:
+    return get_data_path() / ".plugin-downloads"
+
+
+def remove_plugin_download(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.exception(f"Failed to remove plugin download {path}")
+
+
+def cleanup_plugin_downloads() -> None:
+    """Discard downloads from the previous process before accepting plugin tasks."""
+    directory = _plugin_download_dir()
+    for path in directory.glob("*.zip"):
+        remove_plugin_download(path)
+
+
 async def install_from_github(
     repo_url: str,
     plugins_dir: Path,
@@ -115,6 +134,7 @@ async def install_from_github(
     target_dir: Path | None = None,
     expected_plugin_id: str | None = None,
     approved_core_version: str | None = None,
+    cached_archive: Path | None = None,
 ) -> Path:
     """
     Download a plugin from GitHub, extract it, and move it into plugins_dir.
@@ -142,6 +162,21 @@ async def install_from_github(
             char not in "0123456789abcdef" for char in commit_sha
         ):
             raise ValueError("commit_sha must be a full 40-character Git commit SHA")
+    temp_zip = cached_archive or await _download_github_archive(
+        owner, repo, commit_sha, proxy, gh_proxy
+    )
+    return await _extract_and_install(
+        temp_zip,
+        plugins_dir,
+        preferred_name=repo,
+        is_plugin_installed=is_plugin_installed,
+        target_dir=target_dir,
+        expected_plugin_id=expected_plugin_id,
+        approved_core_version=approved_core_version,
+    )
+
+
+async def _download_github_archive(owner, repo, commit_sha, proxy, gh_proxy) -> Path:
     archive_ref = commit_sha or "HEAD"
     direct_url = f"https://github.com/{owner}/{repo}/archive/{archive_ref}.zip"
 
@@ -154,7 +189,9 @@ async def install_from_github(
     else:
         url = direct_url
 
-    temp_zip = _temp_dir() / f"{repo}_{uuid.uuid4().hex[:8]}.zip"
+    directory = _plugin_download_dir()
+    await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+    temp_zip = directory / f"{uuid.uuid4().hex}.zip"
     logger.info(f"Downloading plugin {owner}/{repo} → {temp_zip.name}")
     if gh_proxy and gh_proxy != "auto":
         logger.info(f"Proxy: {gh_proxy}")
@@ -166,25 +203,14 @@ async def install_from_github(
             proxy=proxy,
             max_bytes=MAX_PLUGIN_ARCHIVE_BYTES,
         )
-    except asyncio.CancelledError:
-        temp_zip.unlink(missing_ok=True)
-        raise
-    except ValueError:
-        temp_zip.unlink(missing_ok=True)
+    except (asyncio.CancelledError, ValueError):
+        await asyncio.to_thread(remove_plugin_download, temp_zip)
         raise
     except Exception as e:
-        temp_zip.unlink(missing_ok=True)
+        await asyncio.to_thread(remove_plugin_download, temp_zip)
         raise ConnectionError(f"Failed to download from GitHub: {e}") from e
 
-    return await _extract_and_install(
-        temp_zip,
-        plugins_dir,
-        preferred_name=repo,
-        is_plugin_installed=is_plugin_installed,
-        target_dir=target_dir,
-        expected_plugin_id=expected_plugin_id,
-        approved_core_version=approved_core_version,
-    )
+    return temp_zip
 
 
 async def install_from_zip(
@@ -223,19 +249,15 @@ async def install_from_zip(
         temp_zip.unlink(missing_ok=True)
         raise OSError(f"Failed to write uploaded zip to temp: {e}") from e
 
-    try:
-        return await _extract_and_install(
-            temp_zip,
-            plugins_dir,
-            preferred_name=preferred_name,
-            is_plugin_installed=is_plugin_installed,
-            target_dir=target_dir,
-            expected_plugin_id=expected_plugin_id,
-            approved_core_version=approved_core_version,
-        )
-    except asyncio.CancelledError:
-        temp_zip.unlink(missing_ok=True)
-        raise
+    return await _extract_and_install(
+        temp_zip,
+        plugins_dir,
+        preferred_name=preferred_name,
+        is_plugin_installed=is_plugin_installed,
+        target_dir=target_dir,
+        expected_plugin_id=expected_plugin_id,
+        approved_core_version=approved_core_version,
+    )
 
 
 async def install_requirements(
@@ -362,16 +384,21 @@ async def _extract_and_install(
     approved_core_version: str | None = None,
 ) -> Path:
     """Extract and install a plugin archive without blocking the event loop."""
-    return await _run_thread_worker(
-        _extract_and_install_sync,
-        temp_zip,
-        plugins_dir,
-        preferred_name,
-        is_plugin_installed,
-        target_dir,
-        expected_plugin_id,
-        approved_core_version,
-    )
+    try:
+        return await _run_thread_worker(
+            _extract_and_install_sync,
+            temp_zip,
+            plugins_dir,
+            preferred_name,
+            is_plugin_installed,
+            target_dir,
+            expected_plugin_id,
+            approved_core_version,
+        )
+    except asyncio.CancelledError:
+        # A mismatch may have occurred in the worker after cancellation.
+        await asyncio.to_thread(remove_plugin_download, temp_zip)
+        raise
 
 
 def _extract_and_install_sync(
@@ -385,11 +412,11 @@ def _extract_and_install_sync(
 ) -> Path:
     """
     Extract temp_zip into a staging directory under data/temp/, move the result
-    to plugins_dir/<plugin_id>/, then delete the temp zip.
+    to plugins_dir/<plugin_id>/.
 
-    On any failure the temp zip and staging dir are cleaned up and the exception
-    is re-raised.
+    Only retain the archive when a task needs user confirmation.
     """
+    retained = False
     staging: Path | None = None
     try:
         try:
@@ -504,9 +531,15 @@ def _extract_and_install_sync(
         logger.info(f"Plugin '{plugin_id}' installed to {dest}")
         return dest
 
+    except PluginVersionMismatch as exc:
+        # Upload tasks already retain their original bytes.
+        if temp_zip.parent == _plugin_download_dir():
+            exc.archive = temp_zip
+            retained = True
+        raise
     finally:
-        # Always remove the temp zip
-        temp_zip.unlink(missing_ok=True)
+        if not retained:
+            remove_plugin_download(temp_zip)
         # Remove staging dir if the move didn't happen (failure path)
         if staging and staging.exists():
             shutil.rmtree(staging, ignore_errors=True)

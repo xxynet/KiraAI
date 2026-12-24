@@ -363,8 +363,10 @@ async def test_plugin_version_confirmation(tmp_path, monkeypatch, source, approv
         target.mkdir(parents=True)
         (target / "main.py").write_text("old")
     calls = []
+    downloads = []
 
     async def download(url, path, **kwargs):
+        downloads.append(Path(path))
         Path(path).write_bytes(archive)
 
     async def requirements(path, **kwargs):
@@ -398,6 +400,10 @@ async def test_plugin_version_confirmation(tmp_path, monkeypatch, source, approv
     assert warning.required_core_version == ">=9999"
     assert warning.current_core_version == plugin_installer.VERSION
     assert warning.confirmation_id
+    if source == "upload":
+        assert not list((tmp_path / "temp").glob("upload_*.zip"))
+    else:
+        assert len(downloads) == 1 and downloads[0].read_bytes() == archive
     assert not calls
     if source == "update":
         assert (target / "main.py").read_text() == "old"
@@ -419,6 +425,44 @@ async def test_plugin_version_confirmation(tmp_path, monkeypatch, source, approv
         await routes.confirm_plugin_task(warning.task_id, warning.confirmation_id)
     if source == "upload":
         assert "payload" not in routes._plugin_tasks[warning.task_id]
+    else:
+        assert len(downloads) == 1 and not downloads[0].exists()
+
+
+@pytest.mark.asyncio
+async def test_cached_update_removed_if_target_disappears(tmp_path, monkeypatch):
+    monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
+    downloads = []
+
+    async def download(url, path, **kwargs):
+        downloads.append(Path(path))
+        Path(path).write_bytes(versioned_archive(">=9999"))
+
+    monkeypatch.setattr(plugin_installer, "download_file", download)
+    info = SimpleNamespace(builtin=False, repo="https://github.com/example/existing", display_name="Existing")
+    manager = SimpleNamespace(plugin_dir=tmp_path, get_plugin_info=lambda _: info, get_plugin_module_path=lambda _: tmp_path / "existing")
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
+    await routes.enqueue_task_updates(updates("existing"))
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    warning, = await routes.list_plugin_tasks()
+    assert downloads[0].exists()
+    manager.get_plugin_info = lambda _: None
+    await routes.confirm_plugin_task(warning.task_id, warning.confirmation_id)
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    assert (await routes.list_plugin_tasks())[0].status == "failed"
+    assert len(downloads) == 1 and not downloads[0].exists()
+
+
+def test_cleanup_removes_only_plugin_downloads(tmp_path, monkeypatch):
+    monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
+    archive = tmp_path / ".plugin-downloads" / "stale.zip"
+    archive.parent.mkdir()
+    archive.touch()
+    other = tmp_path / "other.zip"
+    other.touch()
+    plugin_installer.cleanup_plugin_downloads()
+    assert not archive.exists()
+    assert other.exists()
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import copy
 import importlib
@@ -49,6 +50,7 @@ from .metadata import PluginInfo
 from .plugin_context import PluginContext
 from .plugin_installer import (
     check_core_version,
+    cleanup_plugin_downloads,
     install_requirements,
 )
 from .subagent import SubAgentPreset
@@ -846,6 +848,7 @@ class PluginManager:
         self.plugin_dir.mkdir(parents=True, exist_ok=True)
         self.plugin_data_dir.mkdir(parents=True, exist_ok=True)
 
+        await asyncio.to_thread(cleanup_plugin_downloads)
         await self._discover_builtin_plugins()
         await self._discover_user_plugins()
 

@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -20,6 +21,7 @@ from core.plugin.plugin_installer import (
     install_from_github,
     install_from_zip,
     install_requirements,
+    remove_plugin_download,
 )
 from core.plugin.store import PluginStore, extract_plugins
 from webui.models import (
@@ -600,6 +602,7 @@ class PluginsRoutes(Routes):
         plugin_manager,
         on_stage: Callable[[str], None] | None = None,
         approved_core_version: str | None = None,
+        cached_archive: Path | None = None,
     ) -> PluginInstallResult:
         try:
             plugin_dir = await install_from_github(
@@ -610,6 +613,7 @@ class PluginsRoutes(Routes):
                 commit_sha=payload.commit_sha,
                 is_plugin_installed=plugin_manager.has_plugin,
                 approved_core_version=approved_core_version,
+                cached_archive=cached_archive,
             )
         except PluginAlreadyInstalledError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
@@ -966,6 +970,8 @@ class PluginsRoutes(Routes):
         if task["status"] == "queued":
             self._clear_version_warning(task)
             self._finish_plugin_task(task, status="cancelled", stage="cancelled")
+            if archive := task.pop("cached_archive", None):
+                await asyncio.to_thread(remove_plugin_download, archive)
         elif task["status"] == "running":
             if task["operation"] == "update" or task["stage"] == "loading":
                 raise HTTPException(
@@ -1019,6 +1025,8 @@ class PluginsRoutes(Routes):
             return task.update(stage=stage)
 
         options = {"on_stage": on_stage}
+        if archive := task.get("cached_archive"):
+            options["cached_archive"] = archive
         if approved := task.pop("approved_core_version", None):
             options["approved_core_version"] = approved
         if task["operation"] == "update":
@@ -1052,7 +1060,7 @@ class PluginsRoutes(Routes):
                     task.update(
                         status="running",
                         stage="extracting"
-                        if task["source"] == "upload"
+                        if task["source"] == "upload" or task.get("cached_archive")
                         else "downloading",
                     )
                     task["task"] = asyncio.create_task(self._execute_plugin_task(task))
@@ -1090,6 +1098,8 @@ class PluginsRoutes(Routes):
                             raise
                     except PluginVersionMismatch as exc:
                         task.pop("task", None)
+                        if exc.archive:
+                            task["cached_archive"] = exc.archive
                         task.update(
                             status="queued",
                             stage="awaiting_confirmation",
@@ -1110,6 +1120,11 @@ class PluginsRoutes(Routes):
                         self._finish_plugin_task(
                             task, status="failed", stage="failed", error=str(e)
                         )
+                    finally:
+                        if task["stage"] != "awaiting_confirmation" and (
+                            archive := task.pop("cached_archive", None)
+                        ):
+                            await asyncio.to_thread(remove_plugin_download, archive)
         finally:
             self._plugin_task_worker = None
 
@@ -1139,6 +1154,7 @@ class PluginsRoutes(Routes):
         plugin_manager,
         on_stage: Callable[[str], None] | None = None,
         approved_core_version: str | None = None,
+        cached_archive: Path | None = None,
     ) -> PluginInstallResult:
         info = self._validate_plugin_update(plugin_id, plugin_manager)
         plugin_dir = plugin_manager.get_plugin_module_path(plugin_id)
@@ -1156,6 +1172,7 @@ class PluginsRoutes(Routes):
                 target_dir=plugin_dir,
                 expected_plugin_id=plugin_id,
                 approved_core_version=approved_core_version,
+                cached_archive=cached_archive,
             )
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
