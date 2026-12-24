@@ -1,5 +1,5 @@
 <template>
-  <div aria-hidden="true" class="snow" :class="{ compact }">
+  <div aria-hidden="true" class="snow" :class="{ compact, contained }">
     <svg
       v-for="flake in flakes"
       :key="flake.left"
@@ -17,13 +17,14 @@
 </template>
 
 <script setup lang="ts">
-const props = defineProps<{ compact?: boolean }>()
+const props = defineProps<{ compact?: boolean; contained?: boolean }>()
 
 // Stagger the initial positions so the first frame also works as a still image.
-const flakes = Array.from({ length: props.compact ? 8 : 36 }, (_, i) => {
-  const duration = (props.compact ? 7 : 16) + (i * 7) % 11
+const flakes = Array.from({ length: props.compact ? 8 : props.contained ? 18 : 36 }, (_, i) => {
+  const duration = (props.contained ? 4 : props.compact ? 7 : 16) + (i * 7) % (props.contained ? 5 : 11)
+  const left = props.contained ? 2 + i * 5.5 + (i * 7 % 3) : (i * 37 + 3) % 99
   return {
-    left: `${(i * 37 + 3) % 99}%`,
+    left: `${left}%`,
     width: `${(props.compact ? 6 : 9) + (i * 3) % 7}px`,
     opacity: 0.24 + (i % 4) * 0.1,
     animationDuration: `${duration}s`,
@@ -46,8 +47,20 @@ const flakes = Array.from({ length: props.compact ? 8 : 36 }, (_, i) => {
   color: #def4ff;
 }
 
+.contained,
 .compact {
   position: absolute;
+}
+
+.contained {
+  mask-image: linear-gradient(transparent, black 55%);
+}
+
+@media (max-width: 640px) {
+  .contained svg:nth-child(even) { display: none; }
+}
+
+.compact {
   mask-image: linear-gradient(to right, transparent 38%, black 62%);
 }
 

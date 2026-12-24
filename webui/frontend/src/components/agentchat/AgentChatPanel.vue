@@ -114,6 +114,7 @@
         </details>
       </section>
       <div class="ui-textarea composer-input relative rounded-3xl px-3 pb-3 pt-4">
+        <ComposerSnow :covered="detailsOpen || !!attachmentError || conversation.attachments.length > 0" />
         <UiTextarea ref="composerTextarea" v-model="conversation.draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @keydown="onComposerKey" @paste="pasteAttachments" />
         <div class="mt-3 flex items-center justify-between gap-3">
           <div class="flex items-center gap-2">
@@ -147,6 +148,7 @@ import { ArrowRight, Close, Delete, InfoFilled, Setting, Top } from '@element-pl
 import type { AgentChatPreset } from '@/api/agentChat'
 import { useAgentChatStore, type AgentChatMessage } from '@/stores/agentChat'
 import MessageMedia from '@/components/sessions/MessageMedia.vue'
+import ComposerSnow from '@/components/seasonal/ComposerSnow.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import ComposerAttachmentMenu from '@/components/webchat/ComposerAttachmentMenu.vue'
 import { IconRobot } from '@/components/icons'
