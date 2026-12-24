@@ -52,6 +52,7 @@ import CollapsibleSection from '@/components/common/CollapsibleSection.vue'
 import { getProviders } from '@/api/provider'
 import { getPersonas } from '@/api/persona'
 import { getSessions } from '@/api/session'
+import { modelPickerOptions, type PickerOption } from '@/components/common/pickerOptions'
 import { isInfoLike, isModelSelectLike, isPersonaSelectLike, isSessionSelectLike, isSectionLike } from '@/utils/configFieldTypes'
 
 const props = defineProps<{
@@ -66,9 +67,9 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { localize } = useLocalized()
 
-const modelSelectOptions = reactive<Record<string, { value: string; label: string }[]>>({})
+const modelSelectOptions = reactive<Record<string, PickerOption[]>>({})
 const personaSelectOptions = reactive<{ value: string; label: string }[]>([])
-const sessionSelectOptions = reactive<{ value: string; label: string }[]>([])
+const sessionSelectOptions = reactive<PickerOption[]>([])
 const sectionCollapsed = reactive<Record<string, boolean>>({})
 
 /** Field input instances keyed by unique draft key, for validation */
@@ -140,7 +141,7 @@ function hintFor(field: any): string | undefined {
   return localize(field, 'hint', fallback)
 }
 
-function modelOptionsFor(field: any): { value: string; label: string }[] {
+function modelOptionsFor(field: any): PickerOption[] {
   return modelSelectOptions[field?.model_type || 'llm'] || []
 }
 
@@ -215,13 +216,8 @@ async function loadModelSelectOptions() {
     for (const modelType of modelTypes) {
       if (modelSelectOptions[modelType]?.length) continue
       modelSelectOptions[modelType] = [
-        { value: '', label: t('configuration.select_model') },
-        ...providers.flatMap(provider => Object.entries<{ model_name?: string }>(
-          provider.model_config[modelType] || {},
-        ).map(([modelId, entry]) => ({
-          value: `${provider.id}:${modelId}`,
-          label: `${entry.model_name || modelId} (${provider.name || provider.id})`,
-        }))),
+        { value: '', label: t('configuration.none') },
+        ...providers.flatMap(provider => modelPickerOptions(provider, provider.model_config[modelType] || {})),
       ]
     }
   } catch (e) {
@@ -256,12 +252,13 @@ async function loadSessionSelectOptions() {
     const res = await getSessions()
     const sessions = res.data?.sessions || []
     sessionSelectOptions.length = 0
-    sessionSelectOptions.push({ value: '', label: t('config.select_session') })
+    sessionSelectOptions.push({ value: '', label: t('configuration.none') })
     for (const s of sessions) {
       const internalId = s.id || [s.adapter_name, s.session_type, s.peer_id].filter(Boolean).join(':')
       sessionSelectOptions.push({
         value: internalId,
-        label: s.title ? `${s.title} (${internalId})` : internalId,
+        label: s.title || internalId,
+        group: s.adapter_name,
       })
     }
   } catch (e) {

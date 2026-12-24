@@ -123,11 +123,10 @@
         </div>
         <div v-if="editingChatSession" class="mb-4">
           <div class="block text-sm font-medium text-theme-body mb-2">{{ $t('sessions.llm_model') }}</div>
-          <CustomSelect
+          <OptionPicker :title="t('configuration.select_model')"
             v-model="sessionModel"
             :options="sessionModelOptions"
             :disabled="saving"
-            height="42px"
           />
           <p v-if="modelsLoadFailed" class="text-xs text-theme-subtle mt-2">{{ $t('sessions.llm_models_load_failed') }}</p>
           <p v-else-if="sessionModel && sessionModel === savedSessionModel && savedModelUnavailable" class="text-xs text-theme-subtle mt-2">
@@ -221,6 +220,8 @@ import MonacoEditor from '@/components/common/MonacoEditor.vue'
 import Modal from '@/components/common/Modal.vue'
 import SessionHistory from '@/components/sessions/SessionHistory.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import OptionPicker from '@/components/common/OptionPicker.vue'
+import { modelPickerOptions, type PickerOption } from '@/components/common/pickerOptions'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
@@ -244,7 +245,7 @@ const sessionModel = ref('')
 const savedSessionModel = ref('')
 const modelsLoadFailed = ref(false)
 const savedProviderName = ref('')
-const availableModels = ref<{ value: string; label: string }[]>([])
+const availableModels = ref<PickerOption[]>([])
 const savedModelUnavailable = computed(() =>
   Boolean(savedSessionModel.value) && !availableModels.value.some(option => option.value === savedSessionModel.value),
 )
@@ -428,10 +429,7 @@ async function editSession(session: SessionItem) {
     availableModels.value = providers.flatMap(provider => {
       const providerName = provider.name || provider.id
       const providerLabel = provider.status === 'inactive' ? `${providerName} · ${t('provider.inactive')}` : providerName
-      return Object.entries<{ model_name?: string }>(provider.model_config.llm || {}).map(([id, model]) => ({
-        value: `${provider.id}:${id}`,
-        label: `${model.model_name || id} (${providerLabel})`,
-      }))
+      return modelPickerOptions(provider, provider.model_config.llm || {}, providerLabel)
     })
     const globalCapabilities = configRes.data.configuration.bot_config?.capabilities as SessionCapabilities | undefined
     capabilityMode.value = data.capabilities ? 'custom' : 'global'

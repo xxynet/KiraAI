@@ -181,29 +181,13 @@
               </div>
               <div class="text-xs text-theme-subtle" v-html="highlightSearch($t(field.hintKey, field.hintFallback))" />
             </div>
-            <div class="flex flex-col sm:flex-row gap-2 md:gap-3">
-              <div class="w-full sm:w-40">
-                <CustomSelect
-                  :modelValue="getModelProvider(field.key)"
-                  :options="modelProviderOptions"
-                  :placeholder="t('configuration.provider_missing')"
-                  :height="providerMissing(field.key) ? 'auto' : '38px'"
-                  :class="{ 'missing-selection': providerMissing(field.key) }"
-                  @update:modelValue="(value: string) => setModelProvider(field.key, value, field.modelType)"
-                />
-              </div>
-              <div class="w-full sm:w-48">
-                <CustomSelect
-                  :modelValue="providerMissing(field.key) ? '' : getModelId(field.key)"
-                  :disabled="providerMissing(field.key)"
-                  :options="getModelOptions(field.key, field.modelType)"
-                  :placeholder="t('configuration.model_missing')"
-                  :height="modelMissing(field) ? 'auto' : '38px'"
-                  :class="{ 'missing-selection': modelMissing(field) }"
-                  @update:modelValue="(value: string) => setModelId(field.key, value)"
-                />
-              </div>
-            </div>
+            <OptionPicker
+              class="min-w-0 max-w-full sm:max-w-sm"
+              :title="t('configuration.select_model')"
+              :model-value="getFieldValue(field.key) || ''"
+              :options="getModelOptions(field)"
+              @update:model-value="setFieldValue(field.key, $event || null)"
+            />
             <p
               v-if="validationErrors[field.key]"
               class="w-full text-xs text-red-500 dark:text-red-400"
@@ -365,6 +349,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, type RouteLocationNo
 import { createLeaveGate, needsLeaveDecision } from '@/utils/leaveDecision'
 import { notify } from '@/composables/useNotification'
 import { getConfiguration, saveConfiguration } from '@/api/config'
+import OptionPicker from '@/components/common/OptionPicker.vue'
+import { modelPickerOptions, type PickerOption } from '@/components/common/pickerOptions'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import InfoCallout from '@/components/common/InfoCallout.vue'
 import UnsavedChangesModal from '@/components/common/UnsavedChangesModal.vue'
@@ -752,97 +738,19 @@ function setFieldValue(key: string, value: any) {
   }
 }
 
-// Model reference helpers
-//
-// A `model_select` field stores its value as `"<provider>:<model>"` in config,
-// and we never persist a bare `"<provider>:"` — that would be a half-configured
-// entry that slips past save. But the UI needs to support the transient state
-// where the user has picked a provider and is about to pick a model. We keep
-// that state in `pendingProviders` (not persisted) so the provider dropdown
-// stays selected and the model dropdown has options to show.
-const pendingProviders = ref<Record<string, string>>({})
-
-function parseModelReference(ref: string): { providerId: string; modelId: string } {
-  if (!ref || typeof ref !== 'string') return { providerId: '', modelId: '' }
-  const parts = ref.split(':')
-  if (parts.length === 1) return { providerId: parts[0], modelId: '' }
-  return { providerId: parts[0], modelId: parts.slice(1).join(':') }
-}
-
-function getModelProvider(key: string): string {
-  const persisted = parseModelReference(getFieldValue(key) || '').providerId
-  return persisted || pendingProviders.value[key] || ''
-}
-
-function getModelId(key: string): string {
-  return parseModelReference(getFieldValue(key) || '').modelId
-}
-
-const modelProviderOptions = computed(() => [
-  { value: '', label: t('configuration.none') },
-  ...providers.value.map(provider => ({
-    value: provider.id,
-    label: provider.name || provider.id,
-  })),
-])
-
-function providerMissing(key: string) {
-  const id = getModelProvider(key)
-  return !!id && !providers.value.some(provider => provider.id === id)
-}
-
-function modelMissing(field: ConfigField) {
-  const id = getModelId(field.key)
-  return !!id && !providerMissing(field.key) && !getAvailableModels(field.key, field.modelType).includes(id)
-}
-
-function getModelOptions(key: string, modelType?: string) {
-  return [
-    { value: '', label: t('configuration.none') },
-    ...getAvailableModels(key, modelType).map(modelId => ({
-      value: modelId,
-      label: providerModels.value[getModelProvider(key)]?.[modelType || ""]?.[modelId]?.model_name || modelId,
-    })),
-  ]
-}
-
-function setModelProvider(key: string, providerId: string, _modelType?: string) {
-  if (!providerId) {
-    delete pendingProviders.value[key]
-    setFieldValue(key, null)
-    // If the persisted value was already null, setFieldValue is a no-op and
-    // won't run validation — call it explicitly so any stale error clears.
-    validateField(key)
-    return
+function getModelOptions(field: ConfigField): PickerOption[] {
+  const options = providers.value.flatMap(provider =>
+    modelPickerOptions(provider, providerModels.value[provider.id]?.[field.modelType || ''] || {}),
+  )
+  const reference = getFieldValue(field.key)
+  if (typeof reference === 'string' && reference && !options.some(option => option.value === reference)) {
+    const provider = providers.value.find(item => item.id === reference.split(':')[0])
+    const label = provider
+      ? `${provider.name || provider.id} · ${t('configuration.model_missing')}`
+      : t('configuration.provider_missing')
+    options.unshift({ value: reference, label })
   }
-  if (providerId === getModelProvider(key)) return
-  // Switching provider invalidates any previously chosen model, so we clear
-  // the persisted value and park the provider in pending state until the user
-  // picks a model. `validateField` will flag this as required-but-missing.
-  pendingProviders.value[key] = providerId
-  setFieldValue(key, null)
-  validateField(key)
-}
-
-function setModelId(key: string, modelId: string) {
-  const providerId = getModelProvider(key)
-  if (!providerId || !modelId) {
-    delete pendingProviders.value[key]
-    setFieldValue(key, null)
-    validateField(key)
-    return
-  }
-  delete pendingProviders.value[key]
-  setFieldValue(key, `${providerId}:${modelId}`)
-}
-
-function getAvailableModels(key: string, modelType?: string): string[] {
-  const providerId = getModelProvider(key)
-  if (!providerId || !modelType) return []
-  const providerConfig = providerModels.value[providerId] || {}
-  const typeConfig = providerConfig[modelType] || {}
-  if (Array.isArray(typeConfig)) return typeConfig
-  return Object.keys(typeConfig)
+  return [{ value: '', label: t('configuration.none') }, ...options]
 }
 
 // Undo/Redo
@@ -1155,7 +1063,6 @@ async function loadConfig() {
     modifiedFields.clear()
     undoStack.value = []
     redoStack.value = []
-    pendingProviders.value = {}
     validationErrors.value = {}
   } catch (e) {
     console.error('Failed to load configuration:', e)
@@ -1255,8 +1162,4 @@ onUnmounted(() => {
   transform: scale(0.9);
 }
 
-.missing-selection :deep(.custom-select-label) {
-  white-space: normal;
-  color: var(--color-text-secondary);
-}
 </style>

@@ -20,7 +20,7 @@ runInNewContext(outputText, {
   exports: module.exports,
   require(id) {
     if (id === 'vue') return { ...Vue, onUnmounted() {} }
-    if (id === '@/components/icons') return {}
+    if (id === '@/components/icons' || id === './SelectTags.vue') return {}
     if (id === './modalFocus') return { modalPanelKey: Symbol('modalPanel') }
     return require(id)
   },

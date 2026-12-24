@@ -143,12 +143,11 @@
           </div>
           <div>
             <p class="block text-sm font-medium text-theme-body mb-1">{{ $t('plugin.subagents.model') }}</p>
-            <CustomSelect
+            <OptionPicker :title="t('configuration.select_model')"
               :model-value="form.model || ''"
               :options="modelOptions"
-              :placeholder="$t('plugin.subagents.model_default')"
               :disabled="saving || readOnly || modelsLoading"
-              @update:model-value="form.model = $event || null"
+              @update:model-value="form.model = typeof $event === 'string' && $event || null"
             />
             <div v-if="modelsError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ modelsError }}</p>
@@ -253,6 +252,8 @@ import { notify } from '@/composables/useNotification'
 import { IconClose, IconRefresh, IconSearch, IconSpinner } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import OptionPicker from '@/components/common/OptionPicker.vue'
+import { modelPickerOptions, type PickerOption } from '@/components/common/pickerOptions'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -283,7 +284,7 @@ const filteredPresets = computed(() => {
 const deleteTarget = ref<SubagentPreset | null>(null)
 const deleteModal = ref<InstanceType<typeof ConfirmModal> | null>(null)
 const form = ref<SubagentPresetInput>(newForm())
-const availableModels = ref<{ value: string; label: string }[]>([])
+const availableModels = ref<PickerOption[]>([])
 const modelsLoading = ref(false)
 const modelsError = ref('')
 const availablePersonas = ref<{ value: string; label: string }[]>([])
@@ -401,10 +402,7 @@ async function loadModelOptions() {
     availableModels.value = providers.flatMap(provider => {
       const providerName = provider.name || provider.id
       const providerLabel = provider.status === 'inactive' ? `${providerName} · ${t('provider.inactive')}` : providerName
-      return Object.entries<{ model_name?: string }>(provider.model_config.llm || {}).map(([id, entry]) => ({
-        value: `${provider.id}:${id}`,
-        label: `${entry.model_name || id} (${providerLabel})`,
-      }))
+      return modelPickerOptions(provider, provider.model_config.llm || {}, providerLabel)
     })
   } catch (error) {
     modelsError.value = errorDetail(error, t('plugin.subagents.models_load_failed'))

@@ -117,6 +117,16 @@ export default {
     stopped: "Generation stopped",
     stop: "Stop generating",
   },
+  picker: {
+    remove: 'Remove {label}',
+    selected: 'Selected',
+    only_selected: 'Show selected only ({count})',
+    search: 'Search by name, group or ID',
+    empty: 'No options found',
+    add: 'Add',
+    clear: 'Clear selection',
+    confirm: 'Confirm ({count})',
+  },
   common: {
     clear_search: 'Clear search',
     code_plain_text: 'text',
