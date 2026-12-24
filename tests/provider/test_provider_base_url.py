@@ -26,6 +26,7 @@ from core.provider.src.deepseek.provider import DeepSeekProvider
 from core.provider.src.gptsovits.model_clients import GptSovitsTTSClient
 from core.provider.src.modelscope.model_clients import ModelScopeLLMClient
 from core.provider.src.openai.model_clients import (
+    OpenAIDecisionClient,
     OpenAIEmbeddingClient,
     OpenAIImageClient,
 )
@@ -117,6 +118,26 @@ async def test_specific_clients_use_default_when_blank(
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     async with client_cls(_model_info(model_type, blank))._build_client() as sdk_client:
         assert str(sdk_client.base_url) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_cls", "model_type", "default_timeout"),
+    [
+        (OpenAIEmbeddingClient, ModelType.EMBEDDING, 60),
+        (OpenAIDecisionClient, ModelType.DECISION, 30),
+    ],
+)
+@pytest.mark.parametrize("timeout", [None, 17])
+async def test_openai_client_initialization(
+    start_client, client_cls, model_type, default_timeout, timeout
+):
+    model = _model_info(model_type, "  https://proxy.example/v1/  ")
+    if timeout is not None:
+        model.model_config["timeout"] = timeout
+    client = await start_client(client_cls(model))
+    assert str(client.client.base_url) == "https://proxy.example/v1/"
+    assert client.client.timeout == (default_timeout if timeout is None else timeout)
 
 
 @pytest.mark.asyncio
