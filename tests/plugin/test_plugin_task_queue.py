@@ -1,5 +1,8 @@
 import asyncio
+import json
+import zipfile
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -7,6 +10,8 @@ import pytest
 from fastapi import FastAPI, HTTPException, UploadFile
 
 import webui.routes.plugins as plugin_routes
+from core.plugin import manager as manager_module
+from core.plugin import plugin_installer, registry
 from webui.models import (
     PluginInstallGithubRequest,
     PluginInstallResult,
@@ -386,3 +391,132 @@ async def test_install_name_api_restores_hint_and_records_final_manifest_name(ro
         await asyncio.wait_for(worker, 2)
         completed = (await client.get("/api/plugins/tasks")).json()[0]
         assert completed["name"] == "Astrbook" and completed["plugin_id"] == "astrbook"
+
+
+def versioned_archive(required, content="new"):
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"plugin_id": "existing", "core_version": required}))
+        archive.writestr("main.py", content)
+    return stream.getvalue()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["upload", "github", "update"])
+@pytest.mark.parametrize("approve", [False, True])
+async def test_plugin_version_confirmation(tmp_path, monkeypatch, source, approve):
+    monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
+    archive = versioned_archive(">=9999")
+    root = tmp_path / "plugins"
+    target = root / "existing"
+    if source == "update":
+        target.mkdir(parents=True)
+        (target / "main.py").write_text("old")
+    calls = []
+
+    async def download(url, path, **kwargs):
+        Path(path).write_bytes(archive)
+
+    async def requirements(path, **kwargs):
+        calls.append("dependencies")
+        return []
+
+    async def prepare(plugin_id):
+        calls.append("reload")
+
+    async def load(path):
+        assert {item.name for item in path.iterdir()} == {"manifest.json", "main.py"}
+        calls.append("load")
+        return "existing"
+
+    info = SimpleNamespace(builtin=False, repo="https://github.com/example/existing", display_name="Existing")
+    manager = SimpleNamespace(plugin_dir=root, has_plugin=lambda _: False, get_plugin_info=lambda _: info,
+                              get_plugin_module_path=lambda _: target, prepare_plugin_reload=prepare, load_plugin_from_dir=load)
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=manager, kira_config={}))
+    monkeypatch.setattr(plugin_installer, "download_file", download)
+    monkeypatch.setattr(plugin_routes, "install_requirements", requirements)
+    monkeypatch.setattr(routes, "_build_install_result", lambda *args: result("existing"))
+    if source == "upload":
+        await routes.enqueue_upload_install(upload(archive))
+    elif source == "github":
+        await routes.enqueue_github_install(github())
+    else:
+        await routes.enqueue_task_updates(updates("existing"))
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    warning, = await routes.clear_finished_plugin_tasks()
+    assert warning.stage == "awaiting_confirmation"
+    assert warning.required_core_version == ">=9999"
+    assert warning.current_core_version == plugin_installer.VERSION
+    assert warning.confirmation_id
+    assert not calls
+    if source == "update":
+        assert (target / "main.py").read_text() == "old"
+    else:
+        assert not target.exists()
+    with pytest.raises(HTTPException) as stale:
+        await routes.confirm_plugin_task(warning.task_id, "wrong")
+    assert stale.value.status_code == 409
+    if approve:
+        await routes.confirm_plugin_task(warning.task_id, warning.confirmation_id)
+        await asyncio.wait_for(routes._plugin_task_worker, 2)
+        assert (await routes.list_plugin_tasks())[0].status == "completed"
+        assert (target / "main.py").read_text() == "new"
+        assert calls == (["dependencies", "reload", "load"] if source == "update" else ["dependencies", "load"])
+    else:
+        assert (await routes.cancel_plugin_task(warning.task_id)).status == "cancelled"
+        assert not calls
+    with pytest.raises(HTTPException):
+        await routes.confirm_plugin_task(warning.task_id, warning.confirmation_id)
+    if source == "upload":
+        assert "payload" not in routes._plugin_tasks[warning.task_id]
+
+
+@pytest.mark.asyncio
+async def test_version_warning_does_not_block_batch(routes, monkeypatch):
+    async def update(plugin_id, payload, manager, on_stage=None):
+        if plugin_id == "a":
+            raise plugin_installer.PluginVersionMismatch(">9999", "mismatch")
+        return result(plugin_id)
+
+    monkeypatch.setattr(routes, "_update_plugin_locked", update)
+    await routes.enqueue_task_updates(updates("a", "b"))
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    first, second = await routes.list_plugin_tasks()
+    assert first.stage == "awaiting_confirmation"
+    assert second.status == "completed"
+    assert (await routes.list_update_tasks())[0].status == "failed"
+    with pytest.raises(HTTPException) as blocked:
+        await routes._wait_for_plugin_task(first.task_id)
+    assert blocked.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_confirmation_applies_to_same_core_requirement(tmp_path, monkeypatch):
+    monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
+    root = tmp_path / "plugins"
+    with pytest.raises(plugin_installer.PluginVersionMismatch) as warning:
+        await plugin_installer.install_from_zip(versioned_archive(">=9999"), root)
+    with pytest.raises(plugin_installer.PluginVersionMismatch):
+        await plugin_installer.install_from_zip(
+            versioned_archive(">=9998"), root, approved_core_version=warning.value.required
+        )
+    assert not root.exists()
+    path = await plugin_installer.install_from_zip(
+        versioned_archive(">=9999", "changed"), root, approved_core_version=warning.value.required
+    )
+    assert (path / "main.py").read_text() == "changed"
+
+
+def test_incompatible_plugin_load_only_warns(tmp_path, monkeypatch):
+    for field in ("_plugin_module_dirs", "_plugin_module_paths", "_plugin_manifests",
+                  "_plugin_infos", "_plugin_load_errors"):
+        monkeypatch.setattr(registry, field, {})
+    warnings = []
+    monkeypatch.setattr(manager_module.logger, "warning", warnings.append)
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"plugin_id": "existing", "core_version": ">=9999"}), encoding="utf-8"
+    )
+    manager = manager_module.PluginManager()
+    assert manager._load_plugin_meta(tmp_path, "existing") == "existing"
+    assert "existing" not in registry._plugin_load_errors
+    assert any("existing" in msg and ">=9999" in msg for msg in warnings)

@@ -361,7 +361,10 @@ export interface PluginTask {
   repo_url: string | null
   commit_sha?: string | null
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-  stage: 'queued' | 'downloading' | 'extracting' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
+  required_core_version?: string | null
+  current_core_version?: string | null
+  confirmation_id?: string | null
+  stage: 'awaiting_confirmation' | 'queued' | 'downloading' | 'extracting' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
   error?: string | null
   warnings: string[]
 }

@@ -25,6 +25,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
+
+from core.config import VERSION
 from core.logging_manager import get_logger
 from core.utils.github_api import parse_github_url, pick_fastest_source
 from core.utils.network import download_file
@@ -39,6 +43,34 @@ MAX_PLUGIN_ARCHIVE_BYTES = 50 * 1024 * 1024
 MAX_PLUGIN_ARCHIVE_FILE_COUNT = 10_000
 MAX_PLUGIN_ARCHIVE_COMPRESSION_RATIO = 100
 MAX_PLUGIN_ARCHIVE_CENTRAL_DIRECTORY_BYTES = 512 * 1024
+
+
+def check_core_version(core_version_spec: str) -> str | None:
+    """Check if the current KiraAI version satisfies the given specifier string.
+
+    Returns None if compatible, or an error message string if not.
+    """
+    try:
+        spec = SpecifierSet(core_version_spec, prereleases=True)
+    except InvalidSpecifier:
+        return f"Invalid core_version specifier: {core_version_spec}"
+
+    current = VERSION.lstrip("v")
+    try:
+        ver = Version(current)
+    except InvalidVersion:
+        return f"Cannot parse current KiraAI version: {VERSION}"
+
+    if ver not in spec:
+        return f"Requires KiraAI {core_version_spec}, but current version is {VERSION}"
+    return None
+
+
+class PluginVersionMismatch(Exception):
+    def __init__(self, required: str, error: str):
+        super().__init__(error)
+        self.required = required
+        self.current = VERSION
 
 
 class PluginAlreadyInstalledError(ValueError):
@@ -82,6 +114,7 @@ async def install_from_github(
     is_plugin_installed: Callable[[str], bool] | None = None,
     target_dir: Path | None = None,
     expected_plugin_id: str | None = None,
+    approved_core_version: str | None = None,
 ) -> Path:
     """
     Download a plugin from GitHub, extract it, and move it into plugins_dir.
@@ -150,6 +183,7 @@ async def install_from_github(
         is_plugin_installed=is_plugin_installed,
         target_dir=target_dir,
         expected_plugin_id=expected_plugin_id,
+        approved_core_version=approved_core_version,
     )
 
 
@@ -160,6 +194,7 @@ async def install_from_zip(
     is_plugin_installed: Callable[[str], bool] | None = None,
     target_dir: Path | None = None,
     expected_plugin_id: str | None = None,
+    approved_core_version: str | None = None,
 ) -> Path:
     """
     Install a plugin from an uploaded zip archive.
@@ -196,6 +231,7 @@ async def install_from_zip(
             is_plugin_installed=is_plugin_installed,
             target_dir=target_dir,
             expected_plugin_id=expected_plugin_id,
+            approved_core_version=approved_core_version,
         )
     except asyncio.CancelledError:
         temp_zip.unlink(missing_ok=True)
@@ -323,6 +359,7 @@ async def _extract_and_install(
     is_plugin_installed: Callable[[str], bool] | None = None,
     target_dir: Path | None = None,
     expected_plugin_id: str | None = None,
+    approved_core_version: str | None = None,
 ) -> Path:
     """Extract and install a plugin archive without blocking the event loop."""
     return await _run_thread_worker(
@@ -333,6 +370,7 @@ async def _extract_and_install(
         is_plugin_installed,
         target_dir,
         expected_plugin_id,
+        approved_core_version,
     )
 
 
@@ -343,6 +381,7 @@ def _extract_and_install_sync(
     is_plugin_installed: Callable[[str], bool] | None = None,
     target_dir: Path | None = None,
     expected_plugin_id: str | None = None,
+    approved_core_version: str | None = None,
 ) -> Path:
     """
     Extract temp_zip into a staging directory under data/temp/, move the result
@@ -419,6 +458,11 @@ def _extract_and_install_sync(
                     f"Plugin '{plugin_id}' is already installed. Use the update action instead."
                 )
 
+            required = str(manifest.get("core_version") or "")
+            error = check_core_version(required) if required else None
+            if error and required != approved_core_version:
+                raise PluginVersionMismatch(required, error)
+
             staging = _temp_dir() / f"extract_{uuid.uuid4().hex[:8]}_{plugin_id}"
             staging.mkdir(parents=True, exist_ok=True)
 
@@ -434,6 +478,12 @@ def _extract_and_install_sync(
                     )
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(zf.read(item.filename))
+
+        if (
+            json.loads((staging / "manifest.json").read_text(encoding="utf-8"))
+            != manifest
+        ):
+            raise ValueError("Extracted manifest differs from the validated manifest")
 
         # Updates may preserve a legacy directory name. New installs always
         # use plugins_dir/<plugin_id>/.

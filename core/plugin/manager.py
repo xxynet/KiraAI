@@ -15,7 +15,6 @@ from dataclasses import fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from core.adapter import AdapterManager
@@ -27,7 +26,7 @@ from core.agent.subagent_presets import (
 from core.agent.subagent_presets import (
     SubAgentPreset as StoredSubAgentPreset,
 )
-from core.config import VERSION, ConfigError
+from core.config import ConfigError
 from core.config.config_field import BaseConfigField, SectionField, build_fields
 from core.logging_manager import get_logger
 from core.provider import BaseProvider
@@ -48,7 +47,10 @@ from .component_bindings import PluginComponentBindings
 from .components import PluginComponents
 from .metadata import PluginInfo
 from .plugin_context import PluginContext
-from .plugin_installer import install_requirements
+from .plugin_installer import (
+    check_core_version,
+    install_requirements,
+)
 from .subagent import SubAgentPreset
 
 if TYPE_CHECKING:
@@ -1127,29 +1129,6 @@ class PluginManager:
         await self.init()
 
     @staticmethod
-    def _check_core_version(core_version_spec: str) -> str | None:
-        """Check if the current KiraAI version satisfies the given specifier string.
-
-        Returns None if compatible, or an error message string if not.
-        """
-        try:
-            spec = SpecifierSet(core_version_spec, prereleases=True)
-        except InvalidSpecifier:
-            return f"Invalid core_version specifier: {core_version_spec}"
-
-        current = VERSION.lstrip("v")
-        try:
-            ver = Version(current)
-        except InvalidVersion:
-            return f"Cannot parse current KiraAI version: {VERSION}"
-
-        if ver not in spec:
-            return (
-                f"Requires KiraAI {core_version_spec}, but current version is {VERSION}"
-            )
-        return None
-
-    @staticmethod
     def _build_plugin_info(
         plugin_id: str,
         manifest: dict,
@@ -1222,16 +1201,11 @@ class PluginManager:
         # Check core_version compatibility
         core_version_spec = manifest.get("core_version")
         if core_version_spec:
-            error = self._check_core_version(str(core_version_spec))
+            error = check_core_version(str(core_version_spec))
             if error:
-                registry._plugin_load_errors[plugin_id] = {
-                    "manifest": manifest,
-                    "error": error,
-                }
-                registry._plugin_infos[plugin_id].error = error
-                registry._plugin_infos[plugin_id].status = "error"
-                logger.warning(f"Plugin {plugin_id} skipped: {error}")
-                return None
+                logger.warning(
+                    f"Loading plugin {plugin_id} despite version mismatch: {error}"
+                )
 
         schema_fields: list[BaseConfigField] = []
         if schema_path.exists():

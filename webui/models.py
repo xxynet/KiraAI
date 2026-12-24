@@ -476,7 +476,11 @@ class PluginTask(BaseModel):
     repo_url: str | None = None
     commit_sha: str | None = None
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    required_core_version: str | None = None
+    current_core_version: str | None = None
+    confirmation_id: str | None = None
     stage: Literal[
+        "awaiting_confirmation",
         "queued",
         "downloading",
         "extracting",

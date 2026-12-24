@@ -120,6 +120,10 @@ export function cancelPluginTask(taskId: string) {
   return apiClient.post<PluginTask>(`/plugins/tasks/${encodeURIComponent(taskId)}/cancel`)
 }
 
+export function confirmPluginTask(taskId: string, confirmationId: string) {
+  return apiClient.post<PluginTask>(`/plugins/tasks/${encodeURIComponent(taskId)}/confirm/${encodeURIComponent(confirmationId)}`)
+}
+
 export function retryPluginTask(taskId: string) {
   return apiClient.post<PluginTask>(`/plugins/tasks/${encodeURIComponent(taskId)}/retry`)
 }
