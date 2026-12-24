@@ -605,7 +605,7 @@ class OpenAIDecisionClient(DecisionModelClient):
             response = await self.client.decisions.create(
                 model=self.model.model_name, input=evidence, questions=[question]
             )
-        except APIError as exc:
+        except (APIError, json.JSONDecodeError) as exc:
             raise ProviderAPIError(f"OpenAI Decisions API error: {exc}") from exc
 
         try:

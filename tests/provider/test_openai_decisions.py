@@ -23,6 +23,10 @@ async def decision(monkeypatch):
         body = json.loads(request.content)
         assert body["model"] == "gpt-6-luna"
         requests.append(body)
+        if body["input"] == "malformed JSON":
+            return httpx2.Response(
+                200, headers={"Content-Type": "application/json"}, content=b"{"
+            )
         if body["input"] == "bad request":
             return httpx2.Response(
                 400, json={"error": {"message": "Unsupported model"}}
@@ -203,6 +207,15 @@ async def test_decision_api_error(decision):
     client, requests, _ = decision
     with pytest.raises(ProviderAPIError, match="Unsupported model"):
         await client.noul("bad request", "Is this valid?")
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_malformed_decision_json_preserves_decode_error(decision):
+    client, requests, _ = decision
+    with pytest.raises(ProviderAPIError) as error:
+        await client.noul("malformed JSON", "Is this valid?")
+    assert isinstance(error.value.__cause__, json.JSONDecodeError)
     assert len(requests) == 1
 
 
