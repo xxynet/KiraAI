@@ -117,6 +117,16 @@ export default {
     stopped: "已停止生成",
     stop: "停止生成",
   },
+  picker: {
+    remove: '移除 {label}',
+    selected: '已选',
+    only_selected: '只看已选（{count}）',
+    search: '搜索名称、分组或 ID',
+    empty: '没有可选项',
+    add: '添加',
+    clear: '清空选择',
+    confirm: '确认选择（{count}）',
+  },
   common: {
     clear_search: '清除搜索',
     code_plain_text: '纯文本',

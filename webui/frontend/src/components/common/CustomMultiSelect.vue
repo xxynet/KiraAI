@@ -16,23 +16,9 @@
       aria-haspopup="listbox"
       :aria-activedescendant="isOpen && activeIndex >= 0 ? `${selectId}-opt-${activeIndex}` : undefined"
     >
-      <div class="custom-select-content">
-        <template v-if="selectedOptions.length > 0">
-          <span
-            v-for="opt in selectedOptions"
-            :key="opt.value"
-            class="custom-select-tag"
-          >
-            {{ opt.label }}
-            <span class="custom-select-tag-remove" @click.stop="removeOption(opt.value)">
-              <IconX width="12" height="12" />
-            </span>
-          </span>
-        </template>
-        <template v-else>
-          {{ props.placeholder || '' }}
-        </template>
-      </div>
+      <SelectTags :options="selectedOptions" :disabled="disabled" @remove="removeOption">
+        {{ props.placeholder || '' }}
+      </SelectTags>
       <div class="custom-select-arrow" :class="{ active: isOpen }">
         <IconChevronDown width="20" height="20" />
       </div>
@@ -100,7 +86,8 @@
 <script setup lang="ts">
 import { ref, computed, inject, onUnmounted } from 'vue'
 import { modalPanelKey } from './modalFocus'
-import { IconCheck, IconPlus, IconX, IconChevronDown } from '@/components/icons'
+import SelectTags from './SelectTags.vue'
+import { IconCheck, IconPlus, IconChevronDown } from '@/components/icons'
 
 interface Option {
   value: string
@@ -362,38 +349,6 @@ onUnmounted(() => {
 
 <style scoped>
 /* CustomMultiSelect-specific overrides only; shared styles are in main.css */
-.custom-select-content {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-right: 8px;
-  overflow: hidden;
-}
-
-.custom-select-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  background-color: var(--color-accent-tag);
-  color: var(--color-text-accent);
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.custom-select-tag-remove {
-  margin-left: 4px;
-  cursor: pointer;
-  opacity: 0.6;
-  transition: opacity 0.15s ease-in-out;
-  display: inline-flex;
-  align-items: center;
-}
-
-.custom-select-tag-remove:hover {
-  opacity: 1;
-}
-
 .select-check {
   flex-shrink: 0;
   margin-left: auto;

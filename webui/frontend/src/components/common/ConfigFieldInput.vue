@@ -4,8 +4,18 @@
       {{ label }}
     </label>
 
+    <OptionPicker
+      v-if="isMultiSelectLike(field.type) && (field.source === 'session' || field.source === 'model')"
+      multiple
+      :model-value="(value as string[]) ?? []"
+      :options="multiOptions"
+      :title="field.source === 'model' ? t('configuration.select_model') : t('config.select_session')"
+      :allow-custom="!!field.allow_custom"
+      @update:model-value="update($event)"
+    />
+
     <CustomMultiSelect
-      v-if="isMultiSelectLike(field.type)"
+      v-else-if="isMultiSelectLike(field.type)"
       :modelValue="(value as string[]) ?? []"
       :options="multiOptions"
       :allow-custom="!!field.allow_custom"
@@ -22,11 +32,11 @@
       @update:model-value="update($event)"
     />
 
-    <CustomSelect
+    <OptionPicker
       v-else-if="isModelSelectLike(field.type)"
       :model-value="value ?? ''"
       :options="modelOptions || []"
-      :placeholder="t('configuration.select_model')"
+      :title="t('configuration.select_model')"
       @update:model-value="update($event)"
     />
 
@@ -38,11 +48,11 @@
       @update:model-value="update($event)"
     />
 
-    <CustomSelect
+    <OptionPicker
       v-else-if="isSessionSelectLike(field.type)"
       :model-value="value ?? ''"
       :options="sessionOptions || []"
-      :placeholder="t('config.select_session')"
+      :title="t('config.select_session')"
       @update:model-value="update($event)"
     />
 
@@ -155,6 +165,7 @@ import {
   optionsFor,
 } from '@/utils/configFieldTypes'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import OptionPicker from '@/components/common/OptionPicker.vue'
 import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import TagInput from '@/components/common/TagInput.vue'
