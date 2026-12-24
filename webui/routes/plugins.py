@@ -678,6 +678,15 @@ class PluginsRoutes(Routes):
             raise HTTPException(status_code=422, detail=str(e)) from e
         return await self._load_installed_plugin(plugin_dir, plugin_manager, on_stage)
 
+    def _resolve_github_mirror(
+        self, request: PluginInstallGithubRequest | PluginUpdateRequest
+    ) -> str | None:
+        if "gh_proxy" in request.model_fields_set:
+            return request.gh_proxy
+        network = self.lifecycle.kira_config.get("network") or {}
+        mirror = network.get("github_mirror") or "auto"
+        return None if mirror == "none" else mirror
+
     def _get_pypi_mirror(self) -> str | None:
         config = self.lifecycle.kira_config
         return (config.get("network") or {}).get("pypi_mirror") or None
@@ -850,6 +859,9 @@ class PluginsRoutes(Routes):
                     )
                 return self._serialize_plugin_task(task)
         self._check_queue_capacity()
+        payload = payload.model_copy(
+            update={"gh_proxy": self._resolve_github_mirror(payload)}
+        )
         task = self._add_plugin_task(
             "install", "github", display_name or repo_url, payload
         )
@@ -913,7 +925,8 @@ class PluginsRoutes(Routes):
                     "github",
                     info.display_name or item.plugin_id,
                     PluginUpdateRequest(
-                        gh_proxy=item.gh_proxy, commit_sha=item.commit_sha
+                        gh_proxy=self._resolve_github_mirror(item),
+                        commit_sha=item.commit_sha,
                     ),
                 )
                 task.update(

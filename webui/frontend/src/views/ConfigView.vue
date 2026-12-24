@@ -577,6 +577,21 @@ const allGroups: ConfigGroup[] = [
     icon: IconGlobe,
     fields: [
       { key: 'network.pypi_mirror', labelKey: 'configuration.message.pypi_mirror', labelFallback: 'PyPI Mirror', hintKey: 'configuration.hints.pypi_mirror', hintFallback: 'Custom PyPI package index URL for plugin dependency installation. Leave empty to use the default', type: 'string', default: '', validation: { pattern: /^https?:\/\/.+/, patternMessageKey: 'configuration.validation.url_invalid' } },
+      {
+        key: 'network.github_mirror',
+        labelKey: 'configuration.message.github_mirror',
+        labelFallback: 'GitHub Mirror',
+        hintKey: 'configuration.hints.github_mirror',
+        hintFallback: 'Used for plugin downloads from GitHub.',
+        type: 'select',
+        default: 'auto',
+        selectOptions: [
+          { value: 'auto', labelKey: 'configuration.message.github_mirror_auto', label: 'Auto Select' },
+          { value: 'none', labelKey: 'configuration.message.github_mirror_none', label: 'No Mirror' },
+          ...['gh-proxy.com', 'gh-proxy.org', 'hk.gh-proxy.org', 'cdn.gh-proxy.org', 'edgeone.gh-proxy.org']
+            .map(host => ({ value: `https://${host}/`, label: host })),
+        ],
+      },
       { key: 'network.http_proxy', labelKey: 'configuration.message.http_proxy', labelFallback: 'HTTP Proxy', hintKey: 'configuration.hints.http_proxy', hintFallback: 'HTTP proxy address, sets HTTP_PROXY and HTTPS_PROXY environment variables. Restart required to take effect. Leave empty to use system default', type: 'string', default: '', validation: { pattern: /^https?:\/\/.+/, patternMessageKey: 'configuration.validation.url_invalid' } },
     ],
   },

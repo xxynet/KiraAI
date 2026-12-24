@@ -557,3 +557,27 @@ class Example(BasePlugin):
     await manager.init_plugin("existing")
     assert info.status == "ready" and info.error is None
     await manager.terminate("existing")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("network", "override", "expected"),
+    [
+        ({}, {}, "auto"),
+        ({"github_mirror": "none"}, {}, None),
+        ({"github_mirror": "https://gh-proxy.org/"}, {}, "https://gh-proxy.org/"),
+        ({"github_mirror": "auto"}, {"gh_proxy": None}, None),
+        ({"github_mirror": "none"}, {"gh_proxy": "auto"}, "auto"),
+    ],
+)
+async def test_github_mirror_at_enqueue(routes, network, override, expected):
+    routes.lifecycle.kira_config["network"] = network
+    install = await routes.enqueue_github_install(github(**override))
+    updates_request = PluginUpdateQueueRequest(
+        items=[{"plugin_id": name, **override} for name in ("a", "b")]
+    )
+    batch = await routes.enqueue_task_updates(updates_request)
+    routes.lifecycle.kira_config["network"] = {"github_mirror": "none"}
+    for task in [install, *batch]:
+        assert routes._plugin_tasks[task.task_id]["payload"].gh_proxy == expected
+    await asyncio.wait_for(routes._plugin_task_worker, 2)

@@ -20,7 +20,7 @@ async def test_background_plugin_install_task_can_be_cancelled(tmp_path, monkeyp
 
     monkeypatch.setattr(plugin_routes, "install_from_github", blocked_install)
     plugin_manager = SimpleNamespace(plugin_dir=Path(tmp_path), has_plugin=lambda _: False)
-    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=plugin_manager))
+    routes = PluginsRoutes(FastAPI(), SimpleNamespace(plugin_manager=plugin_manager, kira_config={}))
 
     created = await routes.enqueue_github_install(
         PluginInstallGithubRequest(repo_url="https://github.com/example/plugin")
