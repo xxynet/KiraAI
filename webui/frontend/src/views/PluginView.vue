@@ -771,24 +771,6 @@
               class="w-full rounded-lg px-3 py-2 transition-colors"
             />
           </div>
-          <div>
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              <span>{{ $t('plugin.install_gh_proxy_label') }}</span>
-              <span class="text-xs font-normal text-theme-faint ml-1">{{ $t('plugin.install_optional') }}</span>
-            </label>
-            <CustomSelect
-              v-model="proxyStrategy"
-              :options="proxyStrategyOptions"
-              :placeholder="$t('plugin.proxy_strategy_auto')"
-            />
-          </div>
-          <div v-if="proxyStrategy === 'specific'" class="mt-3">
-            <CustomSelect
-              v-model="selectedProxyUrl"
-              :options="proxySelectOptions"
-              :placeholder="$t('plugin.proxy_select_placeholder')"
-            />
-          </div>
         </div>
         <div v-show="installTab === 'upload'">
           <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.install_upload_label') }}</label>
@@ -813,7 +795,7 @@
         <p class="text-sm text-theme-supporting mb-4">
           {{ selectedUpdateItems.length === 1 ? $t('plugin.update_confirm', { name: updateItemName(selectedUpdateItems[0]!) }) : $t('plugin.update_batch_confirm', { count: selectedUpdateItems.length }) }}
         </p>
-        <ul class="mb-4 max-h-40 space-y-2 overflow-y-auto text-sm text-theme-body">
+        <ul class="max-h-40 space-y-2 overflow-y-auto text-sm text-theme-body">
           <li v-for="item in updateTargetItems" :key="item.plugin_id">
             <label class="flex cursor-pointer items-start gap-2">
               <input
@@ -827,24 +809,6 @@
             </label>
           </li>
         </ul>
-        <div class="mb-4">
-          <label class="block text-sm font-medium text-theme-body mb-2">
-            <span>{{ $t('plugin.install_gh_proxy_label') }}</span>
-            <span class="text-xs font-normal text-theme-faint ml-1">{{ $t('plugin.install_optional') }}</span>
-          </label>
-          <CustomSelect
-            v-model="proxyStrategy"
-            :options="proxyStrategyOptions"
-            :placeholder="$t('plugin.proxy_strategy_auto')"
-          />
-        </div>
-        <div v-if="proxyStrategy === 'specific'">
-          <CustomSelect
-            v-model="selectedProxyUrl"
-            :options="proxySelectOptions"
-            :placeholder="$t('plugin.proxy_select_placeholder')"
-          />
-        </div>
       </div>
       <template #footer>
         <UiButton variant="secondary" @click="updateDialogVisible = false">{{ $t('plugin.cancel') }}</UiButton>
@@ -1354,27 +1318,6 @@ const pluginDetailsLinks = computed(() => {
   return links
 })
 
-// Proxy strategy
-const GH_PROXY_LIST = [
-  'https://gh-proxy.com/',
-  'https://gh-proxy.org/',
-  'https://hk.gh-proxy.org/',
-  'https://cdn.gh-proxy.org/',
-  'https://edgeone.gh-proxy.org/',
-]
-const proxyStrategy = ref<'auto' | 'none' | 'specific'>('auto')
-const selectedProxyUrl = ref(GH_PROXY_LIST[0])
-
-const proxyStrategyOptions = computed(() => [
-  { value: 'auto', label: t('plugin.proxy_strategy_auto') },
-  { value: 'none', label: t('plugin.proxy_strategy_none') },
-  { value: 'specific', label: t('plugin.proxy_strategy_specific') },
-])
-
-const proxySelectOptions = computed(() =>
-  GH_PROXY_LIST.map(url => ({ value: url, label: url }))
-)
-
 // Plugin Config
 const pluginConfigVisible = ref(false)
 const pluginConfigSchema = ref<any>(null)
@@ -1673,15 +1616,8 @@ function acceptPluginTasks(tasks: PluginTask[]) {
   scheduleTaskPoll(0)
 }
 
-function resolveGhProxy(): string | undefined {
-  if (proxyStrategy.value === 'specific') return selectedProxyUrl.value
-  if (proxyStrategy.value === 'auto') return 'auto'
-  return undefined
-}
-
-async function submitUpdates(targets: PluginUpdateQueueItem[]) {
-  if (enqueueingUpdates.value || !targets.length) return
-  const items = targets.map(item => ({ ...item, gh_proxy: resolveGhProxy() }))
+async function submitUpdates(items: PluginUpdateQueueItem[]) {
+  if (enqueueingUpdates.value || !items.length) return
   enqueueingUpdates.value = true
   submittingUpdateIds.value = new Set(items.map(item => item.plugin_id))
   try {
@@ -1993,8 +1929,6 @@ function resetInstallForm() {
   uploadFile.value = null
   installDropzoneRef.value?.reset()
   installTab.value = 'github'
-  proxyStrategy.value = 'auto'
-  selectedProxyUrl.value = GH_PROXY_LIST[0]
 }
 
 function openInstallDialog() {
@@ -2018,12 +1952,7 @@ async function handleInstall() {
         installing.value = false
         return
       }
-      const ghProxy = proxyStrategy.value === 'specific'
-        ? selectedProxyUrl.value
-        : proxyStrategy.value === 'auto'
-          ? 'auto'
-          : null
-      const response = await enqueueGithubInstall({ repo_url: repoUrl, gh_proxy: ghProxy })
+      const response = await enqueueGithubInstall({ repo_url: repoUrl })
       acceptPluginTasks([response.data])
     } else {
       if (!uploadFile.value) {
@@ -2722,7 +2651,6 @@ async function startStoreInstall(item: PluginStoreItem | null, trackInModal = tr
     const response = await enqueueGithubInstall({
       repo_url: item.repo,
       display_name: storePluginName(item),
-      gh_proxy: resolveGhProxy(),
       commit_sha: item.commit_sha,
     })
     acceptPluginTasks([response.data])

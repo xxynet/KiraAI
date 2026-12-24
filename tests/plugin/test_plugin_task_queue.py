@@ -351,6 +351,15 @@ def versioned_archive(required, content="new"):
     return stream.getvalue()
 
 
+@pytest.fixture
+def offline_github_sources(monkeypatch):
+    async def rank_sources(url, **kwargs):
+        return [url]
+
+    monkeypatch.setattr(plugin_installer, "pick_fastest_source", rank_sources)
+
+
+@pytest.mark.usefixtures("offline_github_sources")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["upload", "github", "update"])
 @pytest.mark.parametrize("approve", [False, True])
@@ -429,6 +438,7 @@ async def test_plugin_version_confirmation(tmp_path, monkeypatch, source, approv
         assert len(downloads) == 1 and not downloads[0].exists()
 
 
+@pytest.mark.usefixtures("offline_github_sources")
 @pytest.mark.asyncio
 async def test_cached_update_removed_if_target_disappears(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
@@ -557,3 +567,56 @@ class Example(BasePlugin):
     await manager.init_plugin("existing")
     assert info.status == "ready" and info.error is None
     await manager.terminate("existing")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("network", "override", "expected"),
+    [
+        ({}, {}, "auto"),
+        ({"github_mirror": "none"}, {}, None),
+        ({"github_mirror": "https://gh-proxy.org/"}, {}, "https://gh-proxy.org/"),
+        ({"github_mirror": "auto"}, {"gh_proxy": None}, None),
+        ({"github_mirror": "none"}, {"gh_proxy": "auto"}, "auto"),
+    ],
+)
+async def test_github_mirror_at_enqueue(routes, network, override, expected):
+    routes.lifecycle.kira_config["network"] = network
+    install = await routes.enqueue_github_install(github(**override))
+    updates_request = PluginUpdateQueueRequest(
+        items=[{"plugin_id": name, **override} for name in ("a", "b")]
+    )
+    batch = await routes.enqueue_task_updates(updates_request)
+    routes.lifecycle.kira_config["network"] = {"github_mirror": "none"}
+    for task in [install, *batch]:
+        assert routes._plugin_tasks[task.task_id]["github_mirror"] == expected
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", [{}, {"gh_proxy": None}, {"gh_proxy": "auto"}])
+async def test_retry_refreshes_only_inherited_mirrors(routes, monkeypatch, override):
+    attempts = []
+
+    async def fail_download(*args, **kwargs):
+        attempts.append(args[-2].gh_proxy)
+        raise HTTPException(422, "Download failed")
+
+    monkeypatch.setattr(routes, "_install_from_github_locked", fail_download)
+    monkeypatch.setattr(routes, "_update_plugin_locked", fail_download)
+    network = {"github_mirror": "https://a.example/"}
+    routes.lifecycle.kira_config["network"] = network
+    install = await routes.enqueue_github_install(github(**override))
+    (update,) = await routes.enqueue_task_updates(
+        PluginUpdateQueueRequest(items=[{"plugin_id": "existing", **override}])
+    )
+    network["github_mirror"] = "https://b.example/"
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    await routes.retry_plugin_task(install.task_id)
+    await routes.retry_plugin_task(update.task_id)
+    await asyncio.wait_for(routes._plugin_task_worker, 2)
+    assert attempts == [
+        override.get("gh_proxy", mirror)
+        for mirror in ("https://a.example/", "https://b.example/")
+        for _ in range(2)
+    ]
