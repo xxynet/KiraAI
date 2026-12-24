@@ -328,6 +328,27 @@
         </div>
       </fieldset>
 
+      <fieldset class="space-y-4">
+        <legend class="text-sm font-medium text-theme-body">{{ $t('settings.seasonal_touches') }}</legend>
+        <div v-for="effect in seasonalEffects" :key="effect" class="flex items-center justify-between gap-4">
+          <div>
+            <label :for="effect" class="block text-sm font-medium text-theme-body">
+              {{ $t(`settings.${effect}`) }}
+            </label>
+            <p :id="`${effect}-description`" class="text-xs text-theme-subtle mt-1">
+              {{ $t(`settings.${effect}_desc`) }}
+            </p>
+          </div>
+          <ToggleSwitch
+            :id="effect"
+            v-model="seasonal[effect]"
+            show-state
+            :aria-label="$t(`settings.${effect}`)"
+            :aria-describedby="`${effect}-description`"
+          />
+        </div>
+      </fieldset>
+
       <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
 
       <div>
@@ -624,6 +645,11 @@ const customCodeCollapsed = ref(true)
 const customWebUITitle = ref('')
 const sidebarGroupStyle = ref(appStore.sidebarGroupStyle)
 const sidebarCollapsedIcons = ref(appStore.sidebarCollapsedIcons)
+const seasonalEffects = ['christmas_decorations', 'winter_snow'] as const
+const seasonal = ref({
+  christmas_decorations: appStore.christmasDecorations,
+  winter_snow: appStore.winterSnow,
+})
 const sidebarLayout = ref<SidebarLayoutEntry[] | null>(normalizeSidebarLayout(sidebarStore.layout))
 const sidebarHiddenItems = ref([...sidebarStore.hiddenItems])
 const sidebarGroupStyleOptions = computed(() => [
@@ -1010,6 +1036,7 @@ async function handleSave() {
     localStorage.setItem('custom_js', customJS.value)
     appStore.setSidebarGroupStyle(sidebarGroupStyle.value)
     appStore.setSidebarCollapsedIcons(sidebarCollapsedIcons.value)
+    appStore.setSeasonalTouches(seasonal.value.christmas_decorations, seasonal.value.winter_snow)
     sidebarStore.setLayout(sidebarLayout.value)
     sidebarStore.setHiddenItems(sidebarHiddenItems.value)
     applyWebUITitle(customWebUITitle.value)

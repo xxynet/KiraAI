@@ -90,7 +90,8 @@
             </button>
           </div>
         </div>
-        <div class="ui-textarea composer-input rounded-3xl px-3 pb-3 pt-4">
+        <div class="ui-textarea composer-input relative rounded-3xl px-3 pb-3 pt-4">
+          <ComposerSnow :covered="!!replyTarget || attachments.length > 0" />
           <UiTextarea ref="composerTextarea" v-model="draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @input="resizeComposer" @keydown="onComposerKey" @paste="onComposerPaste" />
           <input ref="imagePicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple class="hidden" @change="addAttachments($event, 'image')" />
           <input ref="filePicker" type="file" multiple class="hidden" @change="addAttachments($event, 'file')" />
@@ -143,6 +144,7 @@ import MessageActions from '@/components/webchat/MessageActions.vue'
 import { messageText } from '@/components/webchat/messageText'
 import MessageChain from '@/components/sessions/MessageChain.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import ComposerSnow from '@/components/seasonal/ComposerSnow.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { deleteWebChatMessage, deleteWebChatMessages, getWebChat, getWebChatMessages, saveWebChatProfile, saveWebChatConfig, sendWebChatMessage } from '@/api/webchat'
 import type { WebChatMessage, WebChatProfile, WebChatAttachment, WebChatConfig } from '@/api/webchat'

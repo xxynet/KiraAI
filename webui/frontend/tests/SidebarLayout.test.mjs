@@ -280,6 +280,8 @@ function sidebarSetup(openedItems, path = '/settings', initialGroups) {
     '@/stores/sidebar': { useSidebarStore: () => sidebarStore },
     '@/stores/pluginMenu': { usePluginMenuStore: () => ({ reResolveLabels() {} }) },
     '@/composables/useSidebarNavigation': { useSidebarNavigation: () => ({ navGroups: groups }) },
+    '@/composables/useSeasonalTouches': { useSeasonalTouches: () => ({ christmas: ref(false), snow: ref(false) }) },
+    '@/components/seasonal/SantaHat.vue': {}, '@/components/seasonal/WinterSnow.vue': {},
     '@/api/overview': {}, '@/components/common/CustomSelect.vue': {}, '@/components/common/InlineSvgIcon.vue': {},
     '@element-plus/icons-vue': {},
   }).default
