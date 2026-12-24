@@ -68,6 +68,18 @@
     }
   },
   "model_config": {
+    "decision": {
+      "timeout": {
+        "name": "Timeout",
+        "type": "integer",
+        "default": 30,
+        "min": 1,
+        "hint": "Request timeout in seconds. The model must support /v1/decisions.",
+        "locales": {
+          "zh": { "name": "超时", "hint": "请求超时秒数。模型须支持 /v1/decisions 接口。" }
+        }
+      }
+    },
     "llm": {
       "endpoint": {
         "name": "Endpoint",

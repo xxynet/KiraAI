@@ -7,6 +7,7 @@ from core.provider.openai_compatible import (
 )
 
 from .model_clients import (
+    OpenAIDecisionClient,
     OpenAIEmbeddingClient,
     OpenAIImageClient,
     OpenAILLMModelClient,
@@ -22,6 +23,7 @@ class OpenAIProvider(BaseProvider):
         ModelType.STT: OpenAICompatibleSTTClient,
         ModelType.IMAGE: OpenAIImageClient,
         ModelType.EMBEDDING: OpenAIEmbeddingClient,
+        ModelType.DECISION: OpenAIDecisionClient,
     }
 
     def __init__(self, provider_id, provider_name, provider_config) -> None:

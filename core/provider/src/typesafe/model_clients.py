@@ -3,10 +3,9 @@
 import asyncio
 import json
 import math
-from typing import Annotated, Literal, TypeVar
+from typing import Literal, TypeVar
 
 import httpx
-from pydantic import ConfigDict, Field, validate_call
 
 from core.config.default import VERSION
 from core.provider import (
@@ -19,6 +18,7 @@ from core.provider import (
     ProviderAPIError,
     ScoreResponse,
 )
+from core.provider.decision_model import validate_decision_content
 from core.provider.openai_compatible import proxy_url
 
 DEFAULT_BASE_URL = "https://api.typesafe.ai/v1"
@@ -81,7 +81,6 @@ async def request_json(
 
 
 ResponseT = TypeVar("ResponseT", bound=DecisionResponse)
-_validate_call = validate_call(config=ConfigDict(hide_input_in_errors=True))
 
 
 class TypeSafeDecisionClient(DecisionModelClient):
@@ -100,7 +99,6 @@ class TypeSafeDecisionClient(DecisionModelClient):
             client, self.client = self.client, None
             await client.aclose()
 
-    @_validate_call
     async def noul(
         self,
         state: DecisionContent,
@@ -109,6 +107,19 @@ class TypeSafeDecisionClient(DecisionModelClient):
         criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
     ) -> NoulResponse:
         """Evaluate a yes/no question described by instructions or criteria."""
+        validate_decision_content(state)
+        if instructions is not None:
+            validate_decision_content(instructions)
+        if criteria is not None:
+            if not isinstance(criteria, dict):
+                raise ValueError("Noul criteria must be a dictionary")
+            for key, description in criteria.items():
+                if key not in ("true", "false"):
+                    raise ValueError(
+                        "Noul criteria must use only 'true' and 'false' keys"
+                    )
+                if description is not None:
+                    validate_decision_content(description)
         if instructions is None and not any(
             value is not None for value in (criteria or {}).values()
         ):
@@ -125,16 +136,23 @@ class TypeSafeDecisionClient(DecisionModelClient):
             NoulResponse,
         )
 
-    @_validate_call
     async def choice(
         self,
         state: DecisionContent,
         instructions: DecisionContent | None = None,
         *,
-        criteria: Annotated[
-            dict[str, DecisionContent | None], Field(min_length=1, max_length=255)
-        ],
+        criteria: dict[str, DecisionContent | None],
     ) -> ChoiceResponse:
+        validate_decision_content(state)
+        if instructions is not None:
+            validate_decision_content(instructions)
+        if not isinstance(criteria, dict) or not 1 <= len(criteria) <= 255:
+            raise ValueError("Choice requires between 1 and 255 options")
+        for key, description in criteria.items():
+            if not isinstance(key, str):
+                raise ValueError("Choice keys must be strings")
+            if description is not None:
+                validate_decision_content(description)
         result = await self._request(
             state,
             {
@@ -151,14 +169,20 @@ class TypeSafeDecisionClient(DecisionModelClient):
             raise ProviderAPIError("TypeSafe API returned mismatched choices")
         return result
 
-    @_validate_call
     async def score(
         self,
         state: DecisionContent,
         instructions: DecisionContent | None = None,
         *,
-        criteria: Annotated[list[DecisionContent], Field(min_length=2, max_length=10)],
+        criteria: list[DecisionContent],
     ) -> ScoreResponse:
+        validate_decision_content(state)
+        if instructions is not None:
+            validate_decision_content(instructions)
+        if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
+            raise ValueError("Score requires between 2 and 10 levels")
+        for level in criteria:
+            validate_decision_content(level)
         result = await self._request(
             state,
             {

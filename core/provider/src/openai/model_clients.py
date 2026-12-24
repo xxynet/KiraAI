@@ -1,12 +1,16 @@
 import base64
 import binascii
+import json
+import math
 import re
 import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from typing import Literal
 
 from openai import (
     APIConnectionError,
+    APIError,
     APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
@@ -16,14 +20,21 @@ from openai import (
 from core.chat.message_elements import Image
 from core.logging_manager import get_logger
 from core.provider import (
+    ChoiceResponse,
+    DecisionContent,
+    DecisionModelClient,
+    DecisionUsage,
     EmbeddingModelClient,
     ImageModelClient,
     LLMRequest,
     LLMResponse,
     LLMStreamChunk,
     ModelInfo,
+    NoulResponse,
     ProviderAPIError,
+    ScoreResponse,
 )
+from core.provider.decision_model import validate_decision_content
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     OpenAILLMClientBase,
@@ -419,38 +430,39 @@ class OpenAIImageClient(ImageModelClient):
         )
 
 
+def build_openai_client(model: ModelInfo, default_timeout: int) -> AsyncOpenAI:
+    timeout_sec = (model.model_config or {}).get("timeout", default_timeout)
+    section_advanced = model.provider_config.get("section_advanced")
+    default_headers = (
+        section_advanced.get("headers", {})
+        if isinstance(section_advanced, dict)
+        else {}
+    )
+    if not isinstance(default_headers, dict) or not default_headers:
+        default_headers = None
+
+    proxy = proxy_url(model.provider_config)
+    return AsyncOpenAI(
+        http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
+        api_key=model.provider_config.get("api_key", ""),
+        base_url=(model.provider_config.get("base_url") or "").strip() or None,
+        timeout=timeout_sec,
+        default_headers=default_headers,
+    )
+
+
 class OpenAIEmbeddingClient(EmbeddingModelClient):
     def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
         self.client: AsyncOpenAI | None = None
 
     async def initialize(self) -> None:
-        self.client = self._build_client()
+        self.client = build_openai_client(self.model, default_timeout=60)
 
     async def terminate(self) -> None:
         if self.client is not None:
             client, self.client = self.client, None
             await client.close()
-
-    def _build_client(self) -> AsyncOpenAI:
-        timeout_sec = (self.model.model_config or {}).get("timeout", 60)
-        section_advanced = self.model.provider_config.get("section_advanced")
-        default_headers = (
-            section_advanced.get("headers", {})
-            if isinstance(section_advanced, dict)
-            else {}
-        )
-        if not isinstance(default_headers, dict) or not default_headers:
-            default_headers = None
-
-        proxy = proxy_url(self.model.provider_config)
-        return AsyncOpenAI(
-            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
-            api_key=self.model.provider_config.get("api_key", ""),
-            base_url=(self.model.provider_config.get("base_url") or "").strip() or None,
-            timeout=timeout_sec,
-            default_headers=default_headers,
-        )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -483,3 +495,170 @@ class OpenAIEmbeddingClient(EmbeddingModelClient):
         except Exception as e:
             logger.error(f"Embedding error: {e}")
             return []
+
+
+class OpenAIDecisionClient(DecisionModelClient):
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = build_openai_client(self.model, default_timeout=30)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
+    @staticmethod
+    def _decision_text(content: DecisionContent) -> str:
+        validate_decision_content(content)
+        if isinstance(content, str):
+            return content
+        return json.dumps(content, ensure_ascii=False, allow_nan=False)
+
+    async def noul(
+        self,
+        state: DecisionContent,
+        instructions: DecisionContent | None = None,
+        *,
+        criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
+    ) -> NoulResponse:
+        validate_decision_content(state)
+        if criteria is not None and not isinstance(criteria, dict):
+            raise ValueError("Noul criteria must be a dictionary")
+        parts = [self._decision_text(instructions)] if instructions is not None else []
+        for key, description in (criteria or {}).items():
+            if key not in ("true", "false"):
+                raise ValueError("Noul criteria must use only 'true' and 'false' keys")
+            if description is not None:
+                parts.append(f"{key}: {self._decision_text(description)}")
+        prompt = "\n".join(parts).strip()
+        if not prompt:
+            raise ValueError("Noul requires instructions or a true/false criterion")
+        return await self._request(state, {"type": "predicate", "instructions": prompt})
+
+    async def choice(
+        self,
+        state: DecisionContent,
+        instructions: DecisionContent | None = None,
+        *,
+        criteria: dict[str, DecisionContent | None],
+    ) -> ChoiceResponse:
+        validate_decision_content(state)
+        if not isinstance(criteria, dict) or not 2 <= len(criteria) <= 255:
+            raise ValueError("Choice requires between 2 and 255 options")
+        choices = []
+        for value, description in criteria.items():
+            if not isinstance(value, str):
+                raise ValueError("Choice keys must be strings")
+            option = {"value": value}
+            if description is not None:
+                option["description"] = self._decision_text(description)
+            choices.append(option)
+        return await self._request(
+            state,
+            {
+                "type": "choice",
+                "instructions": self._decision_text(instructions)
+                if instructions is not None
+                else "Select the best matching choice.",
+                "choices": choices,
+            },
+        )
+
+    async def score(
+        self,
+        state: DecisionContent,
+        instructions: DecisionContent | None = None,
+        *,
+        criteria: list[DecisionContent],
+    ) -> ScoreResponse:
+        validate_decision_content(state)
+        if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
+            raise ValueError("Score requires between 2 and 10 levels")
+        legend = {}
+        levels = []
+        for index, level in enumerate(criteria):
+            label = str(index)
+            legend[label] = level
+            levels.append({"label": label, "description": self._decision_text(level)})
+        return await self._request(
+            state,
+            {
+                "type": "score",
+                "instructions": self._decision_text(instructions)
+                if instructions is not None
+                else "Rate the input against the ordered levels.",
+                "levels": levels,
+            },
+            legend=legend,
+        )
+
+    async def _request(self, state: DecisionContent, question: dict, *, legend=None):
+        evidence = (
+            state
+            if isinstance(state, str)
+            else [{"role": "user", "content": [{"type": "input_json", "data": state}]}]
+        )
+        try:
+            response = await self.client.decisions.create(
+                model=self.model.model_name, input=evidence, questions=[question]
+            )
+        except APIError as exc:
+            raise ProviderAPIError(f"OpenAI Decisions API error: {exc}") from exc
+
+        try:
+            (answer,) = response.answers
+            if answer.type == "refusal":
+                raise ProviderAPIError("OpenAI refused the decision question")
+            if answer.type != question["type"]:
+                raise ValueError("Unexpected decision answer type")
+            metadata = {
+                "model": response.model,
+                "usage": DecisionUsage(
+                    input_tokens=response.usage.input_tokens,
+                    output_tokens=response.usage.output_tokens,
+                ),
+            }
+            if answer.type == "predicate":
+                return NoulResponse(type="noul", noul=answer.probability, **metadata)
+
+            if answer.type == "choice":
+                expected = {item["value"] for item in question["choices"]}
+                probabilities = {p.value: p.probability for p in answer.probabilities}
+                if answer.choice not in expected:
+                    raise ValueError("Unknown choice")
+                result = ChoiceResponse(
+                    type="choice",
+                    choice=answer.choice,
+                    confidence=answer.confidence,
+                    probabilities=probabilities,
+                    **metadata,
+                )
+            else:
+                expected = set(legend)
+                probabilities = {}
+                for item in answer.probabilities:
+                    if item.label != str(item.value):
+                        raise ValueError("Mismatched score label")
+                    probabilities[item.label] = item.probability
+                if answer.score > len(legend) - 1:
+                    raise ValueError("Score exceeds the highest level")
+                result = ScoreResponse(
+                    type="score",
+                    score=answer.score,
+                    legend=legend,
+                    confidence=answer.confidence,
+                    probabilities=probabilities,
+                    **metadata,
+                )
+            if (
+                len(answer.probabilities) != len(expected)
+                or result.probabilities.keys() != expected
+                or not math.isclose(sum(result.probabilities.values()), 1, abs_tol=0.01)
+            ):
+                raise ValueError("Invalid decision probability distribution")
+            return result
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ProviderAPIError(f"Invalid OpenAI decision response: {exc}") from exc
