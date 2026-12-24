@@ -351,6 +351,15 @@ def versioned_archive(required, content="new"):
     return stream.getvalue()
 
 
+@pytest.fixture
+def offline_github_sources(monkeypatch):
+    async def rank_sources(url, **kwargs):
+        return [url]
+
+    monkeypatch.setattr(plugin_installer, "pick_fastest_source", rank_sources)
+
+
+@pytest.mark.usefixtures("offline_github_sources")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["upload", "github", "update"])
 @pytest.mark.parametrize("approve", [False, True])
@@ -429,6 +438,7 @@ async def test_plugin_version_confirmation(tmp_path, monkeypatch, source, approv
         assert len(downloads) == 1 and not downloads[0].exists()
 
 
+@pytest.mark.usefixtures("offline_github_sources")
 @pytest.mark.asyncio
 async def test_cached_update_removed_if_target_disappears(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin_installer, "get_data_path", lambda: tmp_path)
