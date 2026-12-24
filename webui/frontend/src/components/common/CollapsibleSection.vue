@@ -1,5 +1,24 @@
 <template>
-  <div class="collapsible-section">
+  <section v-if="compact" class="flex flex-col gap-2">
+    <h4 v-if="title">
+      <button
+        type="button"
+        class="flex w-full items-center gap-1 rounded px-2 py-1 text-left text-xs font-semibold text-theme-subtle transition-colors hover:text-[var(--color-text-accent)]"
+        :aria-expanded="!isCollapsed"
+        @click="toggle"
+      >
+        <span class="break-all">{{ title }}</span>
+        <IconChevronDown
+          class="h-3.5 w-3.5 shrink-0 transition-transform duration-150"
+          :class="{ '-rotate-90': isCollapsed }"
+          aria-hidden="true"
+        />
+        <slot name="trailing" />
+      </button>
+    </h4>
+    <slot v-if="!isCollapsed || !title" />
+  </section>
+  <div v-else class="collapsible-section">
     <div
       class="collapsible-section-header flex items-center justify-between px-4 py-3 cursor-pointer rounded-t-lg select-none transition-colors duration-150 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 active:bg-gray-200 dark:active:bg-gray-600 border border-divider"
       :class="{ 'rounded-b-lg': isCollapsed }"
@@ -47,6 +66,7 @@ import { IconChevronDown } from '@/components/icons'
 const props = withDefaults(defineProps<{
   title: string
   description?: string
+  compact?: boolean
   collapsed?: boolean
 }>(), {
   collapsed: false,

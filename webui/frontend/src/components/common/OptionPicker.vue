@@ -19,7 +19,7 @@
         <div class="flex items-center gap-2 px-6 py-4">
           <UiInput ref="search" v-model="query" class="min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"
             :placeholder="t('picker.search')" :aria-label="t('picker.search')"
-            @keydown.down.prevent="results?.querySelector('button')?.focus()"
+            @keydown.down.prevent="focusFirstResult()"
             @keydown.enter.prevent="onEnter" />
           <button v-if="multiple && allowCustom" type="button" class="text-sm text-status-info disabled:opacity-50"
             :disabled="!query.trim() || selected.has(query.trim())" @click="addCustom">{{ t('picker.add') }}</button>
@@ -30,11 +30,15 @@
         </label>
         <div ref="results" class="min-h-0 overflow-y-auto overscroll-contain space-y-5 px-4 pb-4">
           <p v-if="!groups.size" role="status" class="py-8 text-center text-sm text-theme-subtle">{{ t('picker.empty') }}</p>
-          <section v-for="[key, items] in groups" :key="key" class="flex flex-col gap-2">
-            <h4 v-if="items[0].group" class="flex items-center gap-2 px-2 pt-1 text-xs font-semibold text-theme-subtle">
-              <span class="break-all">{{ items[0].group }}</span>
+          <CollapsibleSection
+            v-for="[key, items] in groups" :key="key" compact
+            :title="items[0].group ?? ''"
+            :collapsed="collapsed.has(key)"
+            @update:collapsed="setCollapsed(key, $event)"
+          >
+            <template #trailing>
               <span class="font-normal">{{ items.length }}</span>
-            </h4>
+            </template>
             <button v-for="item in items" :key="item.value" type="button"
               class="picker-row flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-[13px] leading-[18px] text-theme-body"
               :aria-pressed="selected.has(item.value)" @click="choose(item.value)">
@@ -49,7 +53,7 @@
                 {{ t('picker.selected') }}
               </span>
             </button>
-          </section>
+          </CollapsibleSection>
         </div>
       </div>
       <template v-if="multiple" #footer>
@@ -67,6 +71,7 @@ import { useI18n } from 'vue-i18n'
 import { IconCheck, IconSearch } from '@/components/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import CollapsibleSection from './CollapsibleSection.vue'
 import Modal from './Modal.vue'
 import SelectTags from './SelectTags.vue'
 import { filterPickerOptions, type PickerOption } from './pickerOptions'
@@ -111,13 +116,33 @@ const groups = computed(() => {
   return filterPickerOptions([...extra.map(value => ({ value, label: value })), ...options], query.value)
 })
 
-watch([query, onlySelected], () => { if (results.value) results.value.scrollTop = 0 })
+const collapsedGroups = ref(new Set<string>())
+const collapsedResults = ref(new Set<string>())
+const collapsed = computed(() => query.value.trim() || onlySelected.value ? collapsedResults.value : collapsedGroups.value)
+
+function setCollapsed(key: string, value: boolean) {
+  if (value) collapsed.value.add(key)
+  else collapsed.value.delete(key)
+}
+
+function focusFirstResult() {
+  const list = results.value
+  const first = list?.querySelector<HTMLButtonElement>('button[aria-pressed]') ?? list?.querySelector('button')
+  first?.focus()
+}
+
+watch([query, onlySelected], () => {
+  collapsedResults.value.clear()
+  if (results.value) results.value.scrollTop = 0
+})
 watch(() => props.disabled, disabled => { if (disabled) open.value = false })
 
 async function show() {
   draft.value = Array.isArray(props.modelValue) ? [...props.modelValue] : [props.modelValue]
   query.value = ''
   onlySelected.value = false
+  collapsedGroups.value.clear()
+  collapsedResults.value.clear()
   open.value = true
   await nextTick()
   search.value?.focus()
@@ -144,9 +169,9 @@ function addCustom() {
 
 function onEnter(event: KeyboardEvent) {
   if (event.isComposing || !query.value.trim()) return
-  const matches = [...groups.value.values()].flat()
+  const matches = [...groups.value].flatMap(([key, items]) => collapsed.value.has(key) ? [] : items)
   if (matches.length === 1) choose(matches[0].value)
-  else if (!matches.length && props.multiple && props.allowCustom) addCustom()
+  else if (!groups.value.size && props.multiple && props.allowCustom) addCustom()
 }
 </script>
 
