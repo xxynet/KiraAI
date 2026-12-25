@@ -1397,8 +1397,11 @@ class PluginManager:
         """
         Dynamically load and initialize a single plugin from the given directory.
 
-        Safe to call at runtime (e.g. after installing a new plugin). If the
-        plugin was already loaded, it is terminated and reloaded cleanly.
+        Newly installed plugins can be loaded directly at runtime. To reload
+        an existing plugin, first call `await self.prepare_plugin_reload(plugin_id)`
+        to clean up its runtime registrations before this method replaces its
+        component records.
+
         Returns the plugin_id on success, or None if loading failed.
 
         When *auto_install* is True and the import fails with ModuleNotFoundError,
