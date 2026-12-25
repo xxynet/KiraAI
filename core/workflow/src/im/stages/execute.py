@@ -2,6 +2,7 @@ import asyncio
 import random
 import time
 from contextlib import aclosing
+from xml.sax.saxutils import escape
 
 from core.agent.agent_executor import AgentExecutionContext, AgentExecutor
 from core.agent.config import AgentExecutionConfig
@@ -17,6 +18,17 @@ from core.workflow.base_stage import BaseStage
 from ..context import IMBatchContext
 
 logger = get_logger("message", "cyan")
+
+# Sent as a request-only user message on the last allowed model call of a turn (see #244).
+FINAL_STEP_HINT = (
+    "<system_reminder>This is the final model call for this turn. Conclude this turn now; "
+    "do not start further work that depends on tool results. Any tool result will not invoke "
+    "you again this turn and will only be available the next time you are invoked. If you need "
+    "to communicate anything to the user, provide it in this response, using the information "
+    "already available. If a user-facing answer is needed but information is insufficient, "
+    "clearly state what is missing and give the user a concise next step. You may end silently "
+    "with <msg/> when no user-facing response is needed.</system_reminder>"
+)
 
 
 class ExecuteAgentStage(BaseStage[IMBatchContext]):
@@ -49,6 +61,7 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
             config=AgentExecutionConfig(
                 max_steps=max(0, max_tool_loop),
                 tool_config=build_tool_execution_config(services.config),
+                final_step_hint=FINAL_STEP_HINT,
             ),
         )
 
@@ -186,6 +199,8 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
                     memory_message.content = step_result.raw_output
             return True
 
+        last_step = None
+
         # Iter agent executor to get LLMResponse
         # TODO use llm_semaphore to restrict concurrent LLM requests
         async with (
@@ -193,6 +208,7 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
             services.main_agent_runs.track(session, agent_executor),
         ):
             async for step in steps:
+                last_step = step
                 llm_resp = step.llm_response
                 if not llm_resp:
                     break
@@ -217,6 +233,35 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
 
                 if step.is_final:
                     break
+
+        step_limit_reply = services.config.get_config(
+            "bot_config.agent.step_limit_reply", ""
+        )
+        if (
+            step_limit_reply
+            and last_step is not None
+            and last_step.is_final
+            and last_step.llm_response is not None
+            and last_step.llm_response.tool_calls
+            # A provider error is context only and is never sent (see send_llm_text).
+            and last_step.llm_response.status != "error"
+            and last_step.state != "error"
+            and not event.is_stopped
+            and not any(r.ok for done in turn_steps for r in done.message_results)
+        ):
+            # The last allowed call asked for a tool again, so its result can't reach the
+            # model this turn, and the user would otherwise get nothing. The reply goes
+            # through the normal send path, so history, plugins and memory see it.
+            logger.warning(
+                "Session %s used all %s model calls with the model still calling tools; "
+                "sending bot_config.agent.step_limit_reply",
+                sid,
+                max_tool_loop,
+            )
+            text = f"<msg><text>{escape(str(step_limit_reply))}</text></msg>"
+            memory_message = OpenAIMessage(role="assistant", content=text)
+            new_messages.append(memory_message)
+            await send_llm_text(LLMResponse(text), memory_message)
 
         # Finalization must still run when a result handler stops the event.
         return True

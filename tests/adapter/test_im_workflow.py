@@ -24,6 +24,7 @@ from core.plugin.plugin_context import PluginContext
 from core.prompt_manager import Prompt
 from core.provider import LLMResponse
 from core.tag import RootTagAction, tag_registry
+from core.workflow.src.im.stages.execute import FINAL_STEP_HINT
 from core.workflow.src.im.workflow import DefaultIMWorkflow
 from tests.im_workflow_helpers import make_message_router, make_workflow_context
 from tests.image_samples import PNG_DATA_URL
@@ -1043,7 +1044,8 @@ async def test_stopped_response_does_not_overwrite_previous_assistant(processor,
     assert "stopped reply" not in memory[1].content
     request = model.chat.await_args.args[0]
     assert next(message for message in request.messages if message.role == "assistant") is memory[1]
-    assert request.messages[-1].role == "tool"
+    assert request.messages[-2].role == "tool"
+    assert FINAL_STEP_HINT in request.messages[-1].content
 
 
 @pytest.mark.anyio
@@ -1583,7 +1585,8 @@ async def test_steered_text_response_continues_im_loop_and_persists_instruction(
     assert model.chat.await_count == 2
     assert instance.message_delivery.send_message_chain.await_count == 2
     assert instance.im_workflow.ctx.db.add_telemetry_llm_usage.await_count == 2
-    assert seen[1][-1] == {"role": "user", "content": "follow the updated instruction"}
+    assert seen[1][-2] == {"role": "user", "content": "follow the updated instruction"}
+    assert FINAL_STEP_HINT in seen[1][-1]["content"]
     memory = instance.im_workflow.ctx.session_manager.update_memory.call_args.args[1]
     assert contexts[0] is contexts[1]
     assert memory is contexts[0].new_messages
@@ -1633,7 +1636,8 @@ async def test_plugin_context_steers_running_im_turn_by_session_or_id(processor,
 
     assert len(seen) == 2
     instructions = ["first instruction", "second instruction", "third instruction", "fourth instruction"]
-    assert seen[1][-4:] == [{"role": "user", "content": instruction} for instruction in instructions]
+    assert seen[1][-5:-1] == [{"role": "user", "content": instruction} for instruction in instructions]
+    assert FINAL_STEP_HINT in seen[1][-1]["content"]
     memory = instance.im_workflow.ctx.session_manager.update_memory.call_args.args[1]
     assert [message.content for message in memory[2:-1]] == instructions
     assert not plugin_context.steer_main_agent(event.sid, "after completion")
