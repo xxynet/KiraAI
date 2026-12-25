@@ -3,11 +3,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.provider import ChoiceResponse, ModelInfo, ModelType
+from core.provider.src.aliyun_bailian.model_clients import BailianDecisionClient
 from core.provider.src.openai.model_clients import OpenAIDecisionClient
 from core.provider.src.typesafe.model_clients import TypeSafeDecisionClient
 
 
-@pytest.fixture(params=[OpenAIDecisionClient, TypeSafeDecisionClient])
+@pytest.fixture(
+    params=[OpenAIDecisionClient, TypeSafeDecisionClient, BailianDecisionClient]
+)
 def client(request):
     model = ModelInfo(
         model_type=ModelType.DECISION,

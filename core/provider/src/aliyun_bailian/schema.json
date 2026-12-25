@@ -520,6 +520,21 @@
           }
         }
       }
+    },
+    "decision": {
+      "timeout": {
+        "name": "超时",
+        "type": "integer",
+        "default": 30,
+        "min": 1,
+        "hint": "整次请求的超时秒数",
+        "locales": {
+          "en": {
+            "name": "Timeout",
+            "hint": "Overall HTTP request timeout in seconds"
+          }
+        }
+      }
     }
   }
 }
