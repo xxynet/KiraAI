@@ -5,7 +5,17 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from core.provider import ModelInfo, ModelType, ProviderAPIError, RemoteModelInfo
+from core.provider import (
+    ChoiceQuestion,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
+    ModelInfo,
+    ModelType,
+    NoulQuestion,
+    ProviderAPIError,
+    RemoteModelInfo,
+    ScoreQuestion,
+)
 from core.provider.src.aliyun_bailian import model_clients
 from core.provider.src.aliyun_bailian.model_clients import (
     BailianDecisionClient,
@@ -84,9 +94,7 @@ def test_resolve_decision_url_variants():
         resolve_decision_url({"region": "beijing", "workspace_id": WORKSPACE})
         == SYSTEMONE_URL
     )
-    assert resolve_decision_url(
-        {"region": "singapore", "workspace_id": WORKSPACE}
-    ) == (
+    assert resolve_decision_url({"region": "singapore", "workspace_id": WORKSPACE}) == (
         f"https://{WORKSPACE}.ap-southeast-1.maas.aliyuncs.com"
         "/compatible-mode/v1/systemone"
     )
@@ -101,9 +109,7 @@ def test_resolve_decision_url_variants():
 @pytest.mark.asyncio
 async def test_noul_sends_workspace_request_and_parses_response(decision):
     client, requests, replies = decision
-    replies.append(
-        _reply(_usage_response({"type": "noul", "noul": 0.9}))
-    )
+    replies.append(_reply(_usage_response({"type": "noul", "noul": 0.9})))
     result = await client.noul(
         {"message": "你好"}, criteria={"true": "greeting", "false": None}
     )
@@ -275,7 +281,9 @@ async def test_base_url_override_is_used_without_workspace(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_missing_workspace_and_base_url_fails_before_request(decision, monkeypatch):
+async def test_missing_workspace_and_base_url_fails_before_request(
+    decision, monkeypatch
+):
     client, requests, replies = decision
     client.model = _model_info(provider_config={"api_key": "test-key"})
     with pytest.raises(ProviderAPIError, match="workspace_id"):
@@ -295,9 +303,7 @@ async def test_http_and_payload_errors(decision):
     with pytest.raises(ProviderAPIError, match="invalid JSON"):
         await client.noul("state", "Is the state valid?")
 
-    replies.append(
-        _reply({"model": "decision-model", "answers": {"other": {}}})
-    )
+    replies.append(_reply({"model": "decision-model", "answers": {"other": {}}}))
     with pytest.raises(ProviderAPIError, match="invalid decision response"):
         await client.noul("state", "Is the state valid?")
 
@@ -334,8 +340,7 @@ async def test_provider_lists_decision_model(monkeypatch, model_catalog):
     models = await provider.get_model_list(ModelType.DECISION)
 
     get.assert_awaited_once_with(
-        f"https://{WORKSPACE}.cn-beijing.maas.aliyuncs.com"
-        "/compatible-mode/v1/models",
+        f"https://{WORKSPACE}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models",
         headers={"Authorization": "Bearer key"},
     )
     decision = next(model for model in models if model.id == "decision-model")
@@ -348,3 +353,50 @@ async def test_provider_lists_decision_model(monkeypatch, model_catalog):
         ),
         model_type=ModelType.DECISION,
     )
+
+
+@pytest.mark.asyncio
+async def test_batch_mixed_questions(decision):
+    client, requests, replies = decision
+    questions = {
+        "ok": NoulQuestion(criteria={"true": "valid", "false": None}),
+        "category": ChoiceQuestion(criteria={"a": None, "b": None}),
+        "rating": ScoreQuestion(criteria=["low", "high"]),
+    }
+    payload = _usage_response(None)
+    payload["answers"] = {
+        "rating": {
+            "type": "score",
+            "score": 1,
+            "confidence": 1,
+            "probabilities": {"0": 0, "1": 1},
+            "legend": {"0": "low", "1": "high"},
+        },
+        "category": {
+            "type": "choice",
+            "choice": "a",
+            "confidence": 1,
+            "probabilities": {"a": 1, "b": 0},
+        },
+        "ok": {"type": "noul", "noul": 0.9},
+    }
+    replies.append(_reply(payload))
+    response = await client.batch(
+        DecisionBatchRequest(state="state", questions=questions)
+    )
+    assert len(requests) == 1
+    sent = json.loads(requests[0].content)["questions"]
+    assert response.usage.input_tokens == 12
+    assert sent == {
+        **{k: q.model_dump(exclude_none=True) for k, q in questions.items()},
+        "ok": {"type": "noul", "criteria": {"true": "valid"}},
+    }
+    assert "false" in questions["ok"].criteria
+    assert list(response.answers) == list(questions)
+    assert response.answers["ok"].noul == 0.9
+    assert response.answers["category"].choice == "a"
+    assert response.answers["rating"].score == 1
+    del payload["answers"]["ok"]
+    replies.append(_reply(payload))
+    with pytest.raises(ProviderAPIError, match="invalid decision response"):
+        await client.batch(DecisionBatchRequest(state="state", questions=questions))

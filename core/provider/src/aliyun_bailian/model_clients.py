@@ -1,8 +1,6 @@
 import asyncio
 import base64
 import contextlib
-import json
-import math
 import os
 import re
 import tempfile
@@ -13,7 +11,6 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from io import BytesIO
 from math import gcd, sqrt
-from typing import Literal
 
 import aiohttp
 import httpx
@@ -22,25 +19,22 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 from core.chat.message_elements import Image, Record
 from core.logging_manager import get_logger
 from core.provider import (
-    ChoiceResponse,
-    DecisionContent,
-    DecisionModelClient,
+    DecisionBatchRequest,
+    DecisionUsage,
     EmbeddingModelClient,
     ImageModelClient,
     ModelInfo,
-    NoulResponse,
     ProviderAPIError,
     RerankModelClient,
-    ScoreResponse,
     StreamingTTSModelClient,
     STTModelClient,
 )
-from core.provider.decision_model import validate_decision_content
 from core.provider.llm_model import RerankResult
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     build_llm_default_headers,
 )
+from core.provider.systemone import SystemOneCompatibleDecisionClient
 
 from .cosyvoice_catalog import supports_cosyvoice_region
 
@@ -228,226 +222,46 @@ def resolve_decision_url(provider_config: dict) -> str:
     return resolve_compatible_base_url(mp).rstrip("/") + "/systemone"
 
 
-class BailianDecisionClient(DecisionModelClient):
-    """Decision model via the Bailian workspace-scoped systemone endpoint."""
-
-    def __init__(self, model: ModelInfo) -> None:
-        super().__init__(model)
-        self.client: httpx.AsyncClient | None = None
+class BailianDecisionClient(SystemOneCompatibleDecisionClient):
+    api_name = "Bailian decision API"
 
     async def initialize(self) -> None:
-        timeout = float((self.model.model_config or {}).get("timeout", 30))
-        self.client = httpx.AsyncClient(timeout=timeout)
+        self.client = httpx.AsyncClient(timeout=self.timeout)
 
-    async def terminate(self) -> None:
-        if self.client is not None:
-            client, self.client = self.client, None
-            await client.aclose()
+    @classmethod
+    def endpoint(cls, config: dict, path: str) -> str:
+        if path == "systemone":
+            return resolve_decision_url(config)
+        return super().endpoint(config, path)
 
-    async def noul(
-        self,
-        state: DecisionContent,
-        instructions: DecisionContent | None = None,
-        *,
-        criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
-    ) -> NoulResponse:
-        validate_decision_content(state)
-        if instructions is not None:
-            validate_decision_content(instructions)
-        cleaned_criteria: dict[str, DecisionContent] | None = None
-        if criteria is not None:
-            if not isinstance(criteria, dict):
-                raise ValueError("Noul criteria must be a dictionary")
-            cleaned_criteria = {}
-            for key, description in criteria.items():
-                if key not in ("true", "false"):
-                    raise ValueError(
-                        "Noul criteria must use only 'true' and 'false' keys"
-                    )
-                if description is not None:
-                    validate_decision_content(description)
-                    cleaned_criteria[key] = description
-        if instructions is None and not cleaned_criteria:
-            raise ValueError(
-                "Noul requires instructions or a true/false criterion description"
-            )
-        return await self._request(
-            state,
-            {
-                "type": "noul",
-                "instructions": instructions,
-                # The API rejects null criterion descriptions.
-                "criteria": cleaned_criteria or None,
-            },
-            NoulResponse,
-        )
-
-    async def choice(
-        self,
-        state: DecisionContent,
-        instructions: DecisionContent | None = None,
-        *,
-        criteria: dict[str, DecisionContent | None],
-    ) -> ChoiceResponse:
-        validate_decision_content(state)
-        if instructions is not None:
-            validate_decision_content(instructions)
-        if not isinstance(criteria, dict) or not 1 <= len(criteria) <= 255:
-            raise ValueError("Choice requires between 1 and 255 options")
-        for key, description in criteria.items():
-            if not isinstance(key, str):
-                raise ValueError("Choice keys must be strings")
-            if description is not None:
-                validate_decision_content(description)
-        result = await self._request(
-            state,
-            {
-                "type": "choice",
-                "instructions": instructions,
-                "criteria": criteria,
-            },
-            ChoiceResponse,
-        )
-        if (
-            result.choice not in criteria
-            or result.probabilities.keys() != criteria.keys()
-        ):
-            raise ProviderAPIError("Bailian decision API returned mismatched choices")
-        return result
-
-    async def score(
-        self,
-        state: DecisionContent,
-        instructions: DecisionContent | None = None,
-        *,
-        criteria: list[DecisionContent],
-    ) -> ScoreResponse:
-        validate_decision_content(state)
-        if instructions is not None:
-            validate_decision_content(instructions)
-        if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
-            raise ValueError("Score requires between 2 and 10 levels")
-        for level in criteria:
-            validate_decision_content(level)
-        result = await self._request(
-            state,
-            {
-                "type": "score",
-                "instructions": instructions,
-                "criteria": criteria,
-            },
-            ScoreResponse,
-        )
-        levels = {str(index) for index in range(len(criteria))}
-        if (
-            result.score > len(criteria) - 1
-            or result.probabilities.keys() != levels
-            or result.legend.keys() != levels
-        ):
-            raise ProviderAPIError(
-                "Bailian decision API returned mismatched score levels"
-            )
-        return result
-
-    async def _request(
-        self,
-        state: DecisionContent,
-        question: dict,
-        response_type: type[NoulResponse] | type[ChoiceResponse] | type[ScoreResponse],
-    ):
-        mp = self.model.provider_config or {}
-        mc = self.model.model_config or {}
-        api_key = (mp.get("api_key") or "").strip()
-        if not api_key:
-            raise ProviderAPIError("Bailian API key is not configured")
-        if self.client is None:
-            raise ProviderAPIError("Bailian decision client is not initialized")
-        timeout = float(mc.get("timeout", 30))
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("Bailian timeout must be a positive finite number")
-
-        body = {
-            "model": self.model.model_name,
-            "state": state,
-            "questions": {
-                "decision": {
-                    key: value for key, value in question.items() if value is not None
+    def build_body(self, request: DecisionBatchRequest) -> dict:
+        body = super().build_body(request)
+        # Bailian rejects null noul criterion descriptions.
+        for question in body["questions"].values():
+            if question["type"] == "noul" and "criteria" in question:
+                criteria = {
+                    key: value
+                    for key, value in question.pop("criteria").items()
+                    if value is not None
                 }
-            },
-        }
-        headers = build_llm_default_headers(mp)
-        headers["Authorization"] = f"Bearer {api_key}"
-        try:
-            content = json.dumps(body, ensure_ascii=False, allow_nan=False).encode(
-                "utf-8"
-            )
-        except (TypeError, ValueError, RecursionError):
-            raise ValueError(
-                "Bailian decision request must contain finite JSON values"
-            ) from None
-        headers["Content-Type"] = "application/json"
+                if criteria:
+                    question["criteria"] = criteria
+        return body
 
-        try:
-            response = await asyncio.wait_for(
-                self.client.post(
-                    resolve_decision_url(mp), headers=headers, content=content
-                ),
-                timeout=timeout,
-            )
-            response.raise_for_status()
-            data = response.json()
-        except httpx.HTTPStatusError as exc:
-            raise ProviderAPIError(
-                f"Bailian decision API returned HTTP {exc.response.status_code}"
-            ) from None
-        except (asyncio.TimeoutError, httpx.TimeoutException):
-            raise ProviderAPIError("Bailian decision API request timed out") from None
-        except httpx.InvalidURL:
-            raise ProviderAPIError("Bailian decision API URL is invalid") from None
-        except httpx.RequestError:
-            raise ProviderAPIError("Bailian decision API connection failed") from None
-        except ValueError:
-            raise ProviderAPIError(
-                "Bailian decision API returned invalid JSON"
-            ) from None
-        if not isinstance(data, dict):
-            raise ProviderAPIError(
-                "Bailian decision API returned an unexpected response"
-            )
+    @staticmethod
+    def parse_usage(usage: dict) -> DecisionUsage:
+        # Bailian reports input and total tokens only.
+        if not isinstance(usage, dict):
+            raise ValueError("Invalid usage")
+        return DecisionUsage(
+            input_tokens=usage.get("input_tokens", 0),
+            output_tokens=usage.get("output_tokens", 0),
+        )
 
-        try:
-            answers = data.get("answers")
-            if not isinstance(answers, dict) or set(answers) != {"decision"}:
-                raise ValueError("Mismatched questions")
-            answer = answers["decision"]
-            if not isinstance(answer, dict):
-                raise ValueError("Invalid answer")
-            usage = data.get("usage")
-            if not isinstance(usage, dict):
-                raise ValueError("Invalid usage")
-            # Bailian decision responses only report input/total tokens.
-            result = response_type.model_validate(
-                {
-                    **answer,
-                    "model": data["model"],
-                    "usage": {
-                        "input_tokens": usage.get("input_tokens", 0),
-                        "output_tokens": usage.get("output_tokens", 0),
-                    },
-                }
-            )
-            if isinstance(result, (ChoiceResponse, ScoreResponse)):
-                # Upstream rounds each probability, so allow tiny drift.
-                tolerance = max(0.01, 0.005 * len(result.probabilities) + 1e-9)
-                if not math.isclose(
-                    sum(result.probabilities.values()), 1, abs_tol=tolerance
-                ):
-                    raise ValueError("Invalid probability distribution")
-        except (KeyError, TypeError, ValueError):
-            raise ProviderAPIError(
-                "Bailian decision API returned an invalid decision response"
-            ) from None
-        return result
+    @staticmethod
+    def probability_tolerance(count: int) -> float:
+        # Bailian rounds each probability to two decimal places.
+        return max(0.01, 0.005 * count + 1e-9)
 
 
 # ───────────────────────────── Rerank ─────────────────────────────
