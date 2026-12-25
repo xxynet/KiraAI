@@ -253,6 +253,34 @@ def test_update_marks_task_failed_when_rollback_raises(tmp_path: Path, monkeypat
     assert "rollback encountered errors" in progress["message"]
 
 
+def test_update_marks_task_failed_when_rollback_returns_errors(tmp_path: Path, monkeypatch) -> None:
+    class CleanupErrorTransaction:
+        def rollback(self) -> list[str]:
+            return ["Update recovery cleanup failed: busy"]
+
+    async def download_webui(_tag: str) -> bytes:
+        return b"webui archive"
+
+    routes = releases.ReleasesRoutes(None, None)
+    task_id = "task"
+    routes._progress[task_id] = routes._new_progress(task_id, "v2.0.0")
+    updates_dir = tmp_path / "updates"
+    updates_dir.mkdir()
+    (updates_dir / "v2.0.0.zip").write_bytes(b"placeholder")
+
+    monkeypatch.setattr(releases, "get_data_path", lambda: tmp_path)
+    monkeypatch.setattr(releases, "download_dist_archive", download_webui)
+    monkeypatch.setattr(releases.ReleasesRoutes, "_apply_update", staticmethod(lambda *_args: CleanupErrorTransaction()))
+    monkeypatch.setattr(releases, "apply_dist_archive", lambda *_args: (_ for _ in ()).throw(RuntimeError("apply failed")))
+
+    asyncio.run(routes._run_update(task_id, "v2.0.0"))
+
+    progress = routes._progress[task_id]
+    assert progress["status"] == "failed"
+    assert progress["stage"] == "failed"
+    assert "rollback encountered errors" in progress["message"]
+
+
 def test_run_update_passes_max_update_source_bytes_to_download_asset(tmp_path: Path, monkeypatch) -> None:
     assert releases.MAX_UPDATE_SOURCE_BYTES == 200 * 1024 * 1024
 

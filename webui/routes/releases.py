@@ -442,6 +442,8 @@ class ReleasesRoutes(Routes):
                     rollback_failed = True
                     logger.exception("Failed to roll back update transaction")
                     continue
+                if rollback_errors:
+                    rollback_failed = True
                 for message in rollback_errors:
                     logger.error(message)
             logger.exception(f"Update {tag} failed")
