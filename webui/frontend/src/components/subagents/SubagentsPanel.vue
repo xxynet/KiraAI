@@ -65,12 +65,15 @@
         @keydown.space.self.prevent="openEditor(preset)"
       >
         <div class="flex items-start justify-between gap-3 mb-3">
-          <div class="min-w-0">
+          <div class="min-w-0 flex flex-col">
             <h4 class="text-base font-semibold text-theme-high truncate" :title="preset.name">{{ preset.name }}</h4>
-            <p class="mt-1 text-xs text-theme-subtle break-all">{{ preset.plugin_id ? $t('plugin.subagents.plugin_source', { plugin: preset.plugin_id }) : $t('plugin.subagents.user_source') }}</p>
+            <CardTag
+              class="self-start mt-1"
+              :label="preset.plugin_id ? $t('plugin.from_plugin', { plugin: preset.plugin_id }) : $t('plugin.subagents.user_source')"
+            />
             <p class="mt-1 text-xs text-theme-subtle">{{ $t(preset.max_steps === -1 ? 'plugin.subagents.summary_unlimited' : 'plugin.subagents.summary', { steps: preset.max_steps, mode: $t('plugin.subagents.mode_' + preset.tool_mode) }) }}</p>
           </div>
-<ToggleSwitch
+          <ToggleSwitch
             class="ml-2"
             :model-value="preset.enabled"
             :disabled="operationsBusy || !!preset.plugin_id"
@@ -258,6 +261,7 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
+import CardTag from '@/components/common/CardTag.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import SubagentToolPicker from './SubagentToolPicker.vue'
 

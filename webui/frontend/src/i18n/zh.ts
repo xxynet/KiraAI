@@ -637,7 +637,6 @@ export default {
     tab_mcp: 'MCP',
     tab_subagents: '子代理',
     subagents: {
-      plugin_source: '插件：{plugin} · 只读',
       user_source: '用户预设',
       view: '查看预设',
       read_only_hint: '由插件 {plugin} 管理，预设配置只能通过插件修改。',
@@ -818,7 +817,7 @@ export default {
     skills_upload_btn: '上传',
     skills_load_failed: '加载技能列表失败',
     skills_preview_label: '预览技能 {name}',
-    skills_plugin_source: '由插件 {plugin} 提供（只读）',
+    from_plugin: '来自插件：{plugin}',
     skills_description: '技能描述',
     skills_edit: '编辑',
     skills_content_load_failed: '加载文件失败',

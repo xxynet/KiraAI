@@ -637,7 +637,6 @@ export default {
     tab_mcp: 'MCP',
     tab_subagents: 'Subagents',
     subagents: {
-      plugin_source: 'Plugin: {plugin} · Read-only',
       user_source: 'User preset',
       view: 'View Preset',
       read_only_hint: 'Managed by plugin {plugin}. Settings can only be changed by the plugin.',
@@ -818,7 +817,7 @@ export default {
     skills_upload_btn: 'Upload',
     skills_load_failed: 'Failed to load skills',
     skills_preview_label: 'Preview skill {name}',
-    skills_plugin_source: 'Provided by plugin {plugin} (read-only)',
+    from_plugin: 'From plugin: {plugin}',
     skills_description: 'Skill Description',
     skills_edit: 'Edit',
     skills_content_load_failed: 'Failed to load file',

@@ -321,11 +321,9 @@
           @keydown.space.self.prevent="openSkillDetails(skill)"
         >
           <div class="flex items-start justify-between mb-3">
-            <div>
-              <div class="text-base font-semibold text-theme-high">{{ skill.name || skill.id }}</div>
-              <p v-if="skill.plugin_id" class="mt-1 text-xs text-theme-subtle break-all">
-                {{ $t('plugin.skills_plugin_source', { plugin: skill.plugin_id }) }}
-              </p>
+            <div class="min-w-0 flex flex-col">
+              <div class="text-base font-semibold text-theme-high break-words">{{ skill.name || skill.id }}</div>
+              <CardTag v-if="skill.plugin_id" class="self-start mt-1" :label="$t('plugin.from_plugin', { plugin: skill.plugin_id })" />
             </div>
             <ToggleSwitch
               class="ml-2"
@@ -1195,6 +1193,7 @@ import { getScope, updateScope } from '@/api/scope'
 import MonacoEditor from '@/components/common/MonacoEditor.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import CardTag from '@/components/common/CardTag.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
