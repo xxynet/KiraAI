@@ -304,6 +304,7 @@ export interface PluginItem {
 
 export interface PluginComponent {
   type: 'tool' | 'tag' | 'hook' | 'page' | 'api' | 'websocket' | 'static' | 'widget' | 'provider' | 'adapter' | 'adapter_capability'
+    | 'skill' | 'subagent' | 'webui_theme'
   name: string
   description: string | Record<string, string>
 }

@@ -1,12 +1,15 @@
 """HTTP regression coverage for registered plugin component summaries."""
 
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from core.agent.skills_mgr import SkillInfo
+from core.agent.subagent_presets import PluginSubAgentRegistration, SubAgentPreset
 from core.plugin import PageMenu, PluginInfo, PluginManager, registry
 from core.plugin.components import PluginComponents
 from core.plugin.handlers import EventType, Priority
@@ -59,6 +62,16 @@ def test_summaries_cover_registered_types_without_runtime_data(components_client
     components.register_provider("model-format", {"class": object, "path": "/private/provider"})
     components.register_adapter("chat-platform", {"class": object, "path": "/private/adapter"})
     components.adapter_capabilities.add(("chat-platform", Capability))
+    components.register_skill(SkillInfo("lookup", "Find records", Path("/private/lookup")))
+    components.register_subagent(
+        "review",
+        PluginSubAgentRegistration(
+            plugin_id="test-plugin",
+            preset=SubAgentPreset(name="Reviewer", description="Review changes",
+                                  instruction_source="custom", instruction="hidden"),
+        ),
+    )
+    components.set_webui_theme(dark={"--color-accent": "#222222"})
     monkeypatch.setitem(registry._plugin_components, "test-plugin", components)
 
     response = components_client.get("/api/plugins/test-plugin/components")
@@ -67,6 +80,7 @@ def test_summaries_cover_registered_types_without_runtime_data(components_client
     assert {item["type"] for item in items} == {
         "tool", "tag", "hook", "page", "api", "websocket", "static",
         "widget", "provider", "adapter", "adapter_capability",
+        "skill", "subagent", "webui_theme",
     }
     by_name = {item["name"]: item for item in items}
     assert by_name["search"]["description"] == "Search the web"
@@ -76,6 +90,10 @@ def test_summaries_cover_registered_types_without_runtime_data(components_client
     assert by_name["test-plugin:status"]["description"] == {"en": "Status", "zh": "状态"}
     assert "POST /action" in by_name
     assert "chat-platform: Capability" in by_name
+    assert by_name["lookup"]["description"] == "Find records"
+    assert by_name["Reviewer"]["description"] == "Review changes"
+    assert by_name["dark"]["description"] == "--color-accent"
+    assert "#222222" not in response.text
     assert all(set(item) == {"type", "name", "description"} for item in items)
     assert "/private" not in response.text
     assert "hidden" not in response.text

@@ -1,12 +1,14 @@
 <template>
-  <section class="space-y-4" :aria-label="t('pluginComments.title')">
-    <UiButton v-if="!github.connected" @click="github.open()">{{ t('pluginComments.login') }}</UiButton>
+  <section class="flex grow flex-col gap-4" :aria-label="t('pluginComments.title')">
+    <PluginDetailState v-if="!github.connected" :icon="IconGithub">
+      <UiButton @click="github.open()">{{ t('pluginComments.login') }}</UiButton>
+    </PluginDetailState>
     <template v-else>
-      <p v-if="error" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ error }}</p>
-      <div v-if="!loading && !comments.length && !error" class="flex flex-col items-center justify-center gap-3 py-12 text-theme-subtle">
-        <IconChat class="h-10 w-10" aria-hidden="true" />
-        <p class="text-sm">{{ t(discussion ? 'pluginComments.empty' : 'github.error_discussion_pending') }}</p>
-      </div>
+      <PluginDetailState v-if="!loading && !comments.length" :icon="error ? IconWarning : IconChat">
+        <p v-if="error" role="alert" class="whitespace-pre-wrap break-words text-status-danger">{{ error }}</p>
+        <p v-else>{{ t(discussion ? 'pluginComments.empty' : 'github.error_discussion_pending') }}</p>
+      </PluginDetailState>
+      <p v-else-if="error" role="alert" class="whitespace-pre-wrap break-words text-sm text-status-danger">{{ error }}</p>
       <article v-for="comment in comments" :key="comment.id" :data-comment-id="comment.id" class="rounded-lg border border-divider p-4">
         <div class="flex items-start gap-3">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 text-theme-subtle">
@@ -56,7 +58,7 @@
           </div>
         </div>
       </div>
-      <UiButton v-if="pageInfo.hasNextPage" variant="secondary" :disabled="loading || sending" @click="load(true)">{{ t('pluginComments.more') }}</UiButton>
+      <UiButton v-if="pageInfo.hasNextPage" variant="secondary" class="self-start" :disabled="loading || sending" @click="load(true)">{{ t('pluginComments.more') }}</UiButton>
       <form class="space-y-3 border-t border-divider pt-4" @submit.prevent="send">
         <div v-if="replyTo" class="flex items-center gap-3 text-sm text-theme-subtle">
           <span>{{ t('pluginComments.replying', { account: replyTo.author?.login || t('pluginComments.deleted_user') }) }}</span>
@@ -87,7 +89,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconChat, IconGithub, IconRefresh, IconUser } from '@/components/icons'
+import { IconChat, IconGithub, IconRefresh, IconUser, IconWarning } from '@/components/icons'
+import PluginDetailState from '@/components/common/PluginDetailState.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { useGitHubStore } from '@/stores/github'

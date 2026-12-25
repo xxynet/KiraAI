@@ -70,13 +70,7 @@
       {{ description }}
     </p>
     <div v-if="tags && tags.length" class="flex flex-wrap gap-1.5 mb-3">
-      <span
-        v-for="tag in tags"
-        :key="tag"
-        class="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-status-info dark:bg-blue-900/30"
-      >
-        {{ tag }}
-      </span>
+      <CardTag v-for="tag in tags" :key="tag" :label="tag" />
     </div>
     <div class="mt-auto">
       <div v-if="mode === 'installed'" class="text-xs font-mono text-theme-faint break-all mb-3">{{ id }}</div>
@@ -185,6 +179,7 @@
 import { computed } from 'vue'
 import { IconInfo, IconGithub, IconSpinner, IconChat } from '@/components/icons'
 import { useTheme } from '@/composables/useTheme'
+import CardTag from '@/components/common/CardTag.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 
 const props = withDefaults(defineProps<{

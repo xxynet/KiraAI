@@ -609,7 +609,6 @@ export default {
     page_open_new_tab_hint: '使用当前主题和语言打开',
     components_tools_hint: '仅展示插件注册的全局工具，不包含请求级动态注入的工具。',
     components_empty: '此插件尚未注册组件',
-    components_not_installed: '安装插件后可查看其注册的组件',
     components_load_error: '加载插件组件失败',
     components_retry: '重试',
     component_types: {
@@ -624,6 +623,14 @@ export default {
       provider: '模型服务商',
       adapter: '平台适配器',
       adapter_capability: '适配器扩展能力',
+      skill: '技能',
+      subagent: '子代理预设',
+      webui_theme: 'WebUI 主题',
+    },
+    theme_modes: {
+      tokens: '通用',
+      light: '浅色模式',
+      dark: '深色模式',
     },
     no_description: '暂无描述',
     close: '关闭',
@@ -637,7 +644,6 @@ export default {
     tab_mcp: 'MCP',
     tab_subagents: '子代理',
     subagents: {
-      plugin_source: '插件：{plugin} · 只读',
       user_source: '用户预设',
       view: '查看预设',
       read_only_hint: '由插件 {plugin} 管理，预设配置只能通过插件修改。',
@@ -818,6 +824,7 @@ export default {
     skills_upload_btn: '上传',
     skills_load_failed: '加载技能列表失败',
     skills_preview_label: '预览技能 {name}',
+    from_plugin: '来自插件：{plugin}',
     skills_description: '技能描述',
     skills_edit: '编辑',
     skills_content_load_failed: '加载文件失败',

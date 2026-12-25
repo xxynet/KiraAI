@@ -96,6 +96,7 @@ class FakeKillerProcess:
 @pytest.fixture
 def agent_plugin():
     plugin = AgentPlugin.__new__(AgentPlugin)
+    plugin.ctx = SimpleNamespace(skills_mgr=SimpleNamespace(skills_info=[]))
     plugin.full_access_sessions = []
     plugin._file_access = {"session_list": ["test:dm:1"]}
     plugin.exec_permission_mode = "allow_list"
@@ -124,6 +125,7 @@ def make_media_ctx(mode="vlm_description", enabled=True, stt_enabled=True, compr
         "bot_config.image_compression": compression or {"enabled": False},
     }
     return SimpleNamespace(
+        skills_mgr=SimpleNamespace(skills_info=[]),
         get_session_capabilities=AsyncMock(
             return_value={
                 "image_recognition": {"mode": mode, "enabled": enabled},

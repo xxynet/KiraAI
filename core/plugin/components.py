@@ -1,12 +1,15 @@
 """Component declarations collected for each plugin."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from inspect import unwrap
 from itertools import count
-from typing import TYPE_CHECKING, Literal, Optional, Union
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from core.agent.skills_mgr import SkillInfo
     from core.agent.subagent_presets import PluginSubAgentRegistration
     from core.tag import BaseTag
     from core.utils.tool_utils import BaseTool
@@ -49,7 +52,7 @@ class PluginComponents:
     )
     tools: dict[str, dict] = field(default_factory=dict)
     tool_funcs: dict[str, Callable] = field(default_factory=dict)
-    tool_instances: dict[str, "BaseTool"] = field(default_factory=dict)
+    tool_instances: dict[str, BaseTool] = field(default_factory=dict)
     _tool_bindings: dict[str, object] = field(
         default_factory=dict, repr=False, compare=False
     )
@@ -58,7 +61,7 @@ class PluginComponents:
     )
     tags: list[dict] = field(default_factory=list)
     tag_funcs: dict[str, Callable] = field(default_factory=dict)
-    tag_instances: dict[str, "BaseTag"] = field(default_factory=dict)
+    tag_instances: dict[str, BaseTag] = field(default_factory=dict)
     hooks: list[EventHandler] = field(default_factory=list)
     pages: list[dict] = field(default_factory=list)
     page_funcs: dict[str, Callable] = field(default_factory=dict)
@@ -73,7 +76,8 @@ class PluginComponents:
     providers: dict[str, dict] = field(default_factory=dict)
     adapters: dict[str, dict] = field(default_factory=dict)
     adapter_capabilities: set[tuple[str, type]] = field(default_factory=set)
-    subagents: dict[str, "PluginSubAgentRegistration"] = field(default_factory=dict)
+    subagents: dict[str, PluginSubAgentRegistration] = field(default_factory=dict)
+    skills: list[SkillInfo] = field(default_factory=list)
     webui_theme: dict[str, dict[str, str]] = field(default_factory=dict)
     webui_theme_order: int = 0
 
@@ -126,6 +130,7 @@ class PluginComponents:
             or self.adapters
             or self.adapter_capabilities
             or self.subagents
+            or self.skills
             or self.webui_theme
         )
 
@@ -149,12 +154,21 @@ class PluginComponents:
         self.webui_theme_order = 0
 
     def register_subagent(
-        self, identity: str, registration: "PluginSubAgentRegistration"
+        self, identity: str, registration: PluginSubAgentRegistration
     ) -> None:
         self.subagents[identity] = registration
 
-    def unregister_subagent(self, identity: str) -> "PluginSubAgentRegistration | None":
+    def unregister_subagent(self, identity: str) -> PluginSubAgentRegistration | None:
         return self.subagents.pop(identity, None)
+
+    def register_skill(self, skill: SkillInfo) -> None:
+        self.skills.append(skill)
+
+    def unregister_skill(self, name: str) -> SkillInfo | None:
+        for index, skill in enumerate(self.skills):
+            if skill.name == name:
+                return self.skills.pop(index)
+        return None
 
     def register_tool(
         self,
@@ -163,7 +177,7 @@ class PluginComponents:
         params: dict,
         func: Callable,
         *,
-        tool_instance: Optional["BaseTool"] = None,
+        tool_instance: BaseTool | None = None,
     ) -> None:
         self.tools[name] = {
             "name": name,
@@ -182,7 +196,7 @@ class PluginComponents:
         func: Callable,
         parent: str | None = "msg",
         *,
-        tag_instance: Optional["BaseTag"] = None,
+        tag_instance: BaseTag | None = None,
     ) -> None:
         self.tags.append({"name": name, "description": description, "parent": parent})
         self.tag_funcs[name] = func
@@ -214,8 +228,8 @@ class PluginComponents:
         route: str,
         func: Callable,
         auth: bool = True,
-        menu: Union[dict, "PageMenu"] | None = None,
-        page_obj: Optional["PluginPage"] = None,
+        menu: dict | PageMenu | None = None,
+        page_obj: PluginPage | None = None,
         returns_plugin_page: bool = False,
     ) -> None:
         if isinstance(menu, dict):

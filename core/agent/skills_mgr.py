@@ -7,6 +7,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any, BinaryIO
 
 import yaml
@@ -24,6 +25,28 @@ class SkillInfo:
     description: str
     path: Path
     enabled: bool = True
+    plugin_id: str | None = None
+
+    @property
+    def readonly(self) -> bool:
+        return self.plugin_id is not None
+
+
+def select_unique_skills(
+    candidates: list[SkillInfo], existing: list[SkillInfo]
+) -> list[SkillInfo]:
+    """Keep the existing owner of each name, then the first candidate in order."""
+    owners = {skill.name: skill for skill in existing}
+    accepted = []
+    for skill in candidates:
+        if skill.name in owners:
+            logger.error(
+                f"Skipping {skill.path}: skill '{skill.name}' already provided by {owners[skill.name].path}"
+            )
+            continue
+        owners[skill.name] = skill
+        accepted.append(skill)
+    return accepted
 
 
 class SkillValidationError(ValueError):
@@ -34,11 +57,11 @@ class SkillValidationError(ValueError):
 
 class SkillsManager:
     def __init__(self) -> None:
+        self.skills_lock = Lock()
         self.skills_dir = get_data_path() / "skills"
         self.skills_config = get_config_path() / "skills.json"
-        self._raw_config = self._load_raw_config()
-        self.skills_config_dict = self._build_enabled_dict()
-        self.skills_info = self.scan_skill_dir()
+        self.skills_info: list[SkillInfo] = []
+        self.refresh_skills()
         logger.info(f"Loaded skills: {[info.name for info in self.skills_info]}")
 
     def _load_raw_config(self) -> dict:
@@ -72,12 +95,22 @@ class SkillsManager:
         self._raw_config = full
 
     def refresh_skills(self) -> None:
-        self.skills_info = self.scan_skill_dir()
+        local = self.scan_skill_dir()
+        # WebUI refresh runs in a worker while plugins register on the event loop.
+        with self.skills_lock:
+            plugins = [s for s in self.skills_info if s.plugin_id is not None]
+            self.skills_info = select_unique_skills(local, plugins) + plugins
+
+    def apply_enabled(self, skill: SkillInfo) -> None:
+        enabled = self.skills_config_dict.get(skill.name, True)
+        skill.enabled = enabled if isinstance(enabled, bool) else True
 
     def delete_skill(self, skill_name: str) -> bool:
         skill = next((s for s in self.skills_info if s.name == skill_name), None)
         if skill is None:
             return False
+        if skill.readonly:
+            raise PermissionError("Plugin skills are read-only")
         path = skill.path.resolve()
         root = self.skills_dir.resolve()
         if path.parent != root or path != root / skill.path.name or not path.is_dir():
@@ -136,18 +169,14 @@ class SkillsManager:
         skills_info = []
         self._raw_config = self._load_raw_config()
         self.skills_config_dict = self._build_enabled_dict()
-        skills_config_dict = self.skills_config_dict
 
-        for s in os.listdir(self.skills_dir):
+        for s in sorted(os.listdir(self.skills_dir)):
             skill_path = self.skills_dir / s
             if skill_path.is_dir() and not s.startswith("_"):
                 skill_info = self.parse_skill_info(skill_path)
                 if not skill_info:
                     continue
-                if skill_info.name in skills_config_dict:
-                    enabled = skills_config_dict.get(skill_info.name, True)
-                    if isinstance(enabled, bool):
-                        skill_info.enabled = enabled
+                self.apply_enabled(skill_info)
 
                 skills_info.append(skill_info)
 
