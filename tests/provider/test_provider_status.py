@@ -835,6 +835,7 @@ async def test_client_initialization_failure_can_retry(manager, monkeypatch):
         ("modelscope", "ModelScopeEmbeddingClient", ModelType.EMBEDDING),
         ("aliyun_bailian", "BailianRerankClient", ModelType.RERANK),
         ("aliyun_bailian", "BailianCosyVoiceTTSClient", ModelType.TTS),
+        ("aliyun_bailian", "BailianDecisionClient", ModelType.DECISION),
         ("typesafe", "TypeSafeDecisionClient", ModelType.DECISION),
     ],
 )

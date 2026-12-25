@@ -19,6 +19,8 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 from core.chat.message_elements import Image, Record
 from core.logging_manager import get_logger
 from core.provider import (
+    DecisionBatchRequest,
+    DecisionUsage,
     EmbeddingModelClient,
     ImageModelClient,
     ModelInfo,
@@ -32,6 +34,7 @@ from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     build_llm_default_headers,
 )
+from core.provider.systemone import SystemOneCompatibleDecisionClient
 
 from .cosyvoice_catalog import supports_cosyvoice_region
 
@@ -200,6 +203,65 @@ class BailianEmbeddingClient(EmbeddingModelClient):
         except Exception as e:
             logger.error(f"Bailian Embedding error: {e}")
             return []
+
+
+# ───────────────────────────── Decision ─────────────────────────────
+
+
+def resolve_decision_url(provider_config: dict) -> str:
+    """Resolve the workspace-scoped systemone endpoint for decision models.
+
+    Bailian only serves decision models on workspace-scoped domains, so a
+    workspace ID or an explicit base URL override is required.
+    """
+    mp = provider_config or {}
+    if not _workspace_id(mp) and not (mp.get("base_url") or "").strip():
+        raise ProviderAPIError(
+            "Bailian decision models require a workspace_id or a workspace-scoped base_url"
+        )
+    return resolve_compatible_base_url(mp).rstrip("/") + "/systemone"
+
+
+class BailianDecisionClient(SystemOneCompatibleDecisionClient):
+    api_name = "Bailian decision API"
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(timeout=self.timeout)
+
+    @classmethod
+    def endpoint(cls, config: dict, path: str) -> str:
+        if path == "systemone":
+            return resolve_decision_url(config)
+        return super().endpoint(config, path)
+
+    def build_body(self, request: DecisionBatchRequest) -> dict:
+        body = super().build_body(request)
+        # Bailian rejects null noul criterion descriptions.
+        for question in body["questions"].values():
+            if question["type"] == "noul" and "criteria" in question:
+                criteria = {
+                    key: value
+                    for key, value in question.pop("criteria").items()
+                    if value is not None
+                }
+                if criteria:
+                    question["criteria"] = criteria
+        return body
+
+    @staticmethod
+    def parse_usage(usage: dict) -> DecisionUsage:
+        # Bailian reports input and total tokens only.
+        if not isinstance(usage, dict):
+            raise ValueError("Invalid usage")
+        return DecisionUsage(
+            input_tokens=usage.get("input_tokens", 0),
+            output_tokens=usage.get("output_tokens", 0),
+        )
+
+    @staticmethod
+    def probability_tolerance(count: int) -> float:
+        # Bailian rounds each probability to two decimal places.
+        return max(0.01, 0.005 * count + 1e-9)
 
 
 # ───────────────────────────── Rerank ─────────────────────────────

@@ -1,10 +1,17 @@
 from ..agent.tool import ToolResult
 from .decision_model import (
+    ChoiceQuestion,
     ChoiceResponse,
+    DecisionAnswer,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
     DecisionContent,
+    DecisionQuestion,
     DecisionResponse,
     DecisionUsage,
+    NoulQuestion,
     NoulResponse,
+    ScoreQuestion,
     ScoreResponse,
 )
 from .llm_model import LLMRequest, LLMResponse, LLMStreamChunk
@@ -42,6 +49,13 @@ from .token_usage import TokenUsage
 __all__ = [
     "BaseModelClient",
     "BaseProvider",
+    "ChoiceQuestion",
+    "DecisionBatchRequest",
+    "DecisionBatchResponse",
+    "DecisionQuestion",
+    "DecisionAnswer",
+    "NoulQuestion",
+    "ScoreQuestion",
     "ChoiceResponse",
     "DecisionContent",
     "DecisionModelClient",

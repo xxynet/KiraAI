@@ -5,7 +5,17 @@ import pytest
 import pytest_asyncio
 from openai import DefaultAsyncHttpxClient
 
-from core.provider import DecisionModelClient, ModelInfo, ModelType, ProviderAPIError
+from core.provider import (
+    ChoiceQuestion,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
+    DecisionModelClient,
+    ModelInfo,
+    ModelType,
+    NoulQuestion,
+    ProviderAPIError,
+    ScoreQuestion,
+)
 from core.provider.src.openai import model_clients
 from core.provider.src.openai.provider import OpenAIProvider
 
@@ -235,3 +245,25 @@ async def test_mismatched_score_levels(decision):
     )
     with pytest.raises(ProviderAPIError, match="Mismatched score label"):
         await client.score("text", criteria=["low", "high"])
+
+
+@pytest.mark.asyncio
+async def test_batch_maps_answers_by_position(decision):
+    client, requests, answers = decision
+    answers.extend(
+        [
+            {"type": "predicate", "probability": 0.9},
+            {"type": "predicate", "probability": 0.2},
+        ]
+    )
+    questions = {key: NoulQuestion(instructions=key) for key in ("first", "second")}
+    response = await client.batch(
+        DecisionBatchRequest(state="state", questions=questions)
+    )
+    assert len(requests) == 1
+    assert [q["instructions"] for q in requests[0]["questions"]] == list(questions)
+    assert response.answers["first"].noul == 0.9
+    assert response.answers["second"].noul == 0.2
+    answers.pop()
+    with pytest.raises(ProviderAPIError):
+        await client.batch(DecisionBatchRequest(state="state", questions=questions))
