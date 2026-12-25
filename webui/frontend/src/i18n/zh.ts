@@ -818,6 +818,7 @@ export default {
     skills_upload_btn: '上传',
     skills_load_failed: '加载技能列表失败',
     skills_preview_label: '预览技能 {name}',
+    skills_plugin_source: '由插件 {plugin} 提供（只读）',
     skills_description: '技能描述',
     skills_edit: '编辑',
     skills_content_load_failed: '加载文件失败',

@@ -323,6 +323,9 @@
           <div class="flex items-start justify-between mb-3">
             <div>
               <div class="text-base font-semibold text-theme-high">{{ skill.name || skill.id }}</div>
+              <p v-if="skill.plugin_id" class="mt-1 text-xs text-theme-subtle break-all">
+                {{ $t('plugin.skills_plugin_source', { plugin: skill.plugin_id }) }}
+              </p>
             </div>
             <ToggleSwitch
               class="ml-2"
@@ -348,6 +351,7 @@
                 <IconDownload class="w-3.5 h-3.5 inline-block mr-1" />{{ $t('plugin.skills_export') }}
               </button>
               <button
+                v-if="!skill.plugin_id"
                 type="button"
                 class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
                 :title="$t('plugin.skills_delete')"

@@ -46,6 +46,26 @@ def save(client, content=UPDATED, original=ORIGINAL):
     return client.put(CONTENT_URL, json={'content': content, 'original_content': original})
 
 
+def test_plugin_skill_preview_is_read_only(skill_setup):
+    manager, client = skill_setup.manager, skill_setup.client
+    folder = manager.skills_dir.parent / "plugin" / "bundle"
+    folder.mkdir(parents=True)
+    source = ORIGINAL.replace("demo", "bundled")
+    (folder / "SKILL.md").write_bytes(source.encode("utf-8"))
+    skill = manager.parse_skill_content(source, folder)
+    skill.plugin_id = "owner"
+    manager.skills_info.append(skill)
+    url = "/api/skills/bundled"
+    assert client.get("/api/skills").json()[-1]["plugin_id"] == "owner"
+    assert client.get(url + "/files").json()[0]["path"] == "SKILL.md"
+    file_url = url + "/file?path=SKILL.md"
+    assert client.get(file_url).json()["content"] == source
+    assert client.get(url + "/export").status_code == 200
+    assert client.put(file_url, json={"content": UPDATED, "original_content": source}).status_code == 403
+    assert client.delete(url).status_code == 403
+    assert (folder / "SKILL.md").read_text(encoding="utf-8") == source
+
+
 def test_preview_returns_full_markdown_and_frontmatter(skill_setup):
     response = skill_setup.client.get(CONTENT_URL)
     assert response.status_code == 200

@@ -47,7 +47,7 @@
             <div v-if="activePath" class="flex min-h-8 flex-wrap items-center justify-between gap-3 mb-3">
               <h4 class="font-medium text-theme-high break-all">{{ activePath }}</h4>
               <div v-if="file && !loading" class="flex items-center gap-3">
-                <button v-if="file.kind === 'text' && !editing" type="button" class="text-sm text-status-info hover:underline" @click="editing = true">{{ $t('plugin.skills_edit') }}</button>
+                <button v-if="file.kind === 'text' && !editing && !skill?.plugin_id" type="button" class="text-sm text-status-info hover:underline" @click="editing = true">{{ $t('plugin.skills_edit') }}</button>
                 <button type="button" class="text-sm text-status-info enabled:hover:underline disabled:opacity-50 disabled:cursor-not-allowed" :disabled="downloading" @click="downloadFile">{{ $t('plugin.skills_download_file') }}</button>
               </div>
             </div>

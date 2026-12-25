@@ -818,6 +818,7 @@ export default {
     skills_upload_btn: 'Upload',
     skills_load_failed: 'Failed to load skills',
     skills_preview_label: 'Preview skill {name}',
+    skills_plugin_source: 'Provided by plugin {plugin} (read-only)',
     skills_description: 'Skill Description',
     skills_edit: 'Edit',
     skills_content_load_failed: 'Failed to load file',

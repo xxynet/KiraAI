@@ -2,6 +2,7 @@ import apiClient from './client'
 
 export interface SkillItem {
   id: string
+  plugin_id: string | null
   name: string
   description: string
   enabled: boolean

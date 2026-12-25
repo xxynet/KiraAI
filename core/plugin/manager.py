@@ -12,7 +12,7 @@ import sys
 import types
 import uuid
 from collections.abc import Callable
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +20,7 @@ from packaging.version import InvalidVersion, Version
 
 from core.adapter import AdapterManager
 from core.adapter.base import BaseAdapter, BaseCapability
+from core.agent.skills_mgr import SkillInfo, SkillsManager, select_unique_skills
 from core.agent.subagent_presets import (
     PluginSubAgentRegistration,
     validate_preset_scope,
@@ -417,6 +418,83 @@ class PluginManager:
             f"No {kind} class inheriting from {names} found in {module.__name__}"
         )
 
+    def _load_plugin_skills(
+        self, plugin_id: str, relative_path: str
+    ) -> list[SkillInfo]:
+        """Read one explicit skill or its immediate children, isolating failures."""
+        directory = self._resolve_plugin_component_dir(plugin_id, relative_path)
+        single = os.path.lexists(directory / "SKILL.md")
+        candidates = [directory] if single else sorted(directory.iterdir())
+        loaded = []
+        for path in candidates:
+            try:
+                if not single and not path.is_dir():
+                    continue
+                if path.resolve(strict=True) != path:
+                    raise ValueError("Skill directory must not be a link")
+                markdown = path / "SKILL.md"
+                if not single and not os.path.lexists(markdown):
+                    continue
+                if markdown.resolve(strict=True) != markdown or not markdown.is_file():
+                    raise ValueError(
+                        "Expected a regular SKILL.md inside the skill directory"
+                    )
+                skill = SkillsManager.parse_skill_info(path)
+                if skill is None:
+                    continue
+                if (
+                    skill.name.startswith("_")
+                    or "/" in skill.name
+                    or "\\" in skill.name
+                ):
+                    raise ValueError(f"Invalid plugin skill name: {skill.name!r}")
+                skill.plugin_id = plugin_id
+                loaded.append(skill)
+            except Exception:
+                logger.exception(
+                    f"Failed to load skill from plugin '{plugin_id}' at {path}"
+                )
+        return loaded
+
+    async def register_plugin_skill(
+        self, plugin_id: str, relative_path: str
+    ) -> list[SkillInfo]:
+        owner = self.plugin_instances.get(plugin_id)
+        if owner is None:
+            raise RuntimeError(f"Plugin '{plugin_id}' is not loaded")
+        manager = self.ctx.skills_mgr
+
+        skills = await asyncio.to_thread(
+            self._load_plugin_skills, plugin_id, relative_path
+        )
+        if self.plugin_instances.get(plugin_id) is not owner:
+            raise RuntimeError(
+                f"Plugin '{plugin_id}' was unloaded during skill registration"
+            )
+        with manager.skills_lock:
+            registered = select_unique_skills(skills, manager.skills_info)
+            for skill in registered:
+                manager.apply_enabled(skill)
+            manager.skills_info = manager.skills_info + registered
+        if registered:
+            comp = registry._ensure_components(plugin_id)
+            for skill in registered:
+                comp.register_skill(skill)
+        return [replace(skill) for skill in registered]
+
+    async def unregister_plugin_skill(self, plugin_id: str, name: str) -> bool:
+        comp = registry._plugin_components.get(plugin_id)
+        if comp is None:
+            return False
+        skill = comp.unregister_skill(name)
+        if skill is None:
+            return False
+        manager = self.ctx.skills_mgr
+        with manager.skills_lock:
+            before = len(manager.skills_info)
+            manager.skills_info = [s for s in manager.skills_info if s is not skill]
+            return len(manager.skills_info) != before
+
     def _subagent_preset_store(self):
         manager = getattr(self.ctx, "subagent_mgr", None)
         if manager is None:
@@ -731,6 +809,8 @@ class PluginManager:
             comp.adapter_capabilities.clear()
         if not comp:
             return
+        for skill in list(comp.skills):
+            await self.unregister_plugin_skill(plugin_id, skill.name)
         for preset_id in list(comp.subagents):
             try:
                 await self.unregister_plugin_subagent(plugin_id, preset_id)
