@@ -23,7 +23,7 @@ async def workspace_plugin(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_config_path", lambda: tmp_path / "config")
-    plugin = agent_main.AgentPlugin(Mock(), {
+    plugin = agent_main.AgentPlugin(Mock(skills_mgr=SimpleNamespace(skills_info=[])), {
         "file_access": {"session_list": [SID, "test:dm:2"]},
         "exec_access": {"session_list": [SID]},
     })

@@ -903,6 +903,7 @@ async def test_uploaded_file_is_readable_through_normal_pipeline_after_history_d
 
     plugin = AgentPlugin(SimpleNamespace(
         register_tool=Mock(),
+        skills_mgr=SimpleNamespace(skills_info=[]),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()
@@ -1079,6 +1080,7 @@ async def test_webchat_default_file_tools_keep_path_restrictions(tmp_path, monke
     adapter = make_adapter(None)
     plugin = agent_main.AgentPlugin(SimpleNamespace(
         register_tool=Mock(),
+        skills_mgr=SimpleNamespace(skills_info=[]),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()
