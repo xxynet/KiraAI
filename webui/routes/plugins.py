@@ -434,6 +434,27 @@ class PluginsRoutes(Routes):
                     name=f"{platform}: {capability.__name__}",
                 )
             )
+        items.extend(
+            PluginComponent(
+                type="skill", name=skill.name, description=skill.description
+            )
+            for skill in comp.skills
+        )
+        items.extend(
+            PluginComponent(
+                type="subagent",
+                name=registration.preset.name,
+                description=registration.preset.description,
+            )
+            for registration in comp.subagents.values()
+        )
+        items.extend(
+            PluginComponent(
+                type="webui_theme", name=mode, description=", ".join(tokens)
+            )
+            for mode, tokens in comp.webui_theme.items()
+            if tokens
+        )
         return items
 
     async def get_plugin_readme(self, plugin_id: str):

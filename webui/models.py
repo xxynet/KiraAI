@@ -357,6 +357,9 @@ class PluginComponent(BaseModel):
         "provider",
         "adapter",
         "adapter_capability",
+        "skill",
+        "subagent",
+        "webui_theme",
     ]
     name: str
     description: str | dict[str, str] = ""

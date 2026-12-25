@@ -827,7 +827,7 @@
             <IconClose class="w-6 h-6" />
           </button>
         </div>
-        <div class="px-6 py-5 flex-1 min-h-0 overflow-y-auto space-y-4 [overflow-wrap:anywhere]">
+        <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-5 [overflow-wrap:anywhere] [&>*]:shrink-0">
           <div class="flex items-center gap-3">
             <div class="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl">
               <img v-if="pluginDetailsIcon && !pluginIconFailed" :src="pluginDetailsIcon" alt="" class="h-full w-full object-contain" @error="pluginIconFailed = true" />
@@ -914,7 +914,7 @@
             </dl>
           </details>
 
-          <div>
+          <div class="flex grow flex-col">
             <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-4 border-b border-divider" @keydown="onPluginDetailsTabKeydown">
               <button
                 v-for="tab in pluginDetailsTabs"
@@ -932,20 +932,22 @@
                 {{ $t(tab === 'comments' ? 'pluginComments.title' : tab === 'readme' ? 'plugin.readme_title' : 'plugin.components_title') }}
               </button>
             </div>
-            <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="pt-4">
-              <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
-              <p v-else class="text-sm text-theme-subtle">{{ $t(selectedInstalledPlugin ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
+            <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="flex grow flex-col py-4">
+              <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme?.trim()" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
+              <div v-else class="flex grow flex-col items-center justify-center gap-3 text-center">
+                <IconFileText class="h-10 w-10 text-theme-faint" aria-hidden="true" />
+                <p class="text-sm text-theme-subtle">{{ $t(selectedInstalledPlugin ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
+              </div>
             </div>
-            <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="pt-4">
+            <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="pt-4 pb-5">
               <PluginComments :key="selectedPlugin.id" :plugin-id="selectedPlugin.id" />
             </div>
-            <div v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4">
+            <div v-if="selectedInstalledPlugin" v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4 pb-5">
               <p v-if="pluginComponentsLoading" class="text-sm text-theme-subtle">{{ $t('plugin.status_loading') }}</p>
               <div v-else-if="pluginComponentsError" class="flex items-center gap-3 text-sm">
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
                 <button type="button" class="text-status-info hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
               </div>
-              <p v-else-if="!selectedInstalledPlugin" class="text-sm text-theme-subtle">{{ $t('plugin.components_not_installed') }}</p>
               <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
             </div>
           </div>
@@ -1158,7 +1160,7 @@ import { useLocalized } from '@/composables/useLocalized'
 import { notify } from '@/composables/useNotification'
 import { useTheme } from '@/composables/useTheme'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
-import { IconWarning } from '@/components/icons'
+import { IconFileText, IconWarning } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
@@ -1269,12 +1271,18 @@ let taskPollTimer: ReturnType<typeof setTimeout> | null = null
 let taskPollFailures = 0
 let taskQueueRevision = 0
 let taskQueueMounted = true
-const pluginDetailsTabs = ['readme', 'components', 'comments'] as const
-const pluginDetailsTab = ref<typeof pluginDetailsTabs[number]>('readme')
+type PluginDetailsTab = 'readme' | 'components' | 'comments'
+const pluginDetailsTab = ref<PluginDetailsTab>('readme')
 const pluginComponents = ref<PluginComponent[]>([])
 const pluginComponentsLoading = ref(false)
 const pluginComponentsError = ref(false)
 const selectedInstalledPlugin = computed(() => plugins.value.find(item => item.id === selectedPlugin.value?.id))
+const pluginDetailsTabs = computed<PluginDetailsTab[]>(() =>
+  selectedInstalledPlugin.value ? ['readme', 'components', 'comments'] : ['readme', 'comments'],
+)
+watch(pluginDetailsTabs, tabs => {
+  if (!tabs.includes(pluginDetailsTab.value)) pluginDetailsTab.value = 'readme'
+})
 const pluginDetailsVisible = ref(false)
 const selectedPlugin = ref<PluginItem | PluginStoreItem | null>(null)
 const pluginReadme = ref<string | null>(null)
@@ -1412,7 +1420,7 @@ function openConfirm(title: string, message: string, buttonText: string, action:
   confirmModalRef.value?.open()
 }
 
-function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: typeof pluginDetailsTabs[number] = 'readme') {
+function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: PluginDetailsTab = 'readme') {
   pluginDetailsTab.value = tab
   pluginIconFailed.value = false
   selectedPlugin.value = plugin
@@ -1461,17 +1469,18 @@ async function loadPluginComponents(pluginId: string, request: number) {
 }
 
 function onPluginDetailsTabKeydown(event: KeyboardEvent) {
-  const index = pluginDetailsTabs.indexOf(pluginDetailsTab.value)
+  const tabs = pluginDetailsTabs.value
+  const index = tabs.indexOf(pluginDetailsTab.value)
   let nextIndex: number
   switch (event.key) {
-    case 'ArrowLeft': nextIndex = (index + pluginDetailsTabs.length - 1) % pluginDetailsTabs.length; break
-    case 'ArrowRight': nextIndex = (index + 1) % pluginDetailsTabs.length; break
+    case 'ArrowLeft': nextIndex = (index + tabs.length - 1) % tabs.length; break
+    case 'ArrowRight': nextIndex = (index + 1) % tabs.length; break
     case 'Home': nextIndex = 0; break
-    case 'End': nextIndex = pluginDetailsTabs.length - 1; break
+    case 'End': nextIndex = tabs.length - 1; break
     default: return
   }
   event.preventDefault()
-  pluginDetailsTab.value = pluginDetailsTabs[nextIndex]!
+  pluginDetailsTab.value = tabs[nextIndex]!
   document.getElementById(`plugin-details-tab-${pluginDetailsTab.value}`)?.focus()
 }
 

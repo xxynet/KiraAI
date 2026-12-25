@@ -609,7 +609,6 @@ export default {
     page_open_new_tab_hint: 'Open with the current theme and language',
     components_tools_hint: 'Only global tools registered by the plugin are listed. Tools dynamically injected per request are excluded.',
     components_empty: 'This plugin has no registered components',
-    components_not_installed: 'Install this plugin to view its registered components',
     components_load_error: 'Failed to load plugin components',
     components_retry: 'Retry',
     component_types: {
@@ -624,6 +623,14 @@ export default {
       provider: 'Model Providers',
       adapter: 'Platform Adapters',
       adapter_capability: 'Adapter Capabilities',
+      skill: 'Skills',
+      subagent: 'Subagent Presets',
+      webui_theme: 'WebUI Theme',
+    },
+    theme_modes: {
+      tokens: 'Common',
+      light: 'Light mode',
+      dark: 'Dark mode',
     },
     no_description: 'No description available',
     close: 'Close',
