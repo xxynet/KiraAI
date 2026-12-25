@@ -934,20 +934,21 @@
             </div>
             <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="flex grow flex-col py-4">
               <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme?.trim()" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
-              <div v-else class="flex grow flex-col items-center justify-center gap-3 text-center">
-                <IconFileText class="h-10 w-10 text-theme-faint" aria-hidden="true" />
-                <p class="text-sm text-theme-subtle">{{ $t(selectedInstalledPlugin ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
-              </div>
+              <PluginDetailState v-else :icon="IconFileText">
+                <p>{{ $t(selectedInstalledPlugin ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
+              </PluginDetailState>
             </div>
-            <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="pt-4 pb-5">
+            <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="flex grow flex-col py-4">
               <PluginComments :key="selectedPlugin.id" :plugin-id="selectedPlugin.id" />
             </div>
-            <div v-if="selectedInstalledPlugin" v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4 pb-5">
-              <p v-if="pluginComponentsLoading" class="text-sm text-theme-subtle">{{ $t('plugin.status_loading') }}</p>
-              <div v-else-if="pluginComponentsError" class="flex items-center gap-3 text-sm">
+            <div v-if="selectedInstalledPlugin" v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="flex grow flex-col py-4">
+              <PluginDetailState v-if="pluginComponentsLoading" :icon="IconSpinner" role="status" class="[&>svg]:animate-spin">
+                <p>{{ $t('plugin.status_loading') }}</p>
+              </PluginDetailState>
+              <PluginDetailState v-else-if="pluginComponentsError" :icon="IconWarning" role="alert">
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
                 <button type="button" class="text-status-info hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
-              </div>
+              </PluginDetailState>
               <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
             </div>
           </div>
@@ -1170,6 +1171,7 @@ import MarkdownPreview from '@/components/common/MarkdownPreview.vue'
 import SkillDetails from '@/components/common/SkillDetails.vue'
 import { fetchStoreReadme, getStoreReadmeRef, parseGitHubRepoUrl } from '@/utils/pluginReadme'
 import PluginComponents from '@/components/common/PluginComponents.vue'
+import PluginDetailState from '@/components/common/PluginDetailState.vue'
 import GitHubAccountButton from '@/components/common/GitHubAccountButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'

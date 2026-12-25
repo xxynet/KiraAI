@@ -1,5 +1,7 @@
 <template>
-  <p v-if="!components.length" class="text-sm text-theme-subtle">{{ $t('plugin.components_empty') }}</p>
+  <PluginDetailState v-if="!components.length" :icon="IconPuzzle">
+    <p>{{ $t('plugin.components_empty') }}</p>
+  </PluginDetailState>
   <div v-else class="space-y-5">
     <section v-for="group in groups" :key="group.type">
       <h4 class="flex items-center gap-1.5 text-sm font-medium text-theme-high">
@@ -52,6 +54,7 @@ import {
   IconSun, IconTerminal, IconWrench,
 } from '@/components/icons'
 import InfoCallout from '@/components/common/InfoCallout.vue'
+import PluginDetailState from '@/components/common/PluginDetailState.vue'
 import type { PluginComponent } from '@/types'
 
 const componentIcons = {
