@@ -17,6 +17,9 @@ DEFAULT_CONFIG = {
             "max_tool_calls_per_turn": 5,
             "tool_call_timeout": 60,
             "max_tool_output_tokens": 10000,
+            # Sent when a turn uses its last model call with the model still calling a
+            # tool and nothing reached the user. Empty: off.
+            "step_limit_reply": "",
         },
         "subagent": {
             "session_retention_hours": 0,

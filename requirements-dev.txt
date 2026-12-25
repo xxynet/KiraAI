@@ -1,0 +1,5 @@
+# Test dependencies (CI installs these after requirements.txt).
+pytest
+pytest-anyio
+pytest-asyncio
+agentprobe-toolkit==1.11.0; python_version >= "3.11"  # needs Python 3.11+; its test skips without it
