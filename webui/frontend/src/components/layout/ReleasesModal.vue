@@ -112,7 +112,7 @@
               </div>
               <div class="ml-auto flex flex-wrap justify-end gap-2">
                 <button
-                  class="inline-flex items-center gap-1 rounded-lg bg-action-highlight px-3 py-1 text-xs font-medium text-[var(--color-action-highlight-text)] hover:underline disabled:opacity-50"
+                  class="inline-flex items-center gap-1 rounded-lg bg-action-highlight px-3 py-1 text-xs font-medium text-[var(--color-action-highlight-text)] hover:opacity-80 disabled:opacity-50"
                   :disabled="!release.body?.trim() || pending.has(release)"
                   :title="!release.body?.trim() ? t('header.no_release_notes') : undefined"
                   :aria-expanded="expanded.has(release)"
