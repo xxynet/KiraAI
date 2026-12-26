@@ -35,7 +35,7 @@
                 <button
                   v-if="hasChildren"
                   type="button"
-                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-theme-subtle hover:text-gray-700 dark:hover:text-gray-200 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-theme-subtle hover:text-gray-700 dark:hover:text-gray-200 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
                   :aria-expanded="expanded"
                   :aria-label="$t(expanded ? 'sessions.collapse_children' : 'sessions.expand_children', { name: getDisplayTitleSource(session) })"
                   :title="$t(expanded ? 'sessions.collapse_children' : 'sessions.expand_children', { name: getDisplayTitleSource(session) })"
@@ -62,7 +62,7 @@
                 <div class="min-w-0 truncate text-sm text-theme-subtle font-mono" :title="session.peer_id || session.id">{{ session.peer_id || session.id }}</div>
                 <button
                   type="button"
-                  class="session-copy-button shrink-0 text-theme-faint hover:text-blue-600 dark:hover:text-blue-300 transition-colors"
+                  class="session-copy-button shrink-0 text-theme-faint hover:text-[var(--accent-600)] dark:hover:text-[var(--accent-300)] transition-colors"
                   :title="$t('sessions.copy_session_id')"
                   :aria-label="$t('sessions.copy_session_id')"
                   @click="copySessionId(session)"
@@ -76,8 +76,8 @@
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-theme-subtle">{{ session.history_count || 0 }}</td>
             <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-              <button class="text-status-info hover:text-blue-900 dark:hover:text-status-info mr-3" @click="showHistory(session)">{{ $t('sessions.history.view') }}</button>
-              <button class="text-status-info hover:text-blue-900 dark:hover:text-status-info mr-3" @click="editSession(session)">{{ $t('sessions.edit') }}</button>
+              <button class="text-action hover:text-[var(--accent-900)] dark:hover:text-action mr-3" @click="showHistory(session)">{{ $t('sessions.history.view') }}</button>
+              <button class="text-action hover:text-[var(--accent-900)] dark:hover:text-action mr-3" @click="editSession(session)">{{ $t('sessions.edit') }}</button>
               <button class="text-amber-600 hover:text-amber-900 dark:hover:text-amber-600 mr-3" @click="handleClear(session)">{{ $t('sessions.clear') }}</button>
               <button class="text-status-danger hover:text-red-900 dark:hover:text-status-danger" @click="handleDelete(session)">{{ $t('sessions.delete') }}</button>
             </td>

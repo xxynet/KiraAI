@@ -100,9 +100,9 @@
           type="button"
           role="tab"
           :aria-selected="activeTab === tab.id"
-          class="relative flex items-center space-x-2 px-4 py-2.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap border-b-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          class="relative flex items-center space-x-2 px-4 py-2.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap border-b-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-500)]"
           :class="activeTab === tab.id
-            ? 'text-status-info border-blue-600 dark:border-blue-400'
+            ? 'text-action border-[var(--accent-600)] dark:border-[var(--accent-400)]'
             : 'text-theme-subtle text-theme-subtle-hover border-transparent hover:border-gray-300 dark:hover:border-gray-600'"
           @click="switchTab(tab.id)"
         >

@@ -123,7 +123,7 @@
         <template #fallback><IconTerminal class="w-6 h-6 text-theme-subtle" /></template>
       </TypeCardPicker>
       <div v-else class="px-6 py-4 flex-1 overflow-y-auto">
-        <button v-if="!editMode" type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-accent)]" :disabled="saving" @click="onPlatformChange('')">
+        <button v-if="!editMode" type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-action-bright)]" :disabled="saving" @click="onPlatformChange('')">
           <IconChevronDown class="w-4 h-4 rotate-90" />
           {{ $t('adapter.change_platform') }}
           <span class="font-semibold">{{ localize(selectedPlatformDetails, 'display_name', form.platform) }}</span>
@@ -180,7 +180,7 @@
             @start="startQRCodeLogin"
           >
             <div v-if="qrLoginStatus === 'starting'" class="mt-4 flex items-center justify-center gap-2 py-6 text-sm text-theme-subtle">
-              <span class="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></span>
+              <span class="h-4 w-4 animate-spin rounded-full border-2 border-[var(--accent-500)] border-t-transparent"></span>
               {{ $t('adapter.qrcode_starting') }}
             </div>
 

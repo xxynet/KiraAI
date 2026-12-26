@@ -37,7 +37,7 @@
       </div>
     </div>
     <div v-else-if="loading" role="status" class="flex justify-center items-center gap-2 py-12 text-sm text-theme-subtle">
-      <IconSpinner class="animate-spin h-6 w-6 text-status-info" />
+      <IconSpinner class="animate-spin h-6 w-6 text-action" />
       {{ $t('plugin.status_loading') }}
     </div>
     <div v-else-if="!presets.length" class="flex justify-center items-center py-12">
@@ -154,7 +154,7 @@
             />
             <div v-if="modelsError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ modelsError }}</p>
-              <button type="button" class="mt-1 text-status-info hover:underline" :disabled="saving || modelsLoading" @click="loadModelOptions">{{ $t('common.refresh') }}</button>
+              <button type="button" class="mt-1 text-action hover:underline" :disabled="saving || modelsLoading" @click="loadModelOptions">{{ $t('common.refresh') }}</button>
             </div>
           </div>
           <div>
@@ -173,7 +173,7 @@
             <p class="mt-1 text-xs text-theme-subtle">{{ $t('plugin.subagents.persona_hint') }}</p>
             <div v-if="personasError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ personasError }}</p>
-              <button type="button" class="mt-1 text-status-info hover:underline" :disabled="saving || personasLoading" @click="loadPersonaOptions">{{ $t('common.refresh') }}</button>
+              <button type="button" class="mt-1 text-action hover:underline" :disabled="saving || personasLoading" @click="loadPersonaOptions">{{ $t('common.refresh') }}</button>
             </div>
           </div>
           <div v-if="form.instruction_source !== 'persona'">

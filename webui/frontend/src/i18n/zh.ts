@@ -1,4 +1,7 @@
 export default {
+  seasonal: {
+    countdown: '新春倒计时',
+  },
   pluginComments: {
     title: "评论",
     account: "以 {account} 的身份发布",
@@ -1459,10 +1462,17 @@ export default {
     sidebar_collapsed_icons: '收起侧边栏时显示图标',
     sidebar_collapsed_icons_desc: '桌面端收起后保留图标导航，关闭后完全隐藏侧边栏。点击下方“保存设置”生效。',
     seasonal_touches: '季节装饰',
-    christmas_decorations: '圣诞装饰',
-    christmas_decorations_desc: '12 月 20 日至 26 日，在登录页和侧边栏标题上添加圣诞帽。',
+    seasonal_intensity: '装饰强度',
+    seasonal_gentle: '轻柔',
+    seasonal_standard: '标准',
+    seasonal_rich: '丰富',
+    seasonal_theme: '节日主题色',
+    seasonal_motion: '动态效果',
+    seasonal_composer: '聊天输入框装饰',
     winter_snow: '冬季飘雪',
-    winter_snow_desc: '12 月至次年 2 月，在登录页、侧边栏标题区和网页聊天中显示飘雪，聊天输入框顶部覆盖一层薄雪。开启系统“减少动态效果”后雪花保持静止。',
+    christmas_decorations: '圣诞节',
+    new_year_decorations: '元旦',
+    spring_festival_decorations: '春节',
     sidebar_group_style: '侧边栏分组样式',
     sidebar_group_style_section: '分区标题',
     sidebar_group_style_section_desc: '小号标题，组内菜单与普通菜单左对齐。',

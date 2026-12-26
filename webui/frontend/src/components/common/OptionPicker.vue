@@ -21,7 +21,7 @@
             :placeholder="t('picker.search')" :aria-label="t('picker.search')"
             @keydown.down.prevent="focusFirstResult()"
             @keydown.enter.prevent="onEnter" />
-          <button v-if="multiple && allowCustom" type="button" class="text-sm text-status-info disabled:opacity-50"
+          <button v-if="multiple && allowCustom" type="button" class="text-sm text-action disabled:opacity-50"
             :disabled="!query.trim() || selected.has(query.trim())" @click="addCustom">{{ t('picker.add') }}</button>
         </div>
         <label v-if="multiple" class="mb-2 flex cursor-pointer items-center gap-2 self-start px-6 text-sm text-theme-body">

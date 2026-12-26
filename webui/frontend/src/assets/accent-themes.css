@@ -1,0 +1,188 @@
+/* Unlayered user CSS wins over presets, plugin overrides and base tokens. */
+@layer pluginTheme, accentThemes;
+
+@layer accentThemes {
+  :root {
+    --accent-50: var(--color-item-selected);
+    --accent-100: var(--color-info-soft);
+    --accent-300: #93c5fd;
+    --accent-400: #60a5fa;
+    --accent-500: var(--color-accent);
+    --accent-600: var(--color-button-primary-bg);
+    --accent-700: var(--color-button-primary-hover-bg);
+    --accent-800: #1e40af;
+    --accent-900: #1e3a8a;
+    --color-action: var(--color-tab-active-text);
+    --color-action-bright: var(--accent-500);
+    --color-action-highlight-text: var(--accent-700);
+    --color-action-soft: var(--accent-50);
+    --color-action-subtle: var(--accent-50);
+    --color-action-highlight: var(--accent-100);
+  }
+
+  :root.dark {
+    --accent-300: var(--color-accent-strong);
+    --color-action-highlight-text: var(--accent-300);
+    --accent-400: var(--color-tab-active-text);
+    --color-action-soft: color-mix(in srgb, var(--accent-900) 30%, transparent);
+    --color-action-subtle: color-mix(in srgb, var(--accent-900) 20%, transparent);
+    --color-action-highlight: color-mix(in srgb, var(--accent-500) 20%, transparent);
+  }
+
+  :root[data-accent-theme="green"] {
+    --accent-50: #ecfdf5;
+    --accent-100: #d1fae5;
+    --accent-300: #6ee7b7;
+    --accent-400: #34d399;
+    --accent-500: #10b981;
+    --accent-600: #059669;
+    --accent-700: #047857;
+    --accent-800: #065f46;
+    --accent-900: #064e3b;
+  }
+
+  :root[data-accent-theme="blue"] {
+    --accent-50: #eff6ff;
+    --accent-100: #dbeafe;
+    --accent-300: #93c5fd;
+    --accent-400: #60a5fa;
+    --accent-500: #3b82f6;
+    --accent-600: #2563eb;
+    --accent-700: #1d4ed8;
+    --accent-800: #1e40af;
+    --accent-900: #1e3a8a;
+  }
+
+  :root[data-accent-theme="violet"] {
+    --accent-50: #f5f3ff;
+    --accent-100: #ede9fe;
+    --accent-300: #c4b5fd;
+    --accent-400: #a78bfa;
+    --accent-500: #8b5cf6;
+    --accent-600: #7c3aed;
+    --accent-700: #6d28d9;
+    --accent-800: #5b21b6;
+    --accent-900: #4c1d95;
+  }
+
+  :root[data-accent-theme="pink"] {
+    --accent-50: #fdf2f8;
+    --accent-100: #fce7f3;
+    --accent-300: #f9a8d4;
+    --accent-400: #f472b6;
+    --accent-500: #ec4899;
+    --accent-600: #db2777;
+    --accent-700: #be185d;
+    --accent-800: #9d174d;
+    --accent-900: #831843;
+  }
+
+  :root[data-accent-theme="orange"] {
+    --accent-50: #fff7ed;
+    --accent-100: #ffedd5;
+    --accent-300: #fdba74;
+    --accent-400: #fb923c;
+    --accent-500: #f97316;
+    --accent-600: #ea580c;
+    --accent-700: #c2410c;
+    --accent-800: #9a3412;
+    --accent-900: #7c2d12;
+  }
+
+  :root[data-accent-theme="teal"] {
+    --accent-50: #f0fdfa;
+    --accent-100: #ccfbf1;
+    --accent-300: #5eead4;
+    --accent-400: #2dd4bf;
+    --accent-500: #14b8a6;
+    --accent-600: #0d9488;
+    --accent-700: #0f766e;
+    --accent-800: #115e59;
+    --accent-900: #134e4a;
+  }
+
+  :root[data-accent-theme="red"] {
+    --accent-50: #fef2f2;
+    --accent-100: #fee2e2;
+    --accent-300: #fca5a5;
+    --accent-400: #f87171;
+    --accent-500: #ef4444;
+    --accent-600: #dc2626;
+    --accent-700: #b91c1c;
+    --accent-800: #991b1b;
+    --accent-900: #7f1d1d;
+  }
+
+  :root[data-accent-theme] {
+    --color-accent: var(--accent-500);
+    --color-accent-strong: var(--color-text-accent);
+    --color-chat-link: var(--color-action);
+    --color-text-accent: var(--accent-800);
+    --color-action-bright: var(--color-action);
+    --color-action-highlight-text: var(--color-text-accent);
+    --color-text-on-accent: white;
+    --color-switch-active: var(--accent-600);
+    --color-switch-focus-ring: var(--accent-500);
+    --color-button-primary-bg: var(--accent-700);
+    --color-button-primary-hover-bg: var(--accent-800);
+    --color-button-primary-text: white;
+    --color-button-primary-bright-bg: color-mix(in srgb, var(--accent-700) 80%, var(--accent-600));
+    --color-button-primary-disabled-bg: var(--accent-300);
+    --color-button-primary-disabled-text: rgb(255 255 255 / 70%);
+    --color-button-primary-focus-ring: var(--accent-600);
+    --color-tab-active-text: var(--accent-700);
+    --color-tab-active-border: var(--accent-600);
+    --color-accent-soft: color-mix(in srgb, var(--accent-300) 30%, transparent);
+    --color-accent-soft-hover: color-mix(in srgb, var(--accent-300) 40%, transparent);
+    --color-accent-subtle: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    --color-accent-tag: color-mix(in srgb, var(--color-accent) 15%, transparent);
+    --color-accent-tag-hover: color-mix(in srgb, var(--color-accent) 25%, transparent);
+    --color-accent-indicator: color-mix(in srgb, var(--color-accent) 40%, transparent);
+    --color-accent-indicator-active: var(--color-accent);
+    --color-item-selected: color-mix(in srgb, var(--color-accent) 8%, white);
+    --color-item-selected-border: color-mix(in srgb, var(--color-accent) 32%, white);
+    --color-focus-ring: color-mix(in srgb, var(--color-accent) 50%, transparent);
+    --color-selection: color-mix(in srgb, var(--color-accent) 25%, transparent);
+    --color-route-loading: var(--accent-400);
+    --color-spinner-accent: var(--color-accent);
+    --shadow-accent-indicator: 0 0 8px var(--color-focus-ring);
+  }
+
+  :root.dark[data-accent-theme] {
+    --color-accent-strong: var(--accent-300);
+    --color-text-accent: var(--accent-300);
+    --color-text-on-accent: white;
+    --color-switch-active: var(--accent-500);
+    --color-button-primary-disabled-bg: var(--accent-800);
+    --color-button-primary-focus-ring: var(--accent-500);
+    --color-tab-active-text: var(--accent-300);
+    --color-tab-active-border: var(--accent-500);
+    --color-accent-soft: color-mix(in srgb, var(--color-accent) 30%, transparent);
+    --color-accent-soft-hover: color-mix(in srgb, var(--color-accent) 40%, transparent);
+    --color-accent-subtle: color-mix(in srgb, var(--color-accent) 20%, transparent);
+    --color-accent-tag: color-mix(in srgb, var(--accent-800) 30%, transparent);
+    --color-accent-tag-hover: color-mix(in srgb, var(--accent-800) 45%, transparent);
+    --color-item-selected: color-mix(in srgb, var(--color-accent) 15%, transparent);
+    --color-item-selected-border: color-mix(in srgb, var(--color-accent) 30%, transparent);
+    --color-selection: color-mix(in srgb, var(--color-accent) 45%, transparent);
+    --color-route-loading: var(--color-accent);
+  }
+}
+
+@layer utilities {
+  .text-action {
+    color: var(--color-action);
+  }
+
+  .bg-action-soft {
+    background-color: var(--color-action-soft);
+  }
+
+  .bg-action-subtle {
+    background-color: var(--color-action-subtle);
+  }
+
+  .bg-action-highlight {
+    background-color: var(--color-action-highlight);
+  }
+}

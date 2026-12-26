@@ -1,4 +1,7 @@
 export default {
+  seasonal: {
+    countdown: 'Lunar New Year countdown',
+  },
   pluginComments: {
     title: "Comments",
     account: "Posting as {account}",
@@ -1459,10 +1462,17 @@ export default {
     sidebar_collapsed_icons: 'Show icons when sidebar is collapsed',
     sidebar_collapsed_icons_desc: 'Keep icon navigation when collapsed on desktop. Turn off to hide the sidebar completely. Click Save Settings below to apply.',
     seasonal_touches: 'Seasonal touches',
-    christmas_decorations: 'Christmas decorations',
-    christmas_decorations_desc: 'Show Santa hats on the login page and sidebar title from December 20 to 26.',
+    seasonal_intensity: 'Decoration intensity',
+    seasonal_gentle: 'Gentle',
+    seasonal_standard: 'Standard',
+    seasonal_rich: 'Rich',
+    seasonal_theme: 'Holiday accent color',
+    seasonal_motion: 'Animated effects',
+    seasonal_composer: 'Chat input decorations',
     winter_snow: 'Winter snow',
-    winter_snow_desc: 'From December through February, snow falls on the login page, in the sidebar header and in Web Chat, with a thin layer of snow along the top of the message box. Snow stays still when reduced motion is enabled.',
+    christmas_decorations: 'Christmas',
+    new_year_decorations: 'New Year',
+    spring_festival_decorations: 'Spring Festival',
     sidebar_group_style: 'Sidebar group style',
     sidebar_group_style_section: 'Section heading',
     sidebar_group_style_section_desc: 'Small headings with group items aligned with other menu items.',

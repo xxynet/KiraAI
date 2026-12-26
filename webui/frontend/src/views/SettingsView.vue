@@ -36,7 +36,7 @@
         </div>
 
         <div v-if="storageLoading" class="flex items-center justify-center py-12">
-          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-[var(--accent-600)]"></div>
         </div>
 
         <template v-else-if="storageInfo">
@@ -199,7 +199,7 @@
             :aria-valuemin="0"
             :aria-valuemax="100"
           >
-            <div class="h-full bg-blue-600 rounded-full transition-all" :style="{ width: backupProgress.percent + '%' }"></div>
+            <div class="h-full bg-[var(--accent-600)] rounded-full transition-all" :style="{ width: backupProgress.percent + '%' }"></div>
           </div>
         </div>
 
@@ -229,7 +229,7 @@
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 text-xs font-medium text-status-info hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                  class="px-2.5 py-1 text-xs font-medium text-action hover:bg-action-subtle rounded transition-colors"
                   @click="handleDownloadBackup(backup.filename)"
                 >
                   {{ $t('settings.backup_download') }}
@@ -310,15 +310,15 @@
             :key="option.value"
             class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
             :class="sidebarGroupStyle === option.value
-              ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-              : 'border-control hover:border-blue-400 dark:hover:border-control'"
+              ? 'border-[var(--accent-500)] bg-action-subtle'
+              : 'border-control hover:border-[var(--accent-400)] dark:hover:border-control'"
           >
             <input
               v-model="sidebarGroupStyle"
               type="radio"
               name="sidebar-group-style"
               :value="option.value"
-              class="w-4 h-4 mt-0.5 shrink-0 accent-blue-600"
+              class="w-4 h-4 mt-0.5 shrink-0 accent-[var(--accent-600)]"
             />
             <span>
               <span class="block text-sm font-medium text-theme-body">{{ option.label }}</span>
@@ -328,26 +328,38 @@
         </div>
       </fieldset>
 
-      <fieldset class="space-y-4">
-        <legend class="text-sm font-medium text-theme-body">{{ $t('settings.seasonal_touches') }}</legend>
-        <div v-for="effect in seasonalEffects" :key="effect" class="flex items-center justify-between gap-4">
-          <div>
-            <label :for="effect" class="block text-sm font-medium text-theme-body">
-              {{ $t(`settings.${effect}`) }}
-            </label>
-            <p :id="`${effect}-description`" class="text-xs text-theme-subtle mt-1">
-              {{ $t(`settings.${effect}_desc`) }}
-            </p>
+      <section aria-labelledby="seasonal-title" class="rounded-lg border border-control p-4 text-sm text-theme-body">
+        <div class="flex items-center justify-between gap-4">
+          <span id="seasonal-title" class="font-medium">{{ $t('settings.seasonal_touches') }}</span>
+          <div class="flex shrink-0 items-center gap-2">
+            <span class="text-xs text-theme-subtle">{{ $t(seasonal.seasonal_touches ? 'common.on' : 'common.off') }}</span>
+            <ToggleSwitch id="seasonal_touches" v-model="seasonal.seasonal_touches" aria-labelledby="seasonal-title" />
           </div>
-          <ToggleSwitch
-            :id="effect"
-            v-model="seasonal[effect]"
-            show-state
-            :aria-label="$t(`settings.${effect}`)"
-            :aria-describedby="`${effect}-description`"
-          />
         </div>
-      </fieldset>
+        <div v-if="seasonal.seasonal_touches" class="mt-4 space-y-4 border-t border-control pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="seasonal-intensity">{{ $t('settings.seasonal_intensity') }}</span>
+            <CustomSelect
+              v-model="seasonal.seasonal_intensity"
+              class="w-36"
+              aria-labelledby="seasonal-intensity"
+              :options="intensityOptions"
+            />
+          </div>
+          <div
+            v-for="effect in seasonalEffects"
+            :key="effect"
+            class="flex items-center justify-between gap-4"
+            :class="{ 'border-t border-control pt-4': effect === 'winter_snow' }"
+          >
+            <span :id="`${effect}-label`">{{ $t(`settings.${effect}`) }}</span>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-xs text-theme-subtle">{{ $t(seasonal[effect] ? 'common.on' : 'common.off') }}</span>
+              <ToggleSwitch :id="effect" v-model="seasonal[effect]" :aria-labelledby="`${effect}-label`" />
+            </div>
+          </div>
+        </div>
+      </section>
 
       <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
 
@@ -434,7 +446,7 @@
             <a
               href="https://github.com/KiraAI-Dev/KiraAI"
               target="_blank"
-              class="text-sm font-medium text-status-info hover:underline"
+              class="text-sm font-medium text-action hover:underline"
             >
               GitHub
             </a>
@@ -444,7 +456,7 @@
             <a
               :href="$t('header.docs_url')"
               target="_blank"
-              class="text-sm font-medium text-status-info hover:underline"
+              class="text-sm font-medium text-action hover:underline"
             >
               {{ $t('header.docs_url') }}
             </a>
@@ -462,7 +474,7 @@
             <a
               href="https://discord.gg/mRNmVmFHn3"
               target="_blank"
-              class="text-sm font-medium text-status-info hover:underline"
+              class="text-sm font-medium text-action hover:underline"
             >
               KiraAI
             </a>
@@ -489,7 +501,7 @@
             <label v-for="days in archiveRetentionOptions" :key="days" class="relative cursor-pointer">
               <input v-model="archiveRetentionDays" type="radio" name="storage-archive-retention"
                 :value="days" :disabled="archivePreviewLoading" class="peer sr-only" @change="refreshArchivePreview" />
-              <span class="block rounded-lg px-4 py-2 text-center text-base ring-1 ring-inset ring-transparent transition-colors peer-checked:bg-white peer-checked:shadow-sm peer-checked:ring-gray-300 dark:peer-checked:bg-gray-700 dark:peer-checked:ring-gray-500 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-blue-500 peer-disabled:cursor-wait peer-disabled:opacity-50"
+              <span class="block rounded-lg px-4 py-2 text-center text-base ring-1 ring-inset ring-transparent transition-colors peer-checked:bg-white peer-checked:shadow-sm peer-checked:ring-gray-300 dark:peer-checked:bg-gray-700 dark:peer-checked:ring-gray-500 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent-500)] peer-disabled:cursor-wait peer-disabled:opacity-50"
                 :class="archiveRetentionDays === days ? 'text-theme-strong' : 'text-theme-subtle'">
                 {{ $t('settings.storage_archive_days', { days }) }}
               </span>
@@ -501,7 +513,7 @@
         </p>
         <div v-else-if="archivePreviewFailed" class="flex items-center gap-3 text-sm">
           <span class="text-status-danger">{{ $t('settings.storage_load_failed') }}</span>
-          <button type="button" class="text-status-info" @click="refreshArchivePreview">{{ $t('settings.storage_refresh') }}</button>
+          <button type="button" class="text-action" @click="refreshArchivePreview">{{ $t('settings.storage_refresh') }}</button>
         </div>
         <p v-else class="text-sm text-theme-supporting" aria-live="polite">
           {{ $t('settings.storage_cleanable', { size: formatBytes(selectedStorageCategory.cleanable_bytes), count: selectedStorageCategory.cleanable_count }) }}
@@ -586,7 +598,8 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useAppStore } from '@/stores/app'
+import { seasonalIntensities, useAppStore } from '@/stores/app'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useSidebarStore } from '@/stores/sidebar'
 import { normalizeSidebarLayout, type SidebarLayoutEntry } from '@/navigation/sidebarLayout'
 import { notify } from '@/composables/useNotification'
@@ -645,11 +658,14 @@ const customCodeCollapsed = ref(true)
 const customWebUITitle = ref('')
 const sidebarGroupStyle = ref(appStore.sidebarGroupStyle)
 const sidebarCollapsedIcons = ref(appStore.sidebarCollapsedIcons)
-const seasonalEffects = ['christmas_decorations', 'winter_snow'] as const
-const seasonal = ref({
-  christmas_decorations: appStore.christmasDecorations,
-  winter_snow: appStore.winterSnow,
-})
+const seasonal = ref({ ...appStore.seasonal })
+const seasonalEffects = [
+  'seasonal_motion', 'seasonal_composer', 'seasonal_theme',
+  'winter_snow', 'christmas_decorations', 'new_year_decorations', 'spring_festival_decorations',
+] as const
+const intensityOptions = computed(() => seasonalIntensities.map(value => ({
+  value, label: t(`settings.seasonal_${value}`),
+})))
 const sidebarLayout = ref<SidebarLayoutEntry[] | null>(normalizeSidebarLayout(sidebarStore.layout))
 const sidebarHiddenItems = ref([...sidebarStore.hiddenItems])
 const sidebarGroupStyleOptions = computed(() => [
@@ -1036,7 +1052,7 @@ async function handleSave() {
     localStorage.setItem('custom_js', customJS.value)
     appStore.setSidebarGroupStyle(sidebarGroupStyle.value)
     appStore.setSidebarCollapsedIcons(sidebarCollapsedIcons.value)
-    appStore.setSeasonalTouches(seasonal.value.christmas_decorations, seasonal.value.winter_snow)
+    appStore.setSeasonalTouches(seasonal.value)
     sidebarStore.setLayout(sidebarLayout.value)
     sidebarStore.setHiddenItems(sidebarHiddenItems.value)
     applyWebUITitle(customWebUITitle.value)

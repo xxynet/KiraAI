@@ -29,7 +29,7 @@
             <span class="text-status-warning">{{ $t('plugin.status_installing') }}</span>
           </div>
           <div v-else-if="status === 'loading'" class="mt-2 flex items-center gap-1.5 text-xs">
-            <IconSpinner class="animate-spin h-3.5 w-3.5 text-blue-500" />
+            <IconSpinner class="animate-spin h-3.5 w-3.5 text-status-info" />
             <span class="text-status-info">{{ $t('plugin.status_loading') }}</span>
           </div>
           <div v-else-if="status === 'pending'" class="mt-2 flex items-center gap-1.5 text-xs">
@@ -160,7 +160,7 @@
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="installed
             ? 'border-divider text-theme-faint cursor-default'
-            : 'border-blue-300 text-status-info hover:bg-blue-50 dark:border-blue-600 dark:hover:bg-blue-900/30'"
+            : 'border-[var(--accent-300)] text-action hover:bg-action-soft dark:border-[var(--accent-600)]'"
           :disabled="installed || installing"
           @click.stop="!installed && !installing && emit('install')"
         >

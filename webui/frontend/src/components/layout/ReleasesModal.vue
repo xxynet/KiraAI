@@ -35,7 +35,7 @@
             <span class="shrink-0 text-sm font-semibold text-status-info">{{ updateProgress.overall_percent }}%</span>
           </div>
           <div class="mt-3 h-2 overflow-hidden rounded-full bg-status-info-soft">
-            <div class="h-full rounded-full bg-blue-500 transition-all duration-300" :style="{ width: `${updateProgress.overall_percent}%` }" />
+            <div class="h-full rounded-full bg-[var(--accent-500)] transition-all duration-300" :style="{ width: `${updateProgress.overall_percent}%` }" />
           </div>
           <div class="mt-4 space-y-2">
             <div v-for="stage in updateStages" :key="stage.name" class="flex items-center justify-between text-sm">
@@ -112,7 +112,7 @@
               </div>
               <div class="ml-auto flex flex-wrap justify-end gap-2">
                 <button
-                  class="inline-flex items-center gap-1 rounded-lg bg-status-info-soft px-3 py-1 text-xs font-medium text-blue-700 dark:text-blue-300 hover:opacity-80 disabled:opacity-50"
+                  class="inline-flex items-center gap-1 rounded-lg bg-action-highlight px-3 py-1 text-xs font-medium text-[var(--color-action-highlight-text)] hover:opacity-80 disabled:opacity-50"
                   :disabled="!release.body?.trim() || pending.has(release)"
                   :title="!release.body?.trim() ? t('header.no_release_notes') : undefined"
                   :aria-expanded="expanded.has(release)"
@@ -158,7 +158,7 @@
               :href="release.html_url"
               target="_blank"
               rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 text-xs text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300"
+              class="inline-flex items-center gap-1 text-xs text-[var(--color-action-bright)] hover:text-action dark:text-action dark:hover:text-[var(--accent-300)]"
             >
               {{ t('header.view_on_github') }}
               <IconExternalLink class="w-3 h-3" />
@@ -458,7 +458,7 @@ function formatDate(dateStr: string | null): string {
 }
 
 .release-body :deep(a) {
-  color: #3b82f6;
+  color: var(--color-action-bright);
   text-decoration: underline;
 }
 
@@ -495,6 +495,6 @@ function formatDate(dateStr: string | null): string {
 }
 
 :deep(.dark) .release-body :deep(a) {
-  color: #60a5fa;
+  color: var(--color-action);
 }
 </style>

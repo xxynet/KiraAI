@@ -879,6 +879,6 @@ onUnmounted(() => {
   color: #e5e7eb;
 }
 .dark .widget-html-content :deep(a:not([class])) {
-  color: #60a5fa;
+  color: var(--color-action);
 }
 </style>
