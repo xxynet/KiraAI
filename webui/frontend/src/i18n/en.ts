@@ -1,4 +1,7 @@
 export default {
+  seasonal: {
+    countdown: 'Lunar New Year countdown',
+  },
   pluginComments: {
     title: "Comments",
     account: "Posting as {account}",

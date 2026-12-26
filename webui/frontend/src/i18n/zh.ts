@@ -1,4 +1,7 @@
 export default {
+  seasonal: {
+    countdown: '新春倒计时',
+  },
   pluginComments: {
     title: "评论",
     account: "以 {account} 的身份发布",

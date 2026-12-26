@@ -51,9 +51,9 @@ function setup(date) {
       ? { computed, ref, onMounted: fn => fn(), onUnmounted: fn => { unmount = fn } }
       : { useAppStore: () => app },
   })
-  const { christmas, snow, newYear, springFestival, composerSnow, holidayAccent } = exports.useSeasonalTouches()
+  const { christmas, snow, newYear, springFestival, composerSnow, countdown, fireworks, holidayAccent } = exports.useSeasonalTouches({ trackMidnight: true })
   return {
-    app, document, holidayAccent, newYear, springFestival, composerSnow, ...exports.useSeasonalAppearance(),
+    app, document, countdown, fireworks, holidayAccent, newYear, springFestival, composerSnow, ...exports.useSeasonalAppearance(),
     state: () => [christmas.value, snow.value],
     tick(next) { date = next; timeout.fn() },
     visibility(hidden, next) { date = next; document.hidden = hidden; refresh() },
@@ -203,5 +203,75 @@ test('holiday accent follows each festival and saved switches independently of a
   }
   ui.tick(new Date(2027, 1, 21))
   assert.equal(ui.holidayAccent.value, null)
+  ui.dispose()
+})
+
+test('fireworks straddle lunar midnight only, including the corrected 2027 date', () => {
+  for (const [year, month, day] of [[2025, 0, 29], [2026, 1, 17], [2027, 1, 6], [2028, 0, 26]]) {
+    const midnight = new Date(year, month, day).getTime()
+    const ui = setup(new Date(midnight - 2000))
+    assert.equal(ui.fireworks.value, null)
+    assert.equal(ui.timer().delay, 1000)
+    ui.tick(new Date(midnight - 1000))
+    assert.equal(ui.fireworks.value, midnight)
+    assert.equal(ui.timer().delay, 1000)
+    ui.tick(new Date(midnight))
+    assert.equal(ui.fireworks.value, midnight)
+    assert.equal(ui.timer().delay, 12000)
+    ui.visibility(true, new Date(midnight + 3000))
+    assert.equal(ui.fireworks.value, null)
+    ui.visibility(false, new Date(midnight + 9500))
+    assert.equal(ui.fireworks.value, midnight)
+    assert.equal(ui.timer().delay, 2500)
+    ui.tick(new Date(midnight + 12000))
+    assert.equal(ui.fireworks.value, null)
+    ui.tick(new Date(year, month, day + 1))
+    assert.equal(ui.fireworks.value, null)
+    ui.dispose()
+  }
+})
+
+test('midnight fireworks respect motion and festival switches independently of accent and snow', () => {
+  const ui = setup(new Date(2027, 0, 1))
+  assert.equal(ui.fireworks.value, null)
+  const start = new Date(2027, 1, 6)
+  ui.tick(start)
+  ui.app.seasonal.seasonal_theme = false
+  ui.app.seasonal.winter_snow = false
+  for (const key of ['seasonal_touches', 'spring_festival_decorations', 'seasonal_motion']) {
+    ui.app.seasonal[key] = false
+    assert.equal(ui.fireworks.value, null)
+    ui.app.seasonal[key] = true
+    assert.equal(ui.fireworks.value, start.getTime())
+  }
+  ui.dispose()
+})
+
+test('countdown stays aligned to lunar midnight across late ticks and visibility changes', () => {
+  const midnight = new Date(2027, 1, 6).getTime()
+  const ui = setup(new Date(midnight - 15000))
+  assert.equal(ui.countdown.value, 0)
+  assert.equal(ui.timer().delay, 5000)
+  ui.tick(new Date(midnight - 10000))
+  assert.equal(ui.countdown.value, 10)
+  assert.equal(ui.timer().delay, 1000)
+  ui.tick(new Date(midnight - 8750))
+  assert.equal(ui.countdown.value, 9)
+  assert.equal(ui.timer().delay, 750)
+  ui.visibility(true, new Date(midnight - 8000))
+  assert.equal(ui.countdown.value, 0)
+  ui.visibility(false, new Date(midnight - 3400))
+  assert.equal(ui.countdown.value, 4)
+  assert.equal(ui.timer().delay, 400)
+  for (const key of ['seasonal_touches', 'spring_festival_decorations', 'seasonal_motion']) {
+    ui.app.seasonal[key] = false
+    assert.equal(ui.countdown.value, 0)
+    ui.app.seasonal[key] = true
+  }
+  for (const second of [3, 2, 1, 0]) {
+    ui.tick(new Date(midnight - second * 1000))
+    assert.equal(ui.countdown.value, second)
+    assert.equal(ui.fireworks.value, second <= 1 ? midnight : null)
+  }
   ui.dispose()
 })
