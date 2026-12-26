@@ -1,11 +1,16 @@
 import asyncio
 import io
+import json
+import logging
+import os
 import shutil
 import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from core.utils import dist_checker
 from core.utils.update_transaction import (
@@ -249,6 +254,34 @@ def test_update_marks_task_failed_when_rollback_raises(tmp_path: Path, monkeypat
     assert "rollback encountered errors" in progress["message"]
 
 
+def test_update_marks_task_failed_when_rollback_returns_errors(tmp_path: Path, monkeypatch) -> None:
+    class CleanupErrorTransaction:
+        def rollback(self) -> list[str]:
+            return ["Update recovery cleanup failed: busy"]
+
+    async def download_webui(_tag: str) -> bytes:
+        return b"webui archive"
+
+    routes = releases.ReleasesRoutes(None, None)
+    task_id = "task"
+    routes._progress[task_id] = routes._new_progress(task_id, "v2.0.0")
+    updates_dir = tmp_path / "updates"
+    updates_dir.mkdir()
+    (updates_dir / "v2.0.0.zip").write_bytes(b"placeholder")
+
+    monkeypatch.setattr(releases, "get_data_path", lambda: tmp_path)
+    monkeypatch.setattr(releases, "download_dist_archive", download_webui)
+    monkeypatch.setattr(releases.ReleasesRoutes, "_apply_update", staticmethod(lambda *_args: CleanupErrorTransaction()))
+    monkeypatch.setattr(releases, "apply_dist_archive", lambda *_args: (_ for _ in ()).throw(RuntimeError("apply failed")))
+
+    asyncio.run(routes._run_update(task_id, "v2.0.0"))
+
+    progress = routes._progress[task_id]
+    assert progress["status"] == "failed"
+    assert progress["stage"] == "failed"
+    assert "rollback encountered errors" in progress["message"]
+
+
 def test_run_update_passes_max_update_source_bytes_to_download_asset(tmp_path: Path, monkeypatch) -> None:
     assert releases.MAX_UPDATE_SOURCE_BYTES == 200 * 1024 * 1024
 
@@ -287,3 +320,116 @@ def test_run_update_passes_max_update_source_bytes_to_download_asset(tmp_path: P
     ]
     assert routes._progress[task_id]["status"] == "failed"
     assert not (tmp_path / "updates" / "v2.0.0.zip").exists()
+
+
+def test_partial_rollback_retry_preserves_already_restored_files(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "first.py").write_text("old first", encoding="utf-8")
+    (root / "second.py").write_text("old second", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    for name, text in (("first.py", "new first"), ("second.py", "new second"), ("added.py", "new added")):
+        (stage / name).write_text(text, encoding="utf-8")
+
+    tx = UpdateTransaction(root, stage, ["first.py", "second.py", "added.py"])
+    tx.apply()
+    real_rename = Path.rename
+
+    def fail_first_restore(self: Path, target: Path):
+        if self.parent == tx.backup_dir and self.name == "first.py":
+            raise OSError("locked")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fail_first_restore)
+    assert len(tx.rollback()) == 1
+    assert (root / "second.py").read_text(encoding="utf-8") == "old second" and not (root / "added.py").exists()
+    states = {a["name"]: a["state"] for a in json.loads((root / JOURNAL_NAME).read_text(encoding="utf-8"))["actions"]}
+    assert states == {"first.py": "applied", "second.py": "rolled_back", "added.py": "rolled_back"}
+
+    monkeypatch.undo()
+    assert recover_interrupted_update(root) == []
+    assert (root / "first.py").read_text(encoding="utf-8") == "old first"
+    assert (root / "second.py").read_text(encoding="utf-8") == "old second"
+    assert not (root / "added.py").exists() and not (root / JOURNAL_NAME).exists() and not tx.backup_dir.exists()
+
+
+def test_recovery_preserves_restored_file_when_backup_missing_before_journal_save(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    target = root / "core_file.py"
+    target.write_text("old core", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    (stage / "core_file.py").write_text("new core", encoding="utf-8")
+    tx = UpdateTransaction(root, stage, ["core_file.py"])
+    tx.apply()
+    target.unlink()
+    (tx.backup_dir / "core_file.py").rename(target)
+    assert recover_interrupted_update(root) == []
+    assert target.read_text(encoding="utf-8") == "old core" and not (root / JOURNAL_NAME).exists()
+
+
+def test_apply_failure_logs_rollback_errors(tmp_path: Path, monkeypatch) -> None:
+    from core.logging_manager import get_logger
+
+    root = tmp_path / "app"
+    root.mkdir()
+    tx = UpdateTransaction(root, Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root)), ["missing.py"])
+    monkeypatch.setattr(tx, "rollback", lambda: ["Update recovery could not restore 'x': locked"])
+    records: list[str] = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record.getMessage())
+
+    tx_logger = get_logger("update_transaction", "blue")
+    handler = _CaptureHandler(level=logging.ERROR)
+    tx_logger.addHandler(handler)
+    try:
+        with pytest.raises(ValueError, match="missing.py"):
+            tx.apply()
+    finally:
+        tx_logger.removeHandler(handler)
+    assert "Update recovery could not restore 'x': locked" in records
+
+
+def test_apply_preserves_update_error_when_logger_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=tmp_path))
+    tx = UpdateTransaction(tmp_path, stage, ["missing.py"])
+    monkeypatch.setattr(
+        tx, "rollback", lambda: ["Update recovery cleanup failed: busy"]
+    )
+
+    def fail_logger(name, color):
+        raise RuntimeError("logger unavailable")
+
+    monkeypatch.setattr("core.logging_manager.get_logger", fail_logger)
+    with pytest.raises(ValueError, match="missing.py") as exc:
+        tx.apply()
+    assert isinstance(exc.value.__cause__, RuntimeError)
+    assert str(exc.value.__cause__) == "logger unavailable"
+
+
+def test_rollback_preserves_original_dangling_symlink(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    link = root / "dangling"
+    try:
+        link.symlink_to("nonexistent-target")
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable on this host: {exc}")
+
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    staged_dir = stage / "dangling"
+    staged_dir.mkdir()
+    (staged_dir / "file.txt").write_text("new", encoding="utf-8")
+
+    tx = UpdateTransaction(root, stage, ["dangling", "missing.py"])
+    assert tx.data["actions"][0]["had_original"] is True
+    with pytest.raises(ValueError, match="missing.py"):
+        tx.apply()
+
+    assert link.is_symlink()
+    assert os.readlink(link) == "nonexistent-target"
+    assert not (root / JOURNAL_NAME).exists()

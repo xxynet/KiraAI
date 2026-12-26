@@ -75,7 +75,7 @@ class UpdateTransaction:
             "actions": [
                 {
                     "name": name,
-                    "had_original": (self.root / name).exists(),
+                    "had_original": os.path.lexists(self.root / name),
                     "state": "pending",
                 }
                 for name in names
@@ -110,8 +110,18 @@ class UpdateTransaction:
                 self._save()
             self.data["phase"] = "applied"
             self._save()
-        except Exception:
-            self.rollback()
+        except Exception as update_error:
+            rollback_errors = self.rollback()
+            if rollback_errors:
+                # Supervisor recovery imports this module without loading the logging stack.
+                try:
+                    from core.logging_manager import get_logger
+
+                    logger = get_logger("update_transaction", "blue")
+                    for message in rollback_errors:
+                        logger.error(message)
+                except Exception as logging_error:
+                    raise update_error from logging_error
             raise
 
     def commit(self) -> None:
@@ -134,7 +144,10 @@ def _rollback_from_data(
         return ["Update recovery skipped because its backup path is unsafe."]
 
     errors: list[str] = []
+    data["phase"] = "rolling_back"
     for action in reversed(data.get("actions") or []):
+        if action.get("state") == "rolled_back":
+            continue
         name = action.get("name")
         if not isinstance(name, str) or not name or Path(name).name != name:
             errors.append("Update recovery skipped an invalid item name.")
@@ -145,20 +158,30 @@ def _rollback_from_data(
         try:
             # A backup is proof that the original was moved. The destination,
             # if present, is therefore the partially applied update and must be
-            # removed before the original can be restored.
-            if had_original and backup.exists():
-                if dst.exists():
-                    _remove_path(dst)
-                backup.rename(dst)
-            elif action.get("state") in {"installing", "applied"} and dst.exists():
+            # removed before the original can be restored. When had_original is
+            # True and the backup is already gone, dst is either untouched or
+            # already restored by an earlier interrupted rollback and must stay.
+            if had_original:
+                if os.path.lexists(backup):
+                    if os.path.lexists(dst):
+                        _remove_path(dst)
+                    backup.rename(dst)
+            elif action.get("state") in {"installing", "applied"} and os.path.lexists(
+                dst
+            ):
                 _remove_path(dst)
+            action["state"] = "rolled_back"
+            _write_journal(root, journal_name, data)
         except OSError as exc:
             errors.append(f"Update recovery could not restore '{name}': {exc}")
 
     if errors:
         return errors
-    _remove_path(backup_dir)
-    (root / journal_name).unlink(missing_ok=True)
+    try:
+        _remove_path(backup_dir)
+        (root / journal_name).unlink(missing_ok=True)
+    except OSError as exc:
+        return [f"Update recovery cleanup failed: {exc}"]
     return []
 
 
