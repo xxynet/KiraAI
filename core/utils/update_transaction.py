@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import shutil
 import tempfile
@@ -13,15 +12,6 @@ from typing import Any
 JOURNAL_NAME = ".kira-update-journal.json"
 BACKUP_PREFIX = ".kira-update-backup-"
 STAGE_PREFIX = ".kira-update-stage-"
-
-
-def _get_logger() -> logging.Logger:
-    try:
-        from core.logging_manager import get_logger
-
-        return get_logger("update_transaction", "blue")
-    except Exception:
-        return logging.getLogger(__name__)
 
 
 def _is_direct_child(root: Path, path: Path, prefix: str | None = None) -> bool:
@@ -120,12 +110,18 @@ class UpdateTransaction:
                 self._save()
             self.data["phase"] = "applied"
             self._save()
-        except Exception:
+        except Exception as update_error:
             rollback_errors = self.rollback()
             if rollback_errors:
-                tx_logger = _get_logger()
-                for message in rollback_errors:
-                    tx_logger.error(message)
+                # Supervisor recovery imports this module without loading the logging stack.
+                try:
+                    from core.logging_manager import get_logger
+
+                    logger = get_logger("update_transaction", "blue")
+                    for message in rollback_errors:
+                        logger.error(message)
+                except Exception as logging_error:
+                    raise update_error from logging_error
             raise
 
     def commit(self) -> None:

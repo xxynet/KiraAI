@@ -391,6 +391,25 @@ def test_apply_failure_logs_rollback_errors(tmp_path: Path, monkeypatch) -> None
     assert "Update recovery could not restore 'x': locked" in records
 
 
+def test_apply_preserves_update_error_when_logger_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=tmp_path))
+    tx = UpdateTransaction(tmp_path, stage, ["missing.py"])
+    monkeypatch.setattr(
+        tx, "rollback", lambda: ["Update recovery cleanup failed: busy"]
+    )
+
+    def fail_logger(name, color):
+        raise RuntimeError("logger unavailable")
+
+    monkeypatch.setattr("core.logging_manager.get_logger", fail_logger)
+    with pytest.raises(ValueError, match="missing.py") as exc:
+        tx.apply()
+    assert isinstance(exc.value.__cause__, RuntimeError)
+    assert str(exc.value.__cause__) == "logger unavailable"
+
+
 def test_rollback_preserves_original_dangling_symlink(tmp_path: Path) -> None:
     root = tmp_path / "app"
     root.mkdir()
