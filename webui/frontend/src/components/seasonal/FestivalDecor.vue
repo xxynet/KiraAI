@@ -1,5 +1,5 @@
 <template>
-  <div aria-hidden="true" class="festival" :class="{ compact }">
+  <div aria-hidden="true" class="festival" :class="{ compact, still }">
     <template v-if="newYear">
       <svg v-for="(position, i) in bursts" :key="i" class="burst" :style="position" viewBox="-50 -50 100 100">
         <g v-for="n in 12" :key="n" :transform="`rotate(${n * 30})`" stroke-linecap="round">
@@ -59,16 +59,27 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useSeasonalAppearance } from '@/composables/useSeasonalTouches'
+
+const { density, still } = useSeasonalAppearance()
 const props = defineProps<{ newYear: boolean; compact?: boolean }>()
-const bursts = (props.compact ? [[49, 45], [85, 66]] : [[18, 33], [78, 12], [84, 66], [8, 74]])
-  .map(([x, y], i) => ({ left: x + '%', top: y + '%', animationDelay: `-${i * 1.3 + 0.6}s` }))
-const drops = Array.from({ length: props.compact ? 7 : 35 }, (_, i) => {
-  const duration = (props.compact ? 6 : 13) + i % 6
-  return {
-    left: (props.compact ? 46 + i * 17 % 51 : (i * 37 + 4) % 98) + '%',
-    animationDuration: duration + 's',
-    animationDelay: -duration * ((i * 0.618 + 0.32) % 1) + 's',
-  }
+const positions = props.compact
+  ? [[49, 45], [85, 66], [52, 2]]
+  : [[18, 33], [78, 12], [84, 66], [8, 74], [28, 6], [71, 80]]
+const bursts = computed(() => positions
+  .slice(0, (props.compact ? 2 : 4) * density.value)
+  .map(([x, y], i) => ({ left: x + '%', top: y + '%', animationDelay: `-${i * 5.2 / ((props.compact ? 2 : 4) * density.value) + 0.6}s` })))
+const drops = computed(() => {
+  const count = Math.round((props.compact ? 7 : 35) * density.value)
+  return Array.from({ length: count }, (_, i) => {
+    const duration = (props.compact ? 6 : 13) + i % 6
+    return {
+      left: (props.compact ? 46 + i * 19 % 51 : (i * 37 + 4) % 98) + '%',
+      animationDuration: duration + 's',
+      animationDelay: -duration * ((i * 0.618 + 0.32) % 1) + 's',
+    }
+  })
 })
 </script>
 
@@ -137,6 +148,9 @@ const drops = Array.from({ length: props.compact ? 7 : 35 }, (_, i) => {
   50% { transform: translate(6px, calc(50cqh + 12px)) rotate(18deg); }
   to { transform: translate(-5px, calc(100cqh + 26px)) rotate(-18deg); }
 }
+
+.still .drop { animation-play-state: paused; }
+.still .burst { animation: none; opacity: 0.6; }
 
 @media (prefers-reduced-motion: reduce) {
   .drop { animation-play-state: paused; }

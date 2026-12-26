@@ -20,7 +20,7 @@ import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import WinterSnow from './WinterSnow.vue'
 
 defineProps<{ covered: boolean }>()
-const { snow } = useSeasonalTouches()
+const { composerSnow: snow } = useSeasonalTouches()
 </script>
 
 <style scoped>

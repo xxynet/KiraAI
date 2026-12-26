@@ -328,26 +328,38 @@
         </div>
       </fieldset>
 
-      <fieldset class="space-y-4">
-        <legend class="text-sm font-medium text-theme-body">{{ $t('settings.seasonal_touches') }}</legend>
-        <div v-for="effect in seasonalEffects" :key="effect" class="flex items-center justify-between gap-4">
-          <div>
-            <label :for="effect" class="block text-sm font-medium text-theme-body">
-              {{ $t(`settings.${effect}`) }}
-            </label>
-            <p :id="`${effect}-description`" class="text-xs text-theme-subtle mt-1">
-              {{ $t(`settings.${effect}_desc`) }}
-            </p>
+      <section aria-labelledby="seasonal-title" class="rounded-lg border border-control p-4 text-sm text-theme-body">
+        <div class="flex items-center justify-between gap-4">
+          <span id="seasonal-title" class="font-medium">{{ $t('settings.seasonal_touches') }}</span>
+          <div class="flex shrink-0 items-center gap-2">
+            <span class="text-xs text-theme-subtle">{{ $t(seasonal.seasonal_touches ? 'common.on' : 'common.off') }}</span>
+            <ToggleSwitch id="seasonal_touches" v-model="seasonal.seasonal_touches" aria-labelledby="seasonal-title" />
           </div>
-          <ToggleSwitch
-            :id="effect"
-            v-model="seasonal[effect]"
-            show-state
-            :aria-label="$t(`settings.${effect}`)"
-            :aria-describedby="`${effect}-description`"
-          />
         </div>
-      </fieldset>
+        <div v-if="seasonal.seasonal_touches" class="mt-4 space-y-4 border-t border-control pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="seasonal-intensity">{{ $t('settings.seasonal_intensity') }}</span>
+            <CustomSelect
+              v-model="seasonal.seasonal_intensity"
+              class="w-36"
+              aria-labelledby="seasonal-intensity"
+              :options="intensityOptions"
+            />
+          </div>
+          <div
+            v-for="effect in seasonalEffects"
+            :key="effect"
+            class="flex items-center justify-between gap-4"
+            :class="{ 'border-t border-control pt-4': effect === 'winter_snow' }"
+          >
+            <span :id="`${effect}-label`">{{ $t(`settings.${effect}`) }}</span>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-xs text-theme-subtle">{{ $t(seasonal[effect] ? 'common.on' : 'common.off') }}</span>
+              <ToggleSwitch :id="effect" v-model="seasonal[effect]" :aria-labelledby="`${effect}-label`" />
+            </div>
+          </div>
+        </div>
+      </section>
 
       <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
 
@@ -586,7 +598,8 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useAppStore } from '@/stores/app'
+import { seasonalIntensities, useAppStore } from '@/stores/app'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useSidebarStore } from '@/stores/sidebar'
 import { normalizeSidebarLayout, type SidebarLayoutEntry } from '@/navigation/sidebarLayout'
 import { notify } from '@/composables/useNotification'
@@ -645,13 +658,14 @@ const customCodeCollapsed = ref(true)
 const customWebUITitle = ref('')
 const sidebarGroupStyle = ref(appStore.sidebarGroupStyle)
 const sidebarCollapsedIcons = ref(appStore.sidebarCollapsedIcons)
-const seasonalEffects = ['christmas_decorations', 'new_year_decorations', 'spring_festival_decorations', 'winter_snow'] as const
-const seasonal = ref({
-  christmas_decorations: appStore.christmasDecorations,
-  new_year_decorations: appStore.newYearDecorations,
-  spring_festival_decorations: appStore.springFestivalDecorations,
-  winter_snow: appStore.winterSnow,
-})
+const seasonal = ref({ ...appStore.seasonal })
+const seasonalEffects = [
+  'seasonal_motion', 'seasonal_composer',
+  'winter_snow', 'christmas_decorations', 'new_year_decorations', 'spring_festival_decorations',
+] as const
+const intensityOptions = computed(() => seasonalIntensities.map(value => ({
+  value, label: t(`settings.seasonal_${value}`),
+})))
 const sidebarLayout = ref<SidebarLayoutEntry[] | null>(normalizeSidebarLayout(sidebarStore.layout))
 const sidebarHiddenItems = ref([...sidebarStore.hiddenItems])
 const sidebarGroupStyleOptions = computed(() => [

@@ -17,6 +17,13 @@ function isSpringFestival(date: Date) {
     && parts.some(p => p.type === 'day' && Number(p.value) <= 16)
 }
 
+export function useSeasonalAppearance() {
+  const app = useAppStore()
+  const density = computed(() => ({ gentle: 0.5, standard: 1, rich: 1.5 })[app.seasonal.seasonal_intensity])
+  const still = computed(() => !app.seasonal.seasonal_motion)
+  return { density, still }
+}
+
 export function useSeasonalTouches() {
   const app = useAppStore()
   const today = ref(new Date())
@@ -43,17 +50,19 @@ export function useSeasonalTouches() {
     document.removeEventListener('visibilitychange', refresh)
   })
 
+  const enabled = computed(() => app.seasonal.seasonal_touches)
   const christmas = computed(() => {
     const date = today.value
-    return app.christmasDecorations && date.getMonth() === 11 && date.getDate() >= 20 && date.getDate() <= 26
+    return enabled.value && app.seasonal.christmas_decorations && date.getMonth() === 11 && date.getDate() >= 20 && date.getDate() <= 26
   })
-  const snow = computed(() => visible.value && app.winterSnow && [11, 0, 1].includes(today.value.getMonth()))
+  const snow = computed(() => enabled.value && visible.value && app.seasonal.winter_snow && [11, 0, 1].includes(today.value.getMonth()))
+  const composerSnow = computed(() => snow.value && app.seasonal.seasonal_composer)
   const newYear = computed(() => {
-    if (!visible.value || !app.newYearDecorations) return false
+    if (!enabled.value || !visible.value || !app.seasonal.new_year_decorations) return false
     const date = today.value
     return (date.getMonth() === 11 && date.getDate() === 31)
       || (date.getMonth() === 0 && date.getDate() <= 3)
   })
-  const springFestival = computed(() => visible.value && app.springFestivalDecorations && isSpringFestival(today.value))
-  return { christmas, snow, newYear, springFestival }
+  const springFestival = computed(() => enabled.value && visible.value && app.seasonal.spring_festival_decorations && isSpringFestival(today.value))
+  return { christmas, snow, composerSnow, newYear, springFestival }
 }

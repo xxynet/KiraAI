@@ -2,16 +2,35 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { computed, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { createPinia, defineStore } from 'pinia'
 import ts from 'typescript'
 
-const source = readFileSync(new URL('../src/composables/useSeasonalTouches.ts', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-})
+function compile(path) {
+  const source = readFileSync(new URL(path, import.meta.url), 'utf8')
+  return ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText
+}
+
+const outputText = compile('../src/composables/useSeasonalTouches.ts')
+const storeCode = compile('../src/stores/app.ts')
+
+function loadStore(storage) {
+  const exports = {}
+  runInNewContext(storeCode, {
+    exports, window: {},
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    require: id => ({ vue: { ref }, pinia: { defineStore }, '@/i18n': {} })[id],
+  })
+  return exports.useAppStore(createPinia())
+}
 
 function setup(date) {
-  const app = reactive({ christmasDecorations: true, winterSnow: true, newYearDecorations: true, springFestivalDecorations: true })
+  const app = loadStore(new Map())
   let unmount, refresh, timeout
   const document = {
     hidden: false,
@@ -32,9 +51,9 @@ function setup(date) {
       ? { computed, ref, onMounted: fn => fn(), onUnmounted: fn => { unmount = fn } }
       : { useAppStore: () => app },
   })
-  const { christmas, snow, newYear, springFestival } = exports.useSeasonalTouches()
+  const { christmas, snow, newYear, springFestival, composerSnow } = exports.useSeasonalTouches()
   return {
-    app, document, newYear, springFestival,
+    app, document, newYear, springFestival, composerSnow, ...exports.useSeasonalAppearance(),
     state: () => [christmas.value, snow.value],
     tick(next) { date = next; timeout.fn() },
     visibility(hidden, next) { date = next; document.hidden = hidden; refresh() },
@@ -60,11 +79,11 @@ test('local midnight updates Christmas and winter independently, including leap 
 
 test('each preference can be disabled without affecting the other', () => {
   const ui = setup(new Date(2026, 11, 24))
-  ui.app.winterSnow = false
+  ui.app.seasonal.winter_snow = false
   assert.deepEqual(ui.state(), [true, false])
-  ui.app.christmasDecorations = false
+  ui.app.seasonal.christmas_decorations = false
   assert.deepEqual(ui.state(), [false, false])
-  ui.app.winterSnow = true
+  ui.app.seasonal.winter_snow = true
   assert.deepEqual(ui.state(), [false, true])
   ui.dispose()
 })
@@ -87,10 +106,10 @@ test('New Year decorations appear from Dec 31 through Jan 3', () => {
     assert.equal(ui.newYear.value, true)
     assert.equal(ui.springFestival.value, false)
   }
-  ui.app.newYearDecorations = false
+  ui.app.seasonal.new_year_decorations = false
   assert.equal(ui.newYear.value, false)
   assert.deepEqual(ui.state(), [false, true])
-  ui.app.newYearDecorations = true
+  ui.app.seasonal.new_year_decorations = true
   ui.tick(new Date(2027, 0, 4))
   assert.equal(ui.newYear.value, false)
   ui.dispose()
@@ -100,19 +119,63 @@ test('Spring Festival follows lunar dates from eve through day fifteen', () => {
   for (const [year, month, day] of [[2025, 0, 29], [2026, 1, 17], [2027, 1, 6], [2028, 0, 26]]) {
     const ui = setup(new Date(year, month, day - 2))
     assert.equal(ui.springFestival.value, false)
-    ui.app.winterSnow = false
+    ui.app.seasonal.winter_snow = false
     for (let offset = -1; offset <= 14; offset++) {
       ui.tick(new Date(year, month, day + offset))
       assert.equal(ui.springFestival.value, true, year + '/' + offset)
       assert.equal(ui.newYear.value, false)
     }
-    ui.app.springFestivalDecorations = false
+    ui.app.seasonal.spring_festival_decorations = false
     assert.equal(ui.springFestival.value, false)
-    ui.app.springFestivalDecorations = true
+    ui.app.seasonal.spring_festival_decorations = true
     ui.visibility(true, new Date(year, month, day))
     assert.equal(ui.springFestival.value, false)
     ui.visibility(false, new Date(year, month, day + 15))
     assert.equal(ui.springFestival.value, false)
     ui.dispose()
   }
+})
+
+test('master switch gates every season without clearing individual choices', () => {
+  const ui = setup(new Date(2026, 11, 24))
+  ui.app.seasonal.seasonal_touches = false
+  assert.deepEqual(ui.state(), [false, false])
+  assert.equal(ui.composerSnow.value, false)
+  ui.tick(new Date(2027, 0, 1))
+  assert.equal(ui.newYear.value, false)
+  ui.tick(new Date(2027, 1, 6))
+  assert.equal(ui.springFestival.value, false)
+  ui.app.seasonal.seasonal_touches = true
+  assert.equal(ui.springFestival.value, true)
+  assert.equal(ui.composerSnow.value, true)
+  ui.app.seasonal.seasonal_composer = false
+  assert.equal(ui.composerSnow.value, false)
+  assert.deepEqual(ui.state(), [false, true])
+  ui.dispose()
+})
+
+test('saved preferences update the appearance without applying unsaved edits', () => {
+  const ui = setup(new Date(2026, 11, 24))
+  const draft = { ...ui.app.seasonal, seasonal_motion: false, seasonal_intensity: 'gentle' }
+  assert.equal(ui.density.value, 1)
+  assert.equal(ui.still.value, false)
+  ui.app.setSeasonalTouches(draft)
+  draft.seasonal_intensity = 'rich'
+  assert.equal(ui.density.value, 0.5)
+  assert.equal(ui.still.value, true)
+  assert.deepEqual(ui.state(), [true, true])
+  ui.app.setSeasonalTouches(draft)
+  assert.equal(ui.density.value, 1.5)
+  ui.dispose()
+})
+
+test('old choices survive reload and unknown intensity defaults to standard', () => {
+  const storage = new Map([['winter_snow', 'false'], ['seasonal_intensity', 'invalid']])
+  const app = loadStore(storage)
+  assert.equal(app.seasonal.seasonal_intensity, 'standard')
+  assert.equal(app.seasonal.winter_snow, false)
+  const saved = { ...app.seasonal, seasonal_touches: false, seasonal_intensity: 'rich',
+    seasonal_composer: false, seasonal_motion: false }
+  app.setSeasonalTouches(saved)
+  assert.deepEqual({ ...loadStore(storage).seasonal }, saved)
 })
