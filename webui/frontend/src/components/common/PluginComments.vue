@@ -62,7 +62,7 @@
       <form class="space-y-3 border-t border-divider pt-4" @submit.prevent="send">
         <div v-if="replyTo" class="flex items-center gap-3 text-sm text-theme-subtle">
           <span>{{ t('pluginComments.replying', { account: replyTo.author?.login || t('pluginComments.deleted_user') }) }}</span>
-          <button type="button" class="text-status-info hover:underline" :disabled="sending" @click="replyTo = null">{{ t('pluginComments.cancel_reply') }}</button>
+          <button type="button" class="text-action hover:underline" :disabled="sending" @click="replyTo = null">{{ t('pluginComments.cancel_reply') }}</button>
         </div>
         <label :for="inputId" class="block text-sm text-theme-body">{{ t('pluginComments.write') }}</label>
         <UiTextarea :id="inputId" v-model="body" maxlength="10000" rows="4" :disabled="sending" class="w-full rounded-lg px-3 py-2 text-sm transition-colors" />
@@ -96,7 +96,7 @@ import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { useGitHubStore } from '@/stores/github'
 import { getPluginComments, postPluginComment, gitHubErrorCode, gitHubErrorMessage, type DiscussionComment, type DiscussionPageInfo } from '@/api/github'
 
-const iconButtonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50'
+const iconButtonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-500)] disabled:cursor-not-allowed disabled:opacity-50'
 
 const props = defineProps<{ pluginId: string }>()
 const { t, te } = useI18n()

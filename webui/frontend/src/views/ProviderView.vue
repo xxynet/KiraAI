@@ -54,7 +54,7 @@
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
           <p class="text-theme-subtle">{{ $t('provider.select_provider') }}</p>
           <button
-            class="mt-4 text-sm text-status-info hover:underline"
+            class="mt-4 text-sm text-action hover:underline"
             @click="goToModelConfig"
           >
             {{ $t('provider.go_to_model_config') }}
@@ -129,7 +129,7 @@
                 <span class="font-medium text-theme-body">{{ $t(`provider.model_group_${modelType}`) }}</span>
               </div>
               <div class="flex items-center gap-1">
-                <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors" @click.stop="openAddModelDialog(modelType)">
+                <button class="p-1 text-action hover:text-[var(--accent-800)] dark:hover:text-action transition-colors" @click.stop="openAddModelDialog(modelType)">
                   <IconPlus class="w-5 h-5" />
                 </button>
                 <button class="p-1 text-status-success hover:text-green-800 dark:hover:text-status-success transition-colors disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" :title="$t('provider.fetch_remote_models')" @click.stop="openFetchRemoteModels(modelType)">
@@ -161,7 +161,7 @@
                       <IconSpinner v-if="healthCheckingKey === `${modelType}:${String(modelId)}`" class="w-5 h-5 animate-spin" />
                       <IconPulse v-else class="w-5 h-5" />
                     </button>
-                    <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
+                    <button class="p-1 text-action hover:text-[var(--accent-800)] dark:hover:text-action transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
                       <IconSliders class="w-5 h-5" />
                     </button>
                     <button class="p-1 text-status-danger hover:text-red-800 dark:hover:text-status-danger transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="removeModel(modelType, String(modelId))">
@@ -300,7 +300,7 @@
       <div class="px-6 py-4 flex-1 overflow-hidden flex flex-col">
         <!-- Loading -->
         <div v-if="remoteModelsLoading" class="flex justify-center items-center py-12">
-          <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
+          <IconSpinner class="animate-spin h-8 w-8 text-action" />
           <span class="ml-3 text-theme-supporting">{{ $t('provider.fetch_remote_loading') }}</span>
         </div>
         <!-- Empty -->

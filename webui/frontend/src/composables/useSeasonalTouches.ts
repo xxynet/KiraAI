@@ -57,12 +57,17 @@ export function useSeasonalTouches() {
   })
   const snow = computed(() => enabled.value && visible.value && app.seasonal.winter_snow && [11, 0, 1].includes(today.value.getMonth()))
   const composerSnow = computed(() => snow.value && app.seasonal.seasonal_composer)
-  const newYear = computed(() => {
-    if (!enabled.value || !visible.value || !app.seasonal.new_year_decorations) return false
+  const inNewYear = computed(() => {
+    if (!enabled.value || !app.seasonal.new_year_decorations) return false
     const date = today.value
     return (date.getMonth() === 11 && date.getDate() === 31)
       || (date.getMonth() === 0 && date.getDate() <= 3)
   })
-  const springFestival = computed(() => enabled.value && visible.value && app.seasonal.spring_festival_decorations && isSpringFestival(today.value))
-  return { christmas, snow, composerSnow, newYear, springFestival }
+  const inSpringFestival = computed(() => enabled.value && app.seasonal.spring_festival_decorations && isSpringFestival(today.value))
+  const newYear = computed(() => visible.value && inNewYear.value)
+  const springFestival = computed(() => visible.value && inSpringFestival.value)
+  const holidayAccent = computed(() =>
+    app.seasonal.seasonal_theme && (inNewYear.value || inSpringFestival.value) ? 'red' : null
+  )
+  return { christmas, snow, composerSnow, newYear, springFestival, holidayAccent }
 }

@@ -25,7 +25,7 @@
         <button
           class="px-4 py-2 rounded-lg border transition-colors flex items-center whitespace-nowrap"
           :class="autoScroll
-            ? 'border-blue-500 text-status-info bg-blue-50 dark:bg-blue-900/30 dark:border-blue-500'
+            ? 'border-[var(--accent-500)] text-action bg-action-soft dark:border-[var(--accent-500)]'
             : 'border-control text-theme-supporting hover:bg-gray-50 dark:hover:bg-gray-700'"
           :aria-pressed="autoScroll"
           @click="toggleAutoScroll"

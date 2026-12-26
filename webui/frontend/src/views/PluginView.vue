@@ -8,7 +8,7 @@
     <div v-if="!taskQueueDismissed && (pluginTasks.length || taskQueueLoadError)" class="relative mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
       <button
         type="button"
-        class="absolute right-3 top-3 rounded p-1 text-theme-faint text-theme-faint-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50"
+        class="absolute right-3 top-3 rounded p-1 text-theme-faint text-theme-faint-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)] disabled:opacity-50"
         :aria-label="$t('plugin.task_queue_close')"
         :title="$t('plugin.task_queue_close')"
         :disabled="clearingPluginTasks"
@@ -20,8 +20,8 @@
       <div class="flex flex-wrap items-center gap-3 pr-8 text-sm">
         <span class="font-medium text-theme-strong">{{ $t('plugin.task_queue_title') }}</span>
         <span class="text-theme-supporting" role="status">{{ $t('plugin.task_queue_summary', taskQueueSummary) }}</span>
-        <button type="button" class="text-status-info hover:underline disabled:opacity-50" :disabled="refreshingPluginTasks" @click="refreshPluginTasks">{{ $t('common.refresh') }}</button>
-        <button v-if="retryablePluginTasks.length" type="button" class="text-status-info hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryFailedTasks">{{ $t('plugin.update_retry_failed') }}</button>
+        <button type="button" class="text-action hover:underline disabled:opacity-50" :disabled="refreshingPluginTasks" @click="refreshPluginTasks">{{ $t('common.refresh') }}</button>
+        <button v-if="retryablePluginTasks.length" type="button" class="text-action hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryFailedTasks">{{ $t('plugin.update_retry_failed') }}</button>
       </div>
       <p v-if="taskQueueLoadError" class="mt-2 text-sm text-status-danger">{{ $t('plugin.task_queue_status_failed') }}</p>
       <p v-if="pluginOperationsBusy" class="mt-2 text-xs text-theme-subtle">{{ $t('plugin.task_queue_busy') }}</p>
@@ -30,12 +30,12 @@
         <ul class="mt-2 max-h-64 space-y-2 overflow-y-auto">
           <li v-for="task in pluginTasks" :key="task.task_id" class="rounded-md bg-white p-3 text-sm dark:bg-gray-900">
             <div class="flex items-center gap-2">
-              <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-status-info" />
+              <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-action" />
               <span class="min-w-0 flex-1 break-words text-theme-strong">{{ $t('plugin.task_operation_' + task.operation) }} · {{ pluginTaskName(task) }}</span>
               <span class="shrink-0 text-theme-subtle">{{ taskStageLabel(task.stage) }}</span>
-              <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-status-info hover:underline" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
+              <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-action hover:underline" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
               <button v-if="task.status === 'queued' || (task.status === 'running' && task.operation === 'install' && task.stage !== 'loading')" type="button" class="shrink-0 text-status-danger hover:underline" @click="cancelQueuedTask(task)">{{ $t('plugin.cancel') }}</button>
-              <button v-if="retryablePluginTasks.some(item => item.task_id === task.task_id)" type="button" class="shrink-0 text-status-info hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryPluginTasks([task])">{{ $t('plugin.update_retry') }}</button>
+              <button v-if="retryablePluginTasks.some(item => item.task_id === task.task_id)" type="button" class="shrink-0 text-action hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryPluginTasks([task])">{{ $t('plugin.update_retry') }}</button>
             </div>
             <p v-if="task.error" class="mt-1 break-words text-status-danger">{{ task.error }}</p>
             <p v-if="task.status === 'failed' && task.source === 'upload'" class="mt-1 text-theme-subtle">{{ $t('plugin.task_upload_retry') }}</p>
@@ -373,7 +373,7 @@
 
       <!-- Loading -->
       <div v-if="scopeLoading" class="flex justify-center items-center py-12">
-        <IconSpinner class="w-8 h-8 text-blue-500 animate-spin" />
+        <IconSpinner class="w-8 h-8 text-[var(--accent-500)] animate-spin" />
       </div>
 
       <!-- Error -->
@@ -401,7 +401,7 @@
                   <button
                     type="button"
                     class="px-2.5 py-1 text-xs border-t border-b transition-colors"
-                    :class="resource.mode === 'allow' ? 'bg-status-info-soft text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
+                    :class="resource.mode === 'allow' ? 'bg-action-highlight text-[var(--accent-700)] dark:text-[var(--accent-300)] border-[var(--accent-300)] dark:border-[var(--accent-700)]' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
                     @click="onScopeModeChange(resource, 'allow')"
                   >{{ $t('plugin.scope_mode_allow') }}</button>
                   <button
@@ -533,7 +533,7 @@
 
       <!-- Loading -->
       <div v-else-if="storeLoading" class="flex justify-center items-center py-12">
-        <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
+        <IconSpinner class="animate-spin h-8 w-8 text-action" />
       </div>
 
       <!-- No Plugins Available -->
@@ -595,7 +595,7 @@
           <button
             v-if="typeof page === 'number'"
             type="button"
-            class="min-w-8 px-2 py-1.5 text-sm font-medium rounded-md border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+            class="min-w-8 px-2 py-1.5 text-sm font-medium rounded-md border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
             :class="page === storePage
               ? 'border-[var(--color-button-primary-bg)] bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] dark:border-[var(--color-button-primary-bright-bg)] dark:bg-[var(--color-button-primary-bright-bg)]'
               : 'border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800'"
@@ -629,7 +629,7 @@
               :key="src.id"
               class="flex items-center justify-between p-3 rounded-lg border transition-colors"
               :class="currentStoreSource && currentStoreSource.id === src.id
-                ? 'border-blue-300 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20'
+                ? 'border-[var(--accent-300)] bg-action-subtle dark:border-[var(--accent-700)]'
                 : 'border-divider bg-gray-50 dark:bg-gray-800'"
             >
               <div class="flex-1 min-w-0 mr-3">
@@ -640,7 +640,7 @@
                 <button
                   v-if="!currentStoreSource || currentStoreSource.id !== src.id"
                   type="button"
-                  class="px-2.5 py-1 text-xs font-medium rounded-md border border-blue-300 text-status-info hover:bg-blue-50 dark:border-blue-600 dark:hover:bg-blue-900/30 transition-colors"
+                  class="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--accent-300)] text-action hover:bg-action-soft dark:border-[var(--accent-600)] transition-colors"
                   @click="switchToSource(src)"
                 >
                   {{ $t('pluginStore.switch_source') }}
@@ -716,14 +716,14 @@
           </div>
           <p v-if="storeInstallTarget.description" class="whitespace-pre-wrap text-sm leading-6 text-theme-supporting">{{ localize(storeInstallTarget, 'description', storeInstallTarget.description) }}</p>
           <div v-if="storeInstallTarget.tags?.length" class="flex flex-wrap gap-1.5">
-            <span v-for="tag in storeInstallTarget.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
+            <span v-for="tag in storeInstallTarget.tags" :key="tag" class="inline-block rounded-full bg-action-soft px-2 py-0.5 text-xs font-medium text-action">{{ tag }}</span>
           </div>
           <dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><dt class="text-theme-subtle">{{ $t('plugin.plugin_id') }}</dt><dd class="mt-1 font-mono break-all text-theme-high">{{ storeInstallTarget.id }}</dd></div>
-            <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-status-info hover:text-blue-700 dark:hover:text-status-info hover:underline">{{ storeInstallRepo }}</a></dd></div>
+            <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-action hover:text-[var(--accent-700)] dark:hover:text-action hover:underline">{{ storeInstallRepo }}</a></dd></div>
           </dl>
           <div v-if="storeInstallTask" class="rounded-md border border-divider p-3 text-sm">
-            <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-status-info" /><span>{{ storeInstallStageLabel }}</span></div>
+            <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-action" /><span>{{ storeInstallStageLabel }}</span></div>
             <p v-if="storeInstallTask.error" class="mt-2 break-words text-status-danger">{{ storeInstallTask.error }}</p>
           </div>
       </div>
@@ -908,7 +908,7 @@
               <div v-if="selectedPlugin.tags?.length" class="flex w-full gap-2">
                 <dt class="shrink-0">{{ $t('plugin.tags') }}</dt>
                 <dd class="flex flex-wrap gap-1.5">
-                  <span v-for="tag in selectedPlugin.tags" :key="tag" class="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
+                  <span v-for="tag in selectedPlugin.tags" :key="tag" class="rounded-full bg-action-soft px-2 py-0.5 text-xs font-medium text-action">{{ tag }}</span>
                 </dd>
               </div>
             </dl>
@@ -925,7 +925,7 @@
                 :aria-selected="pluginDetailsTab === tab"
                 :aria-controls="`plugin-details-panel-${tab}`"
                 :tabindex="pluginDetailsTab === tab ? 0 : -1"
-                class="px-3 py-2 text-sm font-medium border-b-2 transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                class="px-3 py-2 text-sm font-medium border-b-2 transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
                 :class="pluginDetailsTab === tab ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
                 @click="pluginDetailsTab = tab"
               >
@@ -947,7 +947,7 @@
               </PluginDetailState>
               <PluginDetailState v-else-if="pluginComponentsError" :icon="IconWarning" role="alert">
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
-                <button type="button" class="text-status-info hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
+                <button type="button" class="text-action hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
               </PluginDetailState>
               <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
             </div>
@@ -964,7 +964,7 @@
     >
       <div class="px-6 py-4 flex-1 overflow-y-auto">
         <div v-if="configLoading" class="flex justify-center items-center py-12">
-          <IconSpinner class="animate-spin h-6 w-6 text-status-info" />
+          <IconSpinner class="animate-spin h-6 w-6 text-action" />
         </div>
         <div v-else-if="hasPluginConfigFields">
           <ConfigForm ref="configFormRef" v-model="pluginConfigValues" :schema="pluginConfigSchema" />

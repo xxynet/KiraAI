@@ -10,6 +10,7 @@ function loadSeasonalTouches() {
   return {
     seasonal_touches: enabled('seasonal_touches'),
     seasonal_intensity: seasonalIntensities.find(level => level === intensity) ?? 'standard',
+    seasonal_theme: enabled('seasonal_theme'),
     seasonal_motion: enabled('seasonal_motion'),
     seasonal_composer: enabled('seasonal_composer'),
     winter_snow: enabled('winter_snow'),

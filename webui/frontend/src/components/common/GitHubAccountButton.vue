@@ -21,7 +21,7 @@
         <template v-else>
           <p>{{ t('github.device_hint') }}</p>
           <div class="select-all rounded-lg border border-control p-4 text-center font-mono text-2xl tracking-widest">{{ github.device.user_code }}</div>
-          <a :href="github.device.verification_uri" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 text-status-info hover:underline">
+          <a :href="github.device.verification_uri" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 text-action hover:underline">
             <IconGithub class="h-4 w-4" />{{ t('github.authorize') }}
           </a>
           <p v-if="github.busy" role="status" class="text-theme-subtle">{{ t('github.waiting') }}</p>

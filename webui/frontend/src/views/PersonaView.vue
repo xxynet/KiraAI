@@ -156,7 +156,7 @@
           <div class="mt-3 flex justify-between gap-3">
             <button
               type="button"
-              class="px-4 py-2 text-sm text-status-info hover:text-blue-700 dark:hover:text-status-info disabled:opacity-50"
+              class="px-4 py-2 text-sm text-action hover:text-[var(--accent-700)] dark:hover:text-action disabled:opacity-50"
               :disabled="generating || generatorMessages.length === 0"
               @click="handleGeneratorAnswer(t('persona.generator_generate_request'))"
             >

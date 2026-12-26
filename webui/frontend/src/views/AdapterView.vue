@@ -180,7 +180,7 @@
             @start="startQRCodeLogin"
           >
             <div v-if="qrLoginStatus === 'starting'" class="mt-4 flex items-center justify-center gap-2 py-6 text-sm text-theme-subtle">
-              <span class="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></span>
+              <span class="h-4 w-4 animate-spin rounded-full border-2 border-[var(--accent-500)] border-t-transparent"></span>
               {{ $t('adapter.qrcode_starting') }}
             </div>
 

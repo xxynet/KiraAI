@@ -23,7 +23,7 @@
           v-if="group.label && !collapsed"
           :id="`sidebar-group-${group.id}`"
           type="button"
-          class="flex items-center justify-between gap-2 w-full px-4 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+          class="flex items-center justify-between gap-2 w-full px-4 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-500)]"
           :class="{
             'sidebar-group-toggle--section py-2 text-xs font-semibold text-theme-subtle text-theme-subtle-hover': isSectionGroupStyle,
             'nav-item py-3': !isSectionGroupStyle,
@@ -59,7 +59,7 @@
             v-for="item in group.items"
             :key="item.route"
             :to="item.route"
-            class="nav-item flex items-center py-3 rounded-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:outline-offset-2"
+            class="nav-item flex items-center py-3 rounded-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)] focus-visible:outline-offset-2"
             :class="[collapsed ? 'justify-center px-2' : 'justify-between gap-2 px-4', { active: isActive(item.route) }]"
             :aria-label="item.isPlugin ? item.label : $t(item.label)"
             :title="collapsed ? (item.isPlugin ? item.label : $t(item.label)) : undefined"

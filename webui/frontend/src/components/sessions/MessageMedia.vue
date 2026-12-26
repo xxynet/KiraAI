@@ -9,7 +9,7 @@
       :download="url ? downloadName : undefined"
       :title="url ? $t('sessions.history.download') : undefined"
       :aria-busy="loading"
-      class="flex min-h-20 items-start justify-between gap-4 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+      class="flex min-h-20 items-start justify-between gap-4 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
     >
       <div class="flex min-h-20 min-w-0 flex-1 flex-col justify-between gap-5">
         <p class="line-clamp-2 break-all text-base font-medium text-theme-strong" :title="element.name">{{ element.name || $t('sessions.history.file') }}</p>
@@ -31,7 +31,7 @@
         :aria-label="$t('sessions.history.download')"
         :title="$t('sessions.history.download')"
         :class="{ invisible: !url }"
-        class="chat-media-link flex h-6 w-6 shrink-0 items-center justify-center rounded hover:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+        class="chat-media-link flex h-6 w-6 shrink-0 items-center justify-center rounded hover:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
       >
         <IconDownload aria-hidden="true" class="h-4 w-4" />
       </a>

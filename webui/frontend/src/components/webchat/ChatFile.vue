@@ -1,6 +1,6 @@
 <template>
   <a :href="url || undefined" :download="downloadName" :title="name"
-    class="flex min-h-10 w-60 max-w-full items-center gap-2.5 rounded focus-visible:outline-blue-500">
+    class="flex min-h-10 w-60 max-w-full items-center gap-2.5 rounded focus-visible:outline-[var(--accent-500)]">
     <svg aria-hidden="true" viewBox="0 0 28 32" class="h-8 w-7 shrink-0" :class="color">
       <path fill="currentColor" d="M4 0h14l9 9v19q0 4-4 4H4q-3 0-3-4V4q0-4 3-4"/>
       <path fill="white" opacity=".45" d="M18 0v6q0 3 3 3h6Z"/>

@@ -51,9 +51,9 @@ function setup(date) {
       ? { computed, ref, onMounted: fn => fn(), onUnmounted: fn => { unmount = fn } }
       : { useAppStore: () => app },
   })
-  const { christmas, snow, newYear, springFestival, composerSnow } = exports.useSeasonalTouches()
+  const { christmas, snow, newYear, springFestival, composerSnow, holidayAccent } = exports.useSeasonalTouches()
   return {
-    app, document, newYear, springFestival, composerSnow, ...exports.useSeasonalAppearance(),
+    app, document, holidayAccent, newYear, springFestival, composerSnow, ...exports.useSeasonalAppearance(),
     state: () => [christmas.value, snow.value],
     tick(next) { date = next; timeout.fn() },
     visibility(hidden, next) { date = next; document.hidden = hidden; refresh() },
@@ -175,7 +175,33 @@ test('old choices survive reload and unknown intensity defaults to standard', ()
   assert.equal(app.seasonal.seasonal_intensity, 'standard')
   assert.equal(app.seasonal.winter_snow, false)
   const saved = { ...app.seasonal, seasonal_touches: false, seasonal_intensity: 'rich',
-    seasonal_composer: false, seasonal_motion: false }
+    seasonal_composer: false, seasonal_motion: false, seasonal_theme: false }
   app.setSeasonalTouches(saved)
   assert.deepEqual({ ...loadStore(storage).seasonal }, saved)
+})
+
+test('holiday accent follows each festival and saved switches independently of animations', () => {
+  const ui = setup(new Date(2026, 11, 24))
+  assert.equal(ui.holidayAccent.value, null)
+  ui.app.seasonal.seasonal_motion = false
+  ui.tick(new Date(2026, 11, 31))
+  assert.equal(ui.holidayAccent.value, 'red')
+  ui.app.seasonal.new_year_decorations = false
+  assert.equal(ui.holidayAccent.value, null)
+  ui.app.seasonal.new_year_decorations = true
+  ui.visibility(true, new Date(2027, 0, 1))
+  assert.equal(ui.holidayAccent.value, 'red')
+  ui.visibility(false, new Date(2027, 0, 4))
+  assert.equal(ui.holidayAccent.value, null)
+  ui.tick(new Date(2027, 1, 5))
+  for (const key of ['seasonal_theme', 'seasonal_touches', 'spring_festival_decorations']) {
+    assert.equal(ui.holidayAccent.value, 'red')
+    ui.app.seasonal[key] = false
+    assert.equal(ui.holidayAccent.value, null)
+    assert.equal(ui.springFestival.value, key === 'seasonal_theme')
+    ui.app.seasonal[key] = true
+  }
+  ui.tick(new Date(2027, 1, 21))
+  assert.equal(ui.holidayAccent.value, null)
+  ui.dispose()
 })

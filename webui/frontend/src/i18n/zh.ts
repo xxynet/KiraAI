@@ -1463,6 +1463,7 @@ export default {
     seasonal_gentle: '轻柔',
     seasonal_standard: '标准',
     seasonal_rich: '丰富',
+    seasonal_theme: '节日主题色',
     seasonal_motion: '动态效果',
     seasonal_composer: '聊天输入框装饰',
     winter_snow: '冬季飘雪',

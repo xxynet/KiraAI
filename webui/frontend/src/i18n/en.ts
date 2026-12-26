@@ -1463,6 +1463,7 @@ export default {
     seasonal_gentle: 'Gentle',
     seasonal_standard: 'Standard',
     seasonal_rich: 'Rich',
+    seasonal_theme: 'Holiday accent color',
     seasonal_motion: 'Animated effects',
     seasonal_composer: 'Chat input decorations',
     winter_snow: 'Winter snow',
