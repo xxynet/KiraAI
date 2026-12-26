@@ -1462,7 +1462,7 @@ export default {
     christmas_decorations: '圣诞装饰',
     christmas_decorations_desc: '12 月 20 日至 26 日，在登录页和侧边栏标题上添加圣诞帽。',
     winter_snow: '冬季飘雪',
-    winter_snow_desc: '12 月至次年 2 月，在登录页、侧边栏标题区和网页聊天中显示飘雪，聊天输入框顶部覆盖一层薄雪。开启系统“减少动态效果”后雪花保持静止。',
+    winter_snow_desc: '12 月至次年 2 月，在登录页、侧边栏标题区和网页聊天中显示飘雪。聊天输入框顶部覆有薄雪，边角点缀窗霜。开启系统“减少动态效果”后雪花保持静止。',
     sidebar_group_style: '侧边栏分组样式',
     sidebar_group_style_section: '分区标题',
     sidebar_group_style_section_desc: '小号标题，组内菜单与普通菜单左对齐。',

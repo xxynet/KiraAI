@@ -1462,7 +1462,7 @@ export default {
     christmas_decorations: 'Christmas decorations',
     christmas_decorations_desc: 'Show Santa hats on the login page and sidebar title from December 20 to 26.',
     winter_snow: 'Winter snow',
-    winter_snow_desc: 'From December through February, snow falls on the login page, in the sidebar header and in Web Chat, with a thin layer of snow along the top of the message box. Snow stays still when reduced motion is enabled.',
+    winter_snow_desc: 'From December through February, snow falls on the login page, in the sidebar header and in Web Chat. The message box has a thin layer of snow on top and frost in the corners. Snow stays still when reduced motion is enabled.',
     sidebar_group_style: 'Sidebar group style',
     sidebar_group_style_section: 'Section heading',
     sidebar_group_style_section_desc: 'Small headings with group items aligned with other menu items.',
