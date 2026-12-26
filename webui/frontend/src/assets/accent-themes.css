@@ -13,6 +13,8 @@
     --accent-800: #1e40af;
     --accent-900: #1e3a8a;
     --color-action: var(--color-tab-active-text);
+    --color-action-bright: var(--accent-500);
+    --color-action-highlight-text: var(--accent-700);
     --color-action-soft: var(--accent-50);
     --color-action-subtle: var(--accent-50);
     --color-action-highlight: var(--accent-100);
@@ -20,6 +22,7 @@
 
   :root.dark {
     --accent-300: var(--color-accent-strong);
+    --color-action-highlight-text: var(--accent-300);
     --accent-400: var(--color-tab-active-text);
     --color-action-soft: color-mix(in srgb, var(--accent-900) 30%, transparent);
     --color-action-subtle: color-mix(in srgb, var(--accent-900) 20%, transparent);
@@ -112,19 +115,22 @@
 
   :root[data-accent-theme] {
     --color-accent: var(--accent-500);
-    --color-accent-strong: var(--accent-700);
-    --color-text-accent: var(--accent-700);
+    --color-accent-strong: var(--color-text-accent);
+    --color-chat-link: var(--color-action);
+    --color-text-accent: var(--accent-800);
+    --color-action-bright: var(--color-action);
+    --color-action-highlight-text: var(--color-text-accent);
     --color-text-on-accent: white;
     --color-switch-active: var(--accent-600);
     --color-switch-focus-ring: var(--accent-500);
-    --color-button-primary-bg: var(--accent-600);
-    --color-button-primary-hover-bg: var(--accent-700);
+    --color-button-primary-bg: var(--accent-700);
+    --color-button-primary-hover-bg: var(--accent-800);
     --color-button-primary-text: white;
-    --color-button-primary-bright-bg: var(--accent-500);
+    --color-button-primary-bright-bg: color-mix(in srgb, var(--accent-700) 80%, var(--accent-600));
     --color-button-primary-disabled-bg: var(--accent-300);
     --color-button-primary-disabled-text: rgb(255 255 255 / 70%);
     --color-button-primary-focus-ring: var(--accent-600);
-    --color-tab-active-text: var(--accent-600);
+    --color-tab-active-text: var(--accent-700);
     --color-tab-active-border: var(--accent-600);
     --color-accent-soft: color-mix(in srgb, var(--accent-300) 30%, transparent);
     --color-accent-soft-hover: color-mix(in srgb, var(--accent-300) 40%, transparent);
@@ -149,7 +155,7 @@
     --color-switch-active: var(--accent-500);
     --color-button-primary-disabled-bg: var(--accent-800);
     --color-button-primary-focus-ring: var(--accent-500);
-    --color-tab-active-text: var(--accent-400);
+    --color-tab-active-text: var(--accent-300);
     --color-tab-active-border: var(--accent-500);
     --color-accent-soft: color-mix(in srgb, var(--color-accent) 30%, transparent);
     --color-accent-soft-hover: color-mix(in srgb, var(--color-accent) 40%, transparent);

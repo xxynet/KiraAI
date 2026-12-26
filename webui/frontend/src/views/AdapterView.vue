@@ -123,7 +123,7 @@
         <template #fallback><IconTerminal class="w-6 h-6 text-theme-subtle" /></template>
       </TypeCardPicker>
       <div v-else class="px-6 py-4 flex-1 overflow-y-auto">
-        <button v-if="!editMode" type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-accent)]" :disabled="saving" @click="onPlatformChange('')">
+        <button v-if="!editMode" type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-action-bright)]" :disabled="saving" @click="onPlatformChange('')">
           <IconChevronDown class="w-4 h-4 rotate-90" />
           {{ $t('adapter.change_platform') }}
           <span class="font-semibold">{{ localize(selectedPlatformDetails, 'display_name', form.platform) }}</span>

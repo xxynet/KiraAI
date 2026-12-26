@@ -112,7 +112,7 @@
               </div>
               <div class="ml-auto flex flex-wrap justify-end gap-2">
                 <button
-                  class="inline-flex items-center gap-1 rounded-lg bg-action-highlight px-3 py-1 text-xs font-medium text-[var(--accent-700)] dark:text-[var(--accent-300)] hover:opacity-80 disabled:opacity-50"
+                  class="inline-flex items-center gap-1 rounded-lg bg-action-highlight px-3 py-1 text-xs font-medium text-[var(--color-action-highlight-text)] hover:underline disabled:opacity-50"
                   :disabled="!release.body?.trim() || pending.has(release)"
                   :title="!release.body?.trim() ? t('header.no_release_notes') : undefined"
                   :aria-expanded="expanded.has(release)"
@@ -158,7 +158,7 @@
               :href="release.html_url"
               target="_blank"
               rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 text-xs text-[var(--accent-500)] hover:text-[var(--accent-600)] dark:text-[var(--accent-400)] dark:hover:text-[var(--accent-300)]"
+              class="inline-flex items-center gap-1 text-xs text-[var(--color-action-bright)] hover:text-action dark:text-action dark:hover:text-[var(--accent-300)]"
             >
               {{ t('header.view_on_github') }}
               <IconExternalLink class="w-3 h-3" />
@@ -458,7 +458,7 @@ function formatDate(dateStr: string | null): string {
 }
 
 .release-body :deep(a) {
-  color: var(--accent-500);
+  color: var(--color-action-bright);
   text-decoration: underline;
 }
 
@@ -495,6 +495,6 @@ function formatDate(dateStr: string | null): string {
 }
 
 :deep(.dark) .release-body :deep(a) {
-  color: var(--accent-400);
+  color: var(--color-action);
 }
 </style>

@@ -29,8 +29,8 @@
             <span class="text-status-warning">{{ $t('plugin.status_installing') }}</span>
           </div>
           <div v-else-if="status === 'loading'" class="mt-2 flex items-center gap-1.5 text-xs">
-            <IconSpinner class="animate-spin h-3.5 w-3.5 text-[var(--accent-500)]" />
-            <span class="text-action">{{ $t('plugin.status_loading') }}</span>
+            <IconSpinner class="animate-spin h-3.5 w-3.5 text-status-info" />
+            <span class="text-status-info">{{ $t('plugin.status_loading') }}</span>
           </div>
           <div v-else-if="status === 'pending'" class="mt-2 flex items-center gap-1.5 text-xs">
             <span class="inline-block h-2 w-2 rounded-full bg-gray-400"></span>

@@ -30,7 +30,7 @@
         <ul class="mt-2 max-h-64 space-y-2 overflow-y-auto">
           <li v-for="task in pluginTasks" :key="task.task_id" class="rounded-md bg-white p-3 text-sm dark:bg-gray-900">
             <div class="flex items-center gap-2">
-              <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-action" />
+              <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-status-info" />
               <span class="min-w-0 flex-1 break-words text-theme-strong">{{ $t('plugin.task_operation_' + task.operation) }} · {{ pluginTaskName(task) }}</span>
               <span class="shrink-0 text-theme-subtle">{{ taskStageLabel(task.stage) }}</span>
               <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-action hover:underline" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
@@ -401,7 +401,7 @@
                   <button
                     type="button"
                     class="px-2.5 py-1 text-xs border-t border-b transition-colors"
-                    :class="resource.mode === 'allow' ? 'bg-action-highlight text-[var(--accent-700)] dark:text-[var(--accent-300)] border-[var(--accent-300)] dark:border-[var(--accent-700)]' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
+                    :class="resource.mode === 'allow' ? 'bg-status-info-soft text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
                     @click="onScopeModeChange(resource, 'allow')"
                   >{{ $t('plugin.scope_mode_allow') }}</button>
                   <button
@@ -723,7 +723,7 @@
             <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-action hover:text-[var(--accent-700)] dark:hover:text-action hover:underline">{{ storeInstallRepo }}</a></dd></div>
           </dl>
           <div v-if="storeInstallTask" class="rounded-md border border-divider p-3 text-sm">
-            <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-action" /><span>{{ storeInstallStageLabel }}</span></div>
+            <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-status-info" /><span>{{ storeInstallStageLabel }}</span></div>
             <p v-if="storeInstallTask.error" class="mt-2 break-words text-status-danger">{{ storeInstallTask.error }}</p>
           </div>
       </div>
