@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(source, {
 })
 
 function setup(date) {
-  const app = reactive({ christmasDecorations: true, winterSnow: true })
+  const app = reactive({ christmasDecorations: true, winterSnow: true, newYearDecorations: true, springFestivalDecorations: true })
   let unmount, refresh, timeout
   const document = {
     hidden: false,
@@ -32,9 +32,9 @@ function setup(date) {
       ? { computed, ref, onMounted: fn => fn(), onUnmounted: fn => { unmount = fn } }
       : { useAppStore: () => app },
   })
-  const { christmas, snow } = exports.useSeasonalTouches()
+  const { christmas, snow, newYear, springFestival } = exports.useSeasonalTouches()
   return {
-    app, document,
+    app, document, newYear, springFestival,
     state: () => [christmas.value, snow.value],
     tick(next) { date = next; timeout.fn() },
     visibility(hidden, next) { date = next; document.hidden = hidden; refresh() },
@@ -77,4 +77,42 @@ test('hidden tabs stop snow and refresh the date when visible again', () => {
   ui.visibility(false, new Date(2027, 0, 1))
   assert.deepEqual(ui.state(), [false, true])
   ui.dispose()
+})
+
+test('New Year decorations appear from Dec 31 through Jan 3', () => {
+  const ui = setup(new Date(2026, 11, 30))
+  assert.equal(ui.newYear.value, false)
+  for (const day of [31, 32, 34]) {
+    ui.tick(new Date(2026, 11, day))
+    assert.equal(ui.newYear.value, true)
+    assert.equal(ui.springFestival.value, false)
+  }
+  ui.app.newYearDecorations = false
+  assert.equal(ui.newYear.value, false)
+  assert.deepEqual(ui.state(), [false, true])
+  ui.app.newYearDecorations = true
+  ui.tick(new Date(2027, 0, 4))
+  assert.equal(ui.newYear.value, false)
+  ui.dispose()
+})
+
+test('Spring Festival follows lunar dates from eve through day fifteen', () => {
+  for (const [year, month, day] of [[2025, 0, 29], [2026, 1, 17], [2027, 1, 6], [2028, 0, 26]]) {
+    const ui = setup(new Date(year, month, day - 2))
+    assert.equal(ui.springFestival.value, false)
+    ui.app.winterSnow = false
+    for (let offset = -1; offset <= 14; offset++) {
+      ui.tick(new Date(year, month, day + offset))
+      assert.equal(ui.springFestival.value, true, year + '/' + offset)
+      assert.equal(ui.newYear.value, false)
+    }
+    ui.app.springFestivalDecorations = false
+    assert.equal(ui.springFestival.value, false)
+    ui.app.springFestivalDecorations = true
+    ui.visibility(true, new Date(year, month, day))
+    assert.equal(ui.springFestival.value, false)
+    ui.visibility(false, new Date(year, month, day + 15))
+    assert.equal(ui.springFestival.value, false)
+    ui.dispose()
+  }
 })

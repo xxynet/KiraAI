@@ -6,6 +6,7 @@
     <div class="login-light-spot login-light-spot-3"></div>
 
     <WinterSnow v-if="snow" />
+    <FestivalDecor v-if="newYear || springFestival" :new-year="newYear" />
 
     <!-- Theme Toggle Button -->
     <button
@@ -96,6 +97,7 @@ import { isAxiosError } from 'axios'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
+import FestivalDecor from '@/components/seasonal/FestivalDecor.vue'
 import SantaHat from '@/components/seasonal/SantaHat.vue'
 import WinterSnow from '@/components/seasonal/WinterSnow.vue'
 import { useAppStore } from '@/stores/app'
@@ -107,7 +109,7 @@ const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 const appStore = useAppStore()
-const { christmas, snow } = useSeasonalTouches()
+const { christmas, snow, newYear, springFestival } = useSeasonalTouches()
 
 const accessToken = ref('')
 const loading = ref(false)

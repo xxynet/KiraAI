@@ -44,6 +44,8 @@ export const useAppStore = defineStore('app', () => {
   const sidebarCollapsedIcons = ref(localStorage.getItem('sidebar_collapsed_icons') !== 'false')
 
   const christmasDecorations = ref(localStorage.getItem('christmas_decorations') !== 'false')
+  const newYearDecorations = ref(localStorage.getItem('new_year_decorations') !== 'false')
+  const springFestivalDecorations = ref(localStorage.getItem('spring_festival_decorations') !== 'false')
   const winterSnow = ref(localStorage.getItem('winter_snow') !== 'false')
 
   const isDark = ref(theme.value === 'dark')
@@ -118,7 +120,17 @@ export const useAppStore = defineStore('app', () => {
     sidebarCollapsedIcons.value = show
   }
 
-  function setSeasonalTouches(christmas: boolean, snow: boolean) {
+  function setSeasonalTouches(effects: {
+    christmas_decorations: boolean
+    winter_snow: boolean
+    new_year_decorations: boolean
+    spring_festival_decorations: boolean
+  }) {
+    const { christmas_decorations: christmas, winter_snow: snow } = effects
+    localStorage.setItem('new_year_decorations', String(effects.new_year_decorations))
+    localStorage.setItem('spring_festival_decorations', String(effects.spring_festival_decorations))
+    newYearDecorations.value = effects.new_year_decorations
+    springFestivalDecorations.value = effects.spring_festival_decorations
     localStorage.setItem('christmas_decorations', String(christmas))
     localStorage.setItem('winter_snow', String(snow))
     christmasDecorations.value = christmas
@@ -135,6 +147,8 @@ export const useAppStore = defineStore('app', () => {
     sidebarGroupStyle,
     sidebarCollapsedIcons,
     christmasDecorations,
+    newYearDecorations,
+    springFestivalDecorations,
     winterSnow,
     setSeasonalTouches,
     isDark,

@@ -645,9 +645,11 @@ const customCodeCollapsed = ref(true)
 const customWebUITitle = ref('')
 const sidebarGroupStyle = ref(appStore.sidebarGroupStyle)
 const sidebarCollapsedIcons = ref(appStore.sidebarCollapsedIcons)
-const seasonalEffects = ['christmas_decorations', 'winter_snow'] as const
+const seasonalEffects = ['christmas_decorations', 'new_year_decorations', 'spring_festival_decorations', 'winter_snow'] as const
 const seasonal = ref({
   christmas_decorations: appStore.christmasDecorations,
+  new_year_decorations: appStore.newYearDecorations,
+  spring_festival_decorations: appStore.springFestivalDecorations,
   winter_snow: appStore.winterSnow,
 })
 const sidebarLayout = ref<SidebarLayoutEntry[] | null>(normalizeSidebarLayout(sidebarStore.layout))
@@ -1036,7 +1038,7 @@ async function handleSave() {
     localStorage.setItem('custom_js', customJS.value)
     appStore.setSidebarGroupStyle(sidebarGroupStyle.value)
     appStore.setSidebarCollapsedIcons(sidebarCollapsedIcons.value)
-    appStore.setSeasonalTouches(seasonal.value.christmas_decorations, seasonal.value.winter_snow)
+    appStore.setSeasonalTouches(seasonal.value)
     sidebarStore.setLayout(sidebarLayout.value)
     sidebarStore.setHiddenItems(sidebarHiddenItems.value)
     applyWebUITitle(customWebUITitle.value)
