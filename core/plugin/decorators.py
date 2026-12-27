@@ -193,8 +193,12 @@ class OnEventDeco:
     def im_batch_received(self, priority: Priority | int = Priority.MEDIUM):
         """Receive a raw IM batch before preparation and the session turn lock.
 
-        Handlers for the same session may overlap. Call event.stop() to take
-        over the batch. Formatted message text may still be unavailable.
+        Handlers for different batches in the same session may overlap.
+        If a handler awaits, a later batch may acquire the session lock first.
+        Please ensure that batches enter the session lock in an appropriate order.
+
+        Call event.stop() to take over the batch. Formatted message text may
+        still be unavailable.
         """
 
         def decorator(func: Callable):
