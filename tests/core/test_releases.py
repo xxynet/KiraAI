@@ -433,3 +433,137 @@ def test_rollback_preserves_original_dangling_symlink(tmp_path: Path) -> None:
     assert link.is_symlink()
     assert os.readlink(link) == "nonexistent-target"
     assert not (root / JOURNAL_NAME).exists()
+
+
+def test_apply_skips_redundant_journal_writes_for_existing_items(tmp_path: Path, monkeypatch) -> None:
+    from core.utils import update_transaction
+
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "a.py").write_text("old a", encoding="utf-8")
+    (root / "b.py").write_text("old b", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    for name in ("a.py", "b.py", "new.py"):
+        (stage / name).write_text(f"new {name}", encoding="utf-8")
+
+    writes: list[tuple[str, list[str]]] = []
+    real_write = update_transaction._write_journal
+
+    def record_write(r: Path, jn: str, data: dict) -> None:
+        writes.append((data["phase"], [a["state"] for a in data["actions"]]))
+        real_write(r, jn, data)
+
+    monkeypatch.setattr(update_transaction, "_write_journal", record_write)
+    tx = UpdateTransaction(root, stage, ["a.py", "b.py", "new.py"])
+    tx.apply()
+    assert writes == [
+        ("applying", ["pending", "pending", "pending"]),
+        ("applying", ["applied", "applied", "installing"]),
+        ("applied", ["applied", "applied", "applied"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "interrupt",
+    [
+        "before_backup",
+        "after_backup",
+        "after_install",
+        "before_install_new",
+        "after_install_new",
+        "before_restore",
+        "after_restore",
+    ],
+)
+def test_recovery_handles_rename_interrupts_and_double_pass(tmp_path: Path, interrupt: str) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "orig.py").write_text("old", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    (stage / "orig.py").write_text("new", encoding="utf-8")
+    (stage / "added.py").write_text("added", encoding="utf-8")
+    tx = UpdateTransaction(root, stage, ["orig.py", "added.py"])
+
+    if interrupt == "after_backup":
+        (root / "orig.py").rename(tx.backup_dir / "orig.py")
+    elif interrupt == "after_install":
+        (root / "orig.py").rename(tx.backup_dir / "orig.py")
+        (stage / "orig.py").rename(root / "orig.py")
+    elif interrupt == "before_install_new":
+        (root / "orig.py").rename(tx.backup_dir / "orig.py")
+        (stage / "orig.py").rename(root / "orig.py")
+        tx.data["actions"][1]["state"] = "installing"
+        tx._save()
+    elif interrupt == "after_install_new":
+        (root / "orig.py").rename(tx.backup_dir / "orig.py")
+        (stage / "orig.py").rename(root / "orig.py")
+        tx.data["actions"][1]["state"] = "installing"
+        tx._save()
+        (stage / "added.py").rename(root / "added.py")
+    elif interrupt == "before_restore":
+        tx.apply()
+        (root / "orig.py").unlink()
+        tx.data["phase"] = "rolling_back"
+        tx._save()
+    elif interrupt == "after_restore":
+        tx.apply()
+        (root / "orig.py").unlink()
+        (tx.backup_dir / "orig.py").rename(root / "orig.py")
+
+    assert recover_interrupted_update(root) == []
+    assert recover_interrupted_update(root) == []
+    assert (root / "orig.py").read_text(encoding="utf-8") == "old"
+    assert not (root / "added.py").exists() and not (root / JOURNAL_NAME).exists()
+
+
+def test_recovery_preserves_files_on_ambiguous_states_and_handles_legacy(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "orig.py").write_text("old", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    tx = UpdateTransaction(root, stage, ["orig.py", "new.py"])
+    (root / "orig.py").unlink()
+    (tx.backup_dir / "new.py").write_text("unexpected backup", encoding="utf-8")
+    (root / "new.py").write_text("user file", encoding="utf-8")
+
+    errors = recover_interrupted_update(root)
+    assert len(errors) == 2 and (root / "new.py").read_text(encoding="utf-8") == "user file"
+    assert (root / JOURNAL_NAME).exists()
+
+    tx.data["actions"][0]["state"] = "unknown_state"
+    tx.data["actions"][1]["state"] = "original_moved"
+    (tx.backup_dir / "orig.py").write_text("old", encoding="utf-8")
+    (tx.backup_dir / "new.py").unlink()
+    tx._save()
+    assert len(recover_interrupted_update(root)) == 2
+    assert (root / "new.py").read_text(encoding="utf-8") == "user file"
+
+    tx.data["actions"][0]["state"] = "moving_original"
+    tx.data["actions"][1]["state"] = "pending"
+    tx._save()
+    assert recover_interrupted_update(root) == []
+    assert (root / "orig.py").read_text(encoding="utf-8") == "old"
+    assert (root / "new.py").read_text(encoding="utf-8") == "user file"
+
+
+def test_committed_cleanup_failure_retries_without_rolling_back(tmp_path: Path, monkeypatch) -> None:
+    from core.utils import update_transaction
+
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "app.py").write_text("before", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=root))
+    (stage / "app.py").write_text("after", encoding="utf-8")
+    tx = UpdateTransaction(root, stage, ["app.py"])
+    tx.apply()
+
+    monkeypatch.setattr(update_transaction, "_remove_path", lambda _p: (_ for _ in ()).throw(OSError("busy")))
+    with pytest.raises(OSError, match="busy"):
+        tx.commit()
+    assert tx.rollback() == ["Update cleanup failed: busy"]
+    assert (root / "app.py").read_text(encoding="utf-8") == "after"
+
+    monkeypatch.undo()
+    assert recover_interrupted_update(root) == []
+    assert (root / "app.py").read_text(encoding="utf-8") == "after"
+    assert not (root / JOURNAL_NAME).exists() and not tx.backup_dir.exists()
