@@ -6,22 +6,31 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useSeasonalAppearance } from '@/composables/useSeasonalTouches'
 
-const props = defineProps<{ midnight: number }>()
+const props = defineProps<{ mode: 'midnight' | 'greeting'; start: number }>()
+const emit = defineEmits<{ finished: [] }>()
 const { density } = useSeasonalAppearance()
 const canvas = ref<HTMLCanvasElement>()
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 let frame = 0
 
-// Burst time in seconds after midnight, horizontal and vertical position, radius scale.
-const show = [
+// Burst time relative to start, horizontal and vertical position, radius scale.
+const bursts = props.mode === 'greeting' ? [
+  [.65, .16 + Math.random() * .16, .23 + Math.random() * .16, .85],
+  [.98, .68 + Math.random() * .16, .2 + Math.random() * .18, .9],
+  [1.42, .42 + Math.random() * .16, .19 + Math.random() * .1, 1.08],
+] : [
   [0, .22, .29, 1], [.35, .79, .34, .88],
   [1.8, .87, .54, .65], [2.4, .13, .48, .72],
   [3.8, .68, .24, 1], [4.6, .29, .37, .92],
   [6, .15, .27, .78], [6.4, .84, .42, .86],
   [8.1, .26, .45, .78], [8.25, .74, .45, .78],
   [9.3, .14, .25, .82], [9.3, .86, .25, .82], [9.65, .5, .24, 1.1],
-].map(([time, x, y, size], index) => ({
+]
+const maxLife = 2.3
+const endTime = bursts[bursts.length - 1][0] + maxLife
+const show = bursts.map(([time, x, y, size], index) => ({
   time, x, y, size,
+  launchDuration: props.mode === 'greeting' ? .65 : 1,
   sparks: Array.from({ length: 120 }, (_, i) => {
     const angle = i * 2.39996 + index + Math.random() * .06
     const speed = (i % 3 ? .73 : .31) + Math.random() * .34
@@ -37,7 +46,11 @@ function render() {
   cancelAnimationFrame(frame)
   const el = canvas.value
   const ctx = el?.getContext('2d')
-  if (!el || !ctx) return
+  if (!el || !ctx || reduced.matches) {
+    if (el && ctx) ctx.clearRect(0, 0, el.width, el.height)
+    if (props.mode === 'greeting') emit('finished')
+    return
+  }
   const width = el.clientWidth
   const height = el.clientHeight
   const ratio = Math.min(window.devicePixelRatio, 2)
@@ -50,18 +63,22 @@ function render() {
     ctx.lineCap = 'round'
   }
   ctx.clearRect(0, 0, width, height)
-  if (reduced.matches) return
-  const elapsed = (Date.now() - props.midnight) / 1000
+  const elapsed = (Date.now() - props.start) / 1000
+  if (props.mode === 'greeting' && elapsed >= endTime) {
+    emit('finished')
+    return
+  }
   for (const burst of show) {
     const age = elapsed - burst.time
-    if (age < -1 || age >= 2.3) continue
+    if (age < -burst.launchDuration || age >= maxLife) continue
     const x = width * burst.x
     const y = height * burst.y
     const radius = Math.min(width * .21, height * .2, 230) * burst.size
     if (age < 0) {
       const travel = height - y
-      const head = y + travel * age ** 2
-      const tail = y + travel * (age - .15) ** 2
+      const phase = age / burst.launchDuration
+      const head = y + travel * phase ** 2
+      const tail = y + travel * (phase - .15) ** 2
       const trail = ctx.createLinearGradient(0, head, 0, tail)
       trail.addColorStop(0, '#ffdc70')
       trail.addColorStop(1, '#ff962000')

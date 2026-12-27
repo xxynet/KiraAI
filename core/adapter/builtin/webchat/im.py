@@ -15,7 +15,12 @@ class WebChatIMCapability(IMCapability):
     _SUPPORTED_ELEMENTS = ["text", "img", "record", "video", "file", "sticker", "reply"]
 
     def receive_message(
-        self, message_id: str, chain: MessageChain, profile: dict
+        self,
+        message_id: str,
+        chain: MessageChain,
+        profile: dict,
+        *,
+        effect: str | None = None,
     ) -> None:
         """Publish a regular direct-message event; plugins own its reply strategy."""
         timestamp = int(time.time())
@@ -31,6 +36,7 @@ class WebChatIMCapability(IMCapability):
                     bot=self.bot,
                     sender=User("admin", profile["nickname"]),
                     chain=chain,
+                    extra={"webchat_effect": effect} if effect else None,
                     is_mentioned=True,
                 ),
             )

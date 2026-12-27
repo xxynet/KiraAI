@@ -10,7 +10,7 @@
     {{ $t('seasonal.countdown') }}
     <strong class="min-w-[2ch] text-center text-xl tabular-nums text-amber-200">{{ countdown }}</strong>
   </div>
-  <MidnightFireworks v-if="fireworks" :midnight="fireworks" />
+  <Fireworks v-if="fireworks" mode="midnight" :start="fireworks" />
   <NotificationContainer />
 </template>
 
@@ -18,7 +18,7 @@
 import { watchEffect } from 'vue'
 import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import { useAppStore } from '@/stores/app'
-import MidnightFireworks from '@/components/seasonal/MidnightFireworks.vue'
+import Fireworks from '@/components/seasonal/Fireworks.vue'
 import NotificationContainer from '@/components/common/NotificationContainer.vue'
 
 // Initialize theme on app load
