@@ -77,13 +77,42 @@
         </form>
 
         <div v-else-if="configuration" class="min-h-0 space-y-6 overflow-y-auto">
-          <div class="rounded-xl border border-divider p-5 text-center">
-            <p class="mb-4 text-theme-body">{{ t(configuration.descriptionKey) }}</p>
-            <UiButton variant="secondary" @click="configurationModalVisible = true">
-              {{ t('onboarding.configure', { name: t(configuration.titleKey) }) }}
-            </UiButton>
+          <div v-if="configuration.chatOptions" class="space-y-4">
+            <fieldset>
+              <legend class="sr-only">{{ t(configuration.titleKey) }}</legend>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <label
+                  v-for="option in configuration.chatOptions"
+                  :key="option.value"
+                  class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors"
+                  :class="chatMethod === option.value
+                    ? 'border-[var(--accent-500)] bg-action-subtle'
+                    : 'border-control hover:border-[var(--accent-400)]'"
+                >
+                  <input
+                    v-model="chatMethod"
+                    type="radio"
+                    name="chat-method"
+                    :value="option.value"
+                    class="ui-radio mt-0.5"
+                  />
+                  <span>
+                    <span class="block text-sm font-medium text-theme-body">{{ t(option.titleKey) }}</span>
+                    <span class="mt-1 block text-xs text-theme-subtle">{{ t(option.descriptionKey) }}</span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
           </div>
-          <p class="text-center text-sm text-theme-subtle">{{ t('onboarding.configuration_hint') }}</p>
+          <div v-if="!configuration.chatOptions || chatMethod === 'adapter'" class="space-y-4 text-center">
+            <div :class="{ 'rounded-xl border border-divider p-5': configuration.descriptionKey }">
+              <p v-if="configuration.descriptionKey" class="mb-4 text-theme-body">{{ t(configuration.descriptionKey) }}</p>
+              <UiButton variant="secondary" @click="configurationModalVisible = true">
+                {{ t('onboarding.configure', { name: configurationTitle }) }}
+              </UiButton>
+            </div>
+            <p class="text-sm text-theme-subtle">{{ t('onboarding.configuration_hint') }}</p>
+          </div>
           <div class="flex justify-between gap-3">
             <UiButton variant="secondary" class="w-28 sm:w-32" :disabled="loading" @click="errorMessage = ''; step--">
               {{ t('onboarding.back') }}
@@ -108,7 +137,7 @@
       v-if="configuration"
       v-model="configurationModalVisible"
       content-class="max-w-6xl"
-      :title="t(configuration.titleKey)"
+      :title="configurationTitle"
       :close-label="t('onboarding.close_configuration')"
     >
       <div class="flex-1 overflow-y-auto p-6">
@@ -147,14 +176,23 @@ const errorMessage = ref('')
 const started = ref(false)
 const step = ref(0)
 const configurationModalVisible = ref(false)
+const chatOptions = [
+  { value: 'webchat', titleKey: 'onboarding.webchat', descriptionKey: 'onboarding.webchat_hint' },
+  { value: 'adapter', titleKey: 'adapter.add', descriptionKey: 'onboarding.adapter_hint' },
+] as const
+const chatMethod = ref<typeof chatOptions[number]['value']>('webchat')
 const configurationSteps = [
   { component: ProviderView, titleKey: 'onboarding.provider', descriptionKey: 'onboarding.provider_hint' },
   { component: ConfigView, titleKey: 'onboarding.default_models', descriptionKey: 'onboarding.default_models_hint', initialTab: 'models' },
-  { component: AdapterView, titleKey: 'onboarding.adapter', descriptionKey: 'onboarding.adapter_hint' },
+  { component: AdapterView, titleKey: 'onboarding.chat_method', modalTitleKey: 'onboarding.adapter', chatOptions },
   { component: PersonaView, titleKey: 'onboarding.persona', descriptionKey: 'onboarding.persona_hint' },
 ]
 const stepLabels = ['onboarding.basic_settings', ...configurationSteps.map(item => item.titleKey)]
 const configuration = computed(() => configurationSteps[step.value - 1])
+const configurationTitle = computed(() => {
+  const current = configuration.value
+  return current ? t(current.modalTitleKey ?? current.titleKey) : ''
+})
 
 function setSetupStarted(value: boolean) {
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -174,7 +212,7 @@ async function handleSubmit() {
   try {
     await completeOnboarding({ lang: language.value, timezone: timezone.value || null })
     markOnboardingCompleted()
-    await router.push('/overview')
+    await router.push(chatMethod.value === 'webchat' ? '/webchat' : '/overview')
   } catch (error: unknown) {
     const detail = axios.isAxiosError(error) ? error.response?.data?.detail : null
     errorMessage.value = typeof detail === 'string' && detail.trim() ? detail : t('onboarding.save_error')
