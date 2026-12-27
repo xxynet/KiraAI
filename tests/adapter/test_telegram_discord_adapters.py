@@ -391,9 +391,39 @@ async def test_telegram_reply_and_text_mention_detection(adapter_factory):
     event = adapter.ctx.event_queue.get_nowait()
     assert event.message.is_mentioned
     assert event.message.chain[0].message_id == "10"
+    assert event.message.chain[0].message_content == f"[{reply.date.astimezone():%Y-%m-%d %H:%M:%S}] KiraAI: previous"
     entity = MessageEntity(type="text_mention", offset=0, length=6, user=bot_user)
     await adapter.im._on_message(tg_update(True, text="KiraAI hello", entities=[entity]), None)
     assert adapter.ctx.event_queue.get_nowait().message.is_mentioned
+
+
+@pytest.mark.asyncio
+async def test_telegram_partial_quote_preserves_only_selection_and_author(
+    adapter_factory,
+):
+    from telegram import TextQuote
+
+    adapter = adapter_factory("Telegram")
+    original = tg_update(text="before selected after").message
+    message = tg_update(
+        text="reply", reply_to_message=original, quote=TextQuote("selected", position=7)
+    ).message
+    chain = await adapter.im._process_incoming_message(message)
+    assert (
+        await chain[0].to_text(None)
+        == f"[Reply ID: 42 content: [{original.date.astimezone():%Y-%m-%d %H:%M:%S}] Tester: selected]"
+    )
+
+
+@pytest.mark.asyncio
+async def test_telegram_reply_uses_channel_and_caption(adapter_factory):
+    adapter = adapter_factory("Telegram")
+    original = tg_update(
+        caption="photo", sender_chat=Chat(-12, "channel", title="News")
+    ).message
+    message = tg_update(text="reply", reply_to_message=original).message
+    chain = await adapter.im._process_incoming_message(message)
+    assert chain[0].message_content == f"[{original.date.astimezone():%Y-%m-%d %H:%M:%S}] News: photo"
 
 
 @pytest.mark.asyncio
@@ -479,12 +509,25 @@ async def test_discord_group_mentions_and_reply_detection(adapter_factory, menti
     elif mention == "everyone":
         fields["mention_everyone"] = True
     else:
-        fields["reference"] = NS(resolved=Mock(spec=discord.Message, id=10, author=adapter.bot.user, content="previous"))
+        original_date = datetime(2025, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        fields["reference"] = NS(
+            resolved=dc_message(
+                adapter,
+                id=10,
+                author=adapter.bot.user,
+                content="previous",
+                created_at=original_date,
+            )
+        )
     await adapter.im._handle_message(dc_message(adapter, True, **fields))
     event = adapter.ctx.event_queue.get_nowait()
     assert event.message.is_mentioned
     if mention == "reply":
         assert event.message.chain[0].message_id == "10"
+        assert (
+            event.message.chain[0].message_content
+            == f"[{original_date.astimezone():%Y-%m-%d %H:%M:%S}] KiraAI: previous"
+        )
 
 
 @pytest.mark.asyncio

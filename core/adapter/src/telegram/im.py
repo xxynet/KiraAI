@@ -246,9 +246,28 @@ class TelegramIMCapability(IMCapability["TelegramAdapter"]):
         elements: list = []
 
         # Reply
-        if tg_message.reply_to_message:
-            replied_text = tg_message.reply_to_message.text or ""
-            elements.append(Reply(str(tg_message.reply_to_message.id), replied_text))
+        original = tg_message.reply_to_message
+        if original:
+            quote = tg_message.quote
+            content = (
+                (quote.text if quote else None)
+                or original.text
+                or original.caption
+                or ""
+            )
+            sender = original.sender_chat or original.from_user
+            name = None
+            if sender:
+                name = (
+                    original.sender_chat.title
+                    if original.sender_chat
+                    else sender.full_name
+                )
+                name = name or sender.username or str(sender.id)
+            prefix = f"[{original.date.astimezone():%Y-%m-%d %H:%M:%S}] "
+            if name:
+                prefix += f"{name}: "
+            elements.append(Reply(str(original.id), prefix + content))
 
         # Text + inline mentions
         # Media messages (photo/video/document) put their text in caption/caption_entities,

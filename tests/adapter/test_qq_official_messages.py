@@ -133,7 +133,9 @@ async def test_only_quoting_self_wakes_not_historical_at():
         await adapter.im._handle_group_message(body, force_mention=False)
         event = adapter.ctx.event_queue.get_nowait()
         assert event.is_mentioned == (author_id == "self")
-        assert isinstance(event.message.chain.message_list[0].chain.message_list[0], At)
+        quoted = event.message.chain[0].chain
+        assert quoted[0].text == f"{author_id}: "
+        assert isinstance(quoted[1], At) and quoted[1].pid == "self"
 
 
 @pytest.mark.asyncio
@@ -195,6 +197,26 @@ def test_voice_asr_audio_and_existing_attachment_types(attachment, expected):
         assert element.text == "[Voice: words]"
     if attachment.get("voice_wav_url"):
         assert element.file == attachment["voice_wav_url"] and element.mime == "audio/wav"
+
+
+@pytest.mark.asyncio
+async def test_quote_formats_original_author_and_time():
+    from datetime import datetime
+
+    im = make_adapter().im
+    timestamp = "2025-01-02T03:04:05+08:00"
+    quoted = {
+        "content": "old",
+        "timestamp": timestamp,
+        "author": {"username": "Alice", "id": "123"},
+    }
+    body = {"message_type": 103, "msg_elements": [quoted]}
+    reply = im._message_chain(body, True, "group")[0]
+    local = datetime.fromisoformat(timestamp).astimezone()
+    assert await reply.chain.to_text(None) == f"[{local:%Y-%m-%d %H:%M:%S}] Alice: old"
+    quoted.update(timestamp="invalid", author={"member_openid": "456"})
+    reply = im._message_chain(body, True, "group")[0]
+    assert await reply.chain.to_text(None) == "456: old"
 
 
 def test_cards_faces_and_quoted_rich_content():
