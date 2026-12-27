@@ -11,33 +11,50 @@
 
     <div class="relative z-10 w-full max-w-3xl">
       <div class="max-h-[calc(100vh-2rem)] flex flex-col bg-white/70 backdrop-blur-xl rounded-2xl shadow-xl border border-white/30 p-5 sm:p-8 dark:bg-gray-800/70 dark:border-gray-700/30">
-        <div class="text-center mb-6">
-          <div class="inline-flex items-center justify-center w-16 h-16 bg-transparent border border-control rounded-2xl mb-4">
-            <IconLightning class="w-8 h-8 text-theme-high" />
+        <header class="flex items-center" :class="started ? 'mb-5 gap-3' : 'flex-col gap-5 py-8'">
+          <div
+            class="flex shrink-0 items-center justify-center bg-transparent border border-control"
+            :class="started ? 'h-10 w-10 rounded-xl' : 'h-16 w-16 rounded-2xl'"
+          >
+            <IconLightning class="text-theme-high" :class="started ? 'h-5 w-5' : 'h-8 w-8'" />
           </div>
-          <h1 class="text-3xl font-bold text-theme-high mb-2">{{ t('onboarding.title') }}</h1>
-        </div>
+          <div class="min-w-0" :class="started ? 'text-left' : 'text-center'">
+            <h1 class="font-bold text-theme-high" :class="started ? 'text-lg leading-tight sm:text-xl sm:leading-tight' : 'text-3xl'">
+              {{ t('onboarding.title') }}
+            </h1>
+            <p class="text-theme-supporting" :class="started ? 'mt-0.5 text-xs' : 'mt-2 text-base'">
+              {{ t('onboarding.subtitle') }}
+            </p>
+          </div>
+          <span v-if="started" class="ml-auto shrink-0 rounded-full bg-status-info-soft px-3 py-1 text-xs font-semibold tabular-nums text-status-info" aria-live="polite">
+            {{ step + 1 }} / {{ stepLabels.length }}
+          </span>
+          <UiButton v-else class="mt-2 w-28 sm:w-32" @click="started = true">{{ t('onboarding.start') }}</UiButton>
+        </header>
 
-        <ol class="mb-6 flex" :aria-label="t('onboarding.progress')">
+        <ol v-if="started" class="mb-6 flex gap-2 sm:gap-3" :aria-label="t('onboarding.progress')">
           <li
             v-for="(label, index) in stepLabels"
             :key="label"
-            class="relative flex min-w-0 flex-1 flex-col items-center gap-2 text-center text-xs sm:text-sm"
+            class="min-w-0 flex-1 text-xs sm:text-sm"
             :class="step === index ? 'font-semibold text-theme-high' : 'text-theme-supporting'"
             :aria-current="step === index ? 'step' : undefined"
           >
-            <span v-if="index" aria-hidden="true" class="absolute top-4 right-[calc(50%+1.25rem)] w-[calc(100%-2.5rem)] border-t border-control" />
-            <span
-              class="flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold"
-              :class="step === index
-                ? 'bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]'
-                : 'border border-control'"
-            >{{ index + 1 }}</span>
-            <span class="max-w-full break-words">{{ t(label) }}</span>
+            <span aria-hidden="true" class="mb-2 block h-1 rounded-full bg-[var(--color-button-primary-bg)]"
+              :class="index === step ? 'opacity-100' : index < step ? 'opacity-50' : 'opacity-15'" />
+            <span class="flex flex-col items-center gap-1.5 text-center sm:flex-row sm:text-left">
+              <span
+                class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+                :class="step === index
+                  ? 'bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)]'
+                  : 'bg-status-info-soft'"
+              >{{ index + 1 }}</span>
+              <span class="min-w-0 max-w-full break-words">{{ t(label) }}</span>
+            </span>
           </li>
         </ol>
 
-        <form v-if="step === 0" class="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-1" @submit.prevent="step++">
+        <form v-if="started && step === 0" class="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-1" @submit.prevent="step++">
           <p class="text-sm text-theme-supporting">{{ t('onboarding.description') }}</p>
           <div class="grid gap-5 sm:grid-cols-2">
             <div>
@@ -79,7 +96,6 @@
         <div v-if="errorMessage" class="mt-4 p-4 bg-red-50 border border-red-200 rounded-xl dark:bg-red-900/20 dark:border-red-800/30">
           <div class="flex items-center"><IconInfo class="w-5 h-5 text-status-danger mr-2" /><span class="text-sm text-red-700 dark:text-red-300">{{ errorMessage }}</span></div>
         </div>
-        <div class="mt-8 text-center"><p class="text-xs text-theme-subtle">KiraAI WebUI</p></div>
       </div>
     </div>
 
@@ -123,6 +139,7 @@ const languageOptions = [{ value: 'zh', label: t('onboarding.chinese') }, { valu
 const timezone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone || '')
 const loading = ref(false)
 const errorMessage = ref('')
+const started = ref(false)
 const step = ref(0)
 const configurationModalVisible = ref(false)
 const configurationSteps = [

@@ -1682,6 +1682,8 @@ export default {
     persona_hint: '创建 KiraAI 使用的角色和行为设定。',
     close_configuration: '关闭配置页面',
     title: '欢迎使用 KiraAI',
+    subtitle: '只需几步，打造你的专属 AI 伙伴。',
+    start: '开始设置',
     description: '继续前，请设置后端使用的语言以及可选的时区。',
     system_language: '系统语言',
     system_language_hint: '用于默认提示词及其他后端行为。',

@@ -1682,6 +1682,8 @@ export default {
     persona_hint: 'Create the character and behavior KiraAI will use.',
     close_configuration: 'Close configuration page',
     title: 'Welcome to KiraAI',
+    subtitle: 'Create your own AI companion in a few steps.',
+    start: 'Start setup',
     description: 'Set the language used by the backend and your optional timezone before continuing.',
     system_language: 'System Language',
     system_language_hint: 'Used for default prompts and other backend behavior.',
