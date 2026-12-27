@@ -32,6 +32,7 @@ function setup(code = compiled, props = { message, disabled: false }, api = {}) 
       removeEventListener: name => documentListeners.delete(name),
     },
     window: { innerWidth: 300, innerHeight: 200,
+      matchMedia: () => ({ matches: false }),
       addEventListener: (name, fn) => windowListeners.set(name, fn),
       removeEventListener: name => windowListeners.delete(name),
     },
@@ -157,7 +158,11 @@ test('failed sends retain quote and reuse request ID; success clears only the su
   const calls = []
   let fail = true
   const api = {
-    sendWebChatMessage: async (...args) => { calls.push(args); if (fail) throw new Error('Network error') },
+    sendWebChatMessage: async (...args) => {
+      calls.push(args)
+      if (fail) throw new Error('Network error')
+      return { data: { status: 'sent' } }
+    },
     getWebChat: async () => ({ data: { profile: null, config: {} } }),
   }
   const { state } = setup(viewCompiled, {}, api)
@@ -175,6 +180,51 @@ test('failed sends retain quote and reuse request ID; success clears only the su
   assert.equal(state.draft.value, '')
 })
 
+
+test('main chat only celebrates confirmed greetings with a five second cooldown', async () => {
+  const calls = []
+  let now = 10000
+  const props = { showCelebration: true }
+  const { state, context, deactivate, activate, events } = setup(viewCompiled, props, {
+    sendWebChatMessage: async (...args) => {
+      calls.push(args)
+      if (calls.length === 1) throw new Error('Offline')
+      return { data: { status: 'sent' } }
+    },
+    getWebChat: async () => ({ data: { profile: { nickname: 'Alice' } } }),
+    getWebChatMessages: async () => ({ data: { messages: [] } }),
+  })
+  context.Date = { now: () => now }
+  state.profile.value = { nickname: 'Alice' }
+  async function send(text = '新年快乐！') {
+    state.draft.value = text
+    await state.send()
+    return calls.at(-1)[4]
+  }
+  assert.equal(await send(), 'spring_fireworks')
+  assert.equal(events.length, 0)
+  assert.equal(await send(), 'spring_fireworks')
+  assert.equal(calls[0][0], calls[1][0])
+  assert.equal(calls[1][1], '新年快乐！')
+  assert.deepEqual(events, [['greeting', now]])
+  now += 4999
+  assert.equal(await send(), undefined)
+  now++
+  assert.equal(await send('恭喜发财'), undefined)
+  assert.equal(await send('祝你春节快乐🎆'), 'spring_fireworks')
+  now += 5000
+  assert.equal(await send('大家过年好'), 'spring_fireworks')
+  deactivate()
+  assert.deepEqual(events, [['greeting', 10000], ['greeting', 15000], ['greeting', 20000]])
+  now += 5000
+  assert.equal(await send(), undefined)
+  props.showCelebration = false
+  activate()
+  assert.equal(await send(), undefined)
+  props.showCelebration = true
+  context.window.matchMedia = () => ({ matches: true })
+  assert.equal(await send(), undefined)
+})
 
 test('long press consumes the synthetic click without opening the media underneath', () => {
   const { state, fire } = setup()

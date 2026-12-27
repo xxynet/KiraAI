@@ -30,12 +30,14 @@ export interface WebChatAttachment {
   file: File
   kind: 'image' | 'file'
 }
-export function sendWebChatMessage(request_id: string, text: string, attachments: WebChatAttachment[] = [], reply_to?: string) {
-  if (!attachments.length) return apiClient.post<WebChatRequest>('/webchat/messages', { request_id, text, reply_to })
+export type WebChatEffect = 'spring_fireworks'
+export function sendWebChatMessage(request_id: string, text: string, attachments: WebChatAttachment[] = [], reply_to?: string, effect?: WebChatEffect) {
+  if (!attachments.length) return apiClient.post<WebChatRequest>('/webchat/messages', { request_id, text, reply_to, effect })
   const form = new FormData()
   form.append('request_id', request_id)
   form.append('text', text)
   if (reply_to) form.append('reply_to', reply_to)
+  if (effect) form.append('effect', effect)
   attachments.forEach(({ file, kind }) => {
     form.append('files', file)
     form.append('kinds', kind)

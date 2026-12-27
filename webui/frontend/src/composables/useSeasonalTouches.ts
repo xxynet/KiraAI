@@ -93,5 +93,5 @@ export function useSeasonalTouches({ trackMidnight = false } = {}) {
   const holidayAccent = computed(() =>
     app.seasonal.seasonal_theme && (inNewYear.value || inSpringFestival.value) ? 'red' : null
   )
-  return { christmas, snow, composerSnow, newYear, springFestival, countdown, fireworks, holidayAccent }
+  return { christmas, snow, composerSnow, newYear, springFestival, showCelebration, countdown, fireworks, holidayAccent }
 }

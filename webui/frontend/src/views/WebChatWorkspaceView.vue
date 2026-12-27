@@ -1,5 +1,8 @@
 <template>
   <section class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <Teleport to="body">
+      <Fireworks v-if="greetingStart" mode="greeting" :start="greetingStart" @finished="greetingStart = null" />
+    </Teleport>
     <div class="flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2 lg:hidden">
       <button type="button" class="flex items-center gap-2 rounded-lg border border-control px-3 py-2 text-sm text-theme-body" :aria-expanded="listOpen" aria-controls="chat-conversations" @click="listOpen = !listOpen">
         <Menu class="h-4 w-4" aria-hidden="true" />{{ t('agent_chat.conversations') }}
@@ -39,7 +42,9 @@
       </aside>
       <div class="min-w-0 flex-1 flex-col" :class="listOpen ? 'hidden lg:flex' : 'flex'">
         <AgentChatPanel v-if="store.active" :key="store.active.id" :presets="presets" :loading-presets="loadingPresets" :preset-error="presetError" @retry-presets="loadPresets" @delete="deleteModal?.open()" />
-        <KeepAlive><WebChatView v-if="!store.active" /></KeepAlive>
+        <KeepAlive>
+          <WebChatView v-if="!store.active" :show-celebration="showCelebration" @greeting="greetingStart = $event" />
+        </KeepAlive>
       </div>
     </div>
     <Modal v-model="creating" :title="t('agent_chat.new')" content-class="max-w-lg">
@@ -66,6 +71,8 @@ import { getAgentPresets, type AgentChatPreset } from '@/api/agentChat'
 import { isAgentConversationRunning, useAgentChatStore } from '@/stores/agentChat'
 import AgentChatPanel from '@/components/agentchat/AgentChatPanel.vue'
 import WebChatView from './WebChatView.vue'
+import Fireworks from '@/components/seasonal/Fireworks.vue'
+import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import UiSearchInput from '@/components/ui/UiSearchInput.vue'
@@ -76,6 +83,11 @@ import ConversationAvatar from '@/components/webchat/ConversationAvatar.vue'
 
 const { t } = useI18n()
 const store = useAgentChatStore()
+const { showCelebration } = useSeasonalTouches()
+const greetingStart = ref<number | null>(null)
+watch(showCelebration, enabled => {
+  if (!enabled) greetingStart.value = null
+})
 const listOpen = ref(false)
 const creating = ref(false)
 const title = ref('')
