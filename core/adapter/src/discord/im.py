@@ -309,7 +309,11 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
             ref = message.reference
             ref_msg = ref.resolved
             if isinstance(ref_msg, discord.Message):
-                replied_text = ref_msg.content or ""
+                sender = ref_msg.author.display_name or str(ref_msg.author.id)
+                date = ref_msg.created_at.astimezone()
+                replied_text = (
+                    f"[{date:%Y-%m-%d %H:%M:%S}] {sender}: {ref_msg.content or ''}"
+                )
                 elements.append(Reply(str(ref_msg.id), replied_text))
             elif ref.message_id:
                 elements.append(Reply(str(ref.message_id)))
