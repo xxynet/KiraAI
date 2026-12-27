@@ -318,7 +318,7 @@
               type="radio"
               name="sidebar-group-style"
               :value="option.value"
-              class="w-4 h-4 mt-0.5 shrink-0 accent-[var(--accent-600)]"
+              class="ui-radio mt-0.5"
             />
             <span>
               <span class="block text-sm font-medium text-theme-body">{{ option.label }}</span>
