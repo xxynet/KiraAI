@@ -51,7 +51,7 @@ def _build_temp_file_path(name: str | None, mime: str | None) -> str:
     base_name = os.path.basename(name) if name else uuid.uuid4().hex[:8]
     root, ext = os.path.splitext(base_name)
     if mime and not ext:
-        guessed = mimetypes.guess_extension(mime)
+        guessed = mimetypes.guess_extension(mime, strict=False)
         if guessed:
             base_name = base_name + guessed
             root, ext = os.path.splitext(base_name)
@@ -359,6 +359,10 @@ class BaseMediaElement(BaseMessageElement, ABC):
             guessed_name = self.guess_name()
             if guessed_name:
                 self.name = guessed_name
+        # Let to_base64 infer the MIME type before choosing the file extension.
+        b64 = None
+        if self.file_type in ("base64", "data_url"):
+            b64 = await self.to_base64()
         file_path = _build_temp_file_path(self.name, self.mime)
         self._temp_path = file_path
         os.makedirs(os.path.dirname(file_path), exist_ok=True)
@@ -367,8 +371,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
         # the same path while this download is still awaiting the network.
         with contextlib.suppress(FileExistsError):
             os.close(os.open(file_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-        if self.file_type in ("base64", "data_url"):
-            b64 = await self.to_base64()
+        if b64 is not None:
             with open(file_path, "wb") as f:
                 f.write(base64.b64decode(b64))
             return file_path
@@ -431,7 +434,7 @@ class BaseMediaElement(BaseMessageElement, ABC):
             if self.mime and not os.path.splitext(file_path)[1]:
                 # Give the downloaded temp file a type-correct extension
                 # without clobbering a typed path another element may use.
-                ext = mimetypes.guess_extension(self.mime)
+                ext = mimetypes.guess_extension(self.mime, strict=False)
                 if ext:
                     moved = _move_no_clobber(file_path, file_path + ext)
                     if moved:

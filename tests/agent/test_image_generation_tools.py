@@ -39,6 +39,24 @@ def generated_image(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("format_name", ["PNG", "JPEG", "WEBP"])
+async def test_generated_base64_image_has_extension(monkeypatch, tmp_path, format_name):
+    monkeypatch.setattr(tools, "get_data_path", lambda: tmp_path)
+    monkeypatch.setattr("core.chat.message_elements.get_data_path", lambda: tmp_path)
+    buffer = BytesIO()
+    PILImage.new("RGB", (2, 2)).save(buffer, format=format_name)
+    image = Image(image=base64.b64encode(buffer.getvalue()).decode())
+
+    (path,) = await tools._materialize_images([image])
+
+    assert path.startswith("data/temp/")
+    assert PILImage.registered_extensions().get(Path(path).suffix) == format_name
+    saved = tmp_path / Path(path).relative_to("data")
+    assert saved.read_bytes() == buffer.getvalue()
+    assert Path(await image.to_path()) == saved
+
+
+@pytest.mark.anyio
 async def test_image_outside_data_directory_keeps_usable_absolute_path(
     monkeypatch, tmp_path
 ):
