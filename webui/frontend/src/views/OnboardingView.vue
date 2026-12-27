@@ -9,30 +9,30 @@
       <IconMoon v-else class="w-6 h-6 text-theme-body" />
     </button>
 
-    <div class="relative z-10 w-full max-w-3xl">
+    <div class="onboarding-panel relative z-10 w-full max-w-3xl">
       <div class="max-h-[calc(100vh-2rem)] flex flex-col bg-white/70 backdrop-blur-xl rounded-2xl shadow-xl border border-white/30 p-5 sm:p-8 dark:bg-gray-800/70 dark:border-gray-700/30">
         <header class="flex items-center" :class="started ? 'mb-5 gap-3' : 'flex-col gap-5 py-8'">
           <div
-            class="flex shrink-0 items-center justify-center bg-transparent border border-control"
+            class="onboarding-icon flex shrink-0 items-center justify-center bg-transparent border border-control"
             :class="started ? 'h-10 w-10 rounded-xl' : 'h-16 w-16 rounded-2xl'"
           >
             <IconLightning class="text-theme-high" :class="started ? 'h-5 w-5' : 'h-8 w-8'" />
           </div>
           <div class="min-w-0" :class="started ? 'text-left' : 'text-center'">
-            <h1 class="font-bold text-theme-high" :class="started ? 'text-lg leading-tight sm:text-xl sm:leading-tight' : 'text-3xl'">
+            <h1 class="onboarding-title w-fit font-bold text-theme-high" :class="started ? 'text-lg leading-tight sm:text-xl sm:leading-tight' : 'mx-auto text-3xl'">
               {{ t('onboarding.title') }}
             </h1>
-            <p class="text-theme-supporting" :class="started ? 'mt-0.5 text-xs' : 'mt-2 text-base'">
+            <p class="onboarding-subtitle w-fit text-theme-supporting" :class="started ? 'mt-0.5 text-xs' : 'mx-auto mt-2 text-base'">
               {{ t('onboarding.subtitle') }}
             </p>
           </div>
-          <span v-if="started" class="ml-auto shrink-0 rounded-full bg-status-info-soft px-3 py-1 text-xs font-semibold tabular-nums text-status-info" aria-live="polite">
+          <span v-if="started" class="onboarding-count ml-auto shrink-0 rounded-full bg-status-info-soft px-3 py-1 text-xs font-semibold tabular-nums text-status-info" aria-live="polite">
             {{ step + 1 }} / {{ stepLabels.length }}
           </span>
-          <UiButton v-else class="mt-2 w-28 sm:w-32" @click="started = true">{{ t('onboarding.start') }}</UiButton>
+          <UiButton v-else class="onboarding-start mt-2 w-28 sm:w-32" @click="setSetupStarted(true)">{{ t('onboarding.start') }}</UiButton>
         </header>
 
-        <ol v-if="started" class="mb-6 flex gap-2 sm:gap-3" :aria-label="t('onboarding.progress')">
+        <ol v-if="started" class="onboarding-progress mb-6 flex gap-2 sm:gap-3" :aria-label="t('onboarding.progress')">
           <li
             v-for="(label, index) in stepLabels"
             :key="label"
@@ -54,7 +54,7 @@
           </li>
         </ol>
 
-        <form v-if="started && step === 0" class="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-1" @submit.prevent="step++">
+        <form v-if="started && step === 0" class="onboarding-basics -mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-1" @submit.prevent="step++">
           <p class="text-sm text-theme-supporting">{{ t('onboarding.description') }}</p>
           <div class="grid gap-5 sm:grid-cols-2">
             <div>
@@ -68,7 +68,12 @@
               <p class="mt-2 text-xs text-theme-subtle">{{ t('onboarding.timezone_hint') }}</p>
             </div>
           </div>
-          <UiButton type="submit" class="mx-auto block w-28 sm:w-32">{{ t('onboarding.next') }}</UiButton>
+          <div class="flex justify-between gap-3">
+            <UiButton type="button" variant="secondary" class="w-28 sm:w-32" @click="setSetupStarted(false)">
+              {{ t('onboarding.back') }}
+            </UiButton>
+            <UiButton type="submit" class="w-28 sm:w-32">{{ t('onboarding.next') }}</UiButton>
+          </div>
         </form>
 
         <div v-else-if="configuration" class="min-h-0 space-y-6 overflow-y-auto">
@@ -115,7 +120,7 @@
 
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { markOnboardingCompleted } from '@/router'
 import { useI18n } from 'vue-i18n'
@@ -151,6 +156,17 @@ const configurationSteps = [
 const stepLabels = ['onboarding.basic_settings', ...configurationSteps.map(item => item.titleKey)]
 const configuration = computed(() => configurationSteps[step.value - 1])
 
+function setSetupStarted(value: boolean) {
+  if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    started.value = value
+    return
+  }
+  document.startViewTransition(async () => {
+    started.value = value
+    await nextTick()
+  })
+}
+
 async function handleSubmit() {
   if (loading.value) return
   loading.value = true
@@ -167,6 +183,42 @@ async function handleSubmit() {
 </script>
 
 <style>
+.onboarding-panel { view-transition-name: onboarding-panel; }
+.onboarding-icon { view-transition-name: onboarding-icon; }
+.onboarding-title { view-transition-name: onboarding-title; }
+.onboarding-subtitle { view-transition-name: onboarding-subtitle; }
+.onboarding-start { view-transition-name: onboarding-start; }
+.onboarding-count { view-transition-name: onboarding-count; }
+.onboarding-progress { view-transition-name: onboarding-progress; }
+.onboarding-basics { view-transition-name: onboarding-basics; }
+
+::view-transition-group(onboarding-panel),
+::view-transition-group(onboarding-icon),
+::view-transition-group(onboarding-title),
+::view-transition-group(onboarding-subtitle) {
+  animation-duration: 460ms;
+  animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+}
+
+::view-transition-old(onboarding-count),
+::view-transition-old(onboarding-progress),
+::view-transition-old(onboarding-basics),
+::view-transition-old(onboarding-start) {
+  animation: onboarding-fade 130ms ease-in reverse both;
+}
+
+::view-transition-new(onboarding-start),
+::view-transition-new(onboarding-count),
+::view-transition-new(onboarding-progress),
+::view-transition-new(onboarding-basics) {
+  animation: onboarding-fade 260ms ease-out 180ms both;
+}
+
+@keyframes onboarding-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .onboarding-light-spot { position: fixed; border-radius: 50%; filter: blur(80px); opacity: 0.6; animation: onboarding-float 8s ease-in-out infinite; pointer-events: none; }
 .onboarding-light-spot-1 { width: 300px; height: 300px; background: radial-gradient(circle, rgb(59 130 246 / .4) 0%, transparent 70%); top: 10%; left: 10%; }
 .onboarding-light-spot-2 { width: 250px; height: 250px; background: radial-gradient(circle, rgb(147 197 253 / .4) 0%, transparent 70%); top: 60%; right: 15%; animation-delay: 2s; }
