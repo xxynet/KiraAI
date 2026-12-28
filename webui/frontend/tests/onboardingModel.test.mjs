@@ -45,8 +45,10 @@ async function setup(overrides = {}) {
   })
   const state = exports.default.setup({}, { expose() {}, emit: event => events.push(event) })
   await state.initialize()
-  state.onCreated({ id: 'p', status: 'active', supported_model_types: ['llm'], model_config: {} })
-  assert.equal(state.providerId.value, 'p')
+  if (!overrides.getProviders) {
+    state.onCreated({ id: 'p', status: 'active', supported_model_types: ['llm'], model_config: {} })
+    assert.equal(state.providerId.value, 'p')
+  }
   return { state, calls, events }
 }
 
@@ -108,4 +110,44 @@ test('manual selection invalidates the test result and failed saves stay on this
   await state.saveDefault()
   assert.equal(state.error.value, 'write failed')
   assert.deepEqual(events, [])
+})
+
+test('unavailable defaults survive Next until a replacement model is chosen, even if requests fail', async () => {
+  for (const default_llm of ['offline:old', 'p:missing']) {
+    const { state, calls, events } = await setup({
+      getProviders: async () => ({ data: [
+        { id: 'offline', status: 'inactive', supported_model_types: ['llm'], model_config: {} },
+        { id: 'p', status: 'active', supported_model_types: ['llm'], model_config: { llm: { new: { model_name: 'other' } } } },
+      ] }),
+      getConfiguration: async () => ({ data: { configuration: { models: { default_llm } } } }),
+      fetchRemoteModels: async () => { throw new Error('offline') },
+      healthCheck: async () => ({ data: { success: false, error: 'timeout' } }),
+    })
+    await state.saveDefault()
+    assert.deepEqual(calls, [])
+    state.selectProvider('p')
+    await state.fetchModels()
+    assert.equal(state.error.value, 'offline')
+    assert.equal(state.modelName.value, '')
+    state.choice.value = 'other'
+    await state.testConnection()
+    assert.equal(state.error.value, 'timeout')
+    await state.saveDefault()
+    assert.deepEqual(calls, [['save', { default_llm: 'p:new' }]])
+    assert.deepEqual(events, ['next', 'next'])
+  }
+})
+
+test('a missing remote choice stays editable and can be saved after an empty refresh', async () => {
+  const results = [[{ id: 'first' }], []]
+  const { state, calls } = await setup({ fetchRemoteModels: async () => ({ data: { models: results.shift() } }) })
+  await state.fetchModels()
+  await state.fetchModels()
+  assert.equal(state.error.value, 'onboarding.no_remote')
+  assert.equal(state.choice.value, '')
+  assert.equal(state.manual.value, 'first')
+  state.manual.value = 'custom'
+  await state.saveDefault()
+  assert.deepEqual(calls[0], ['add', 'p', 'custom'])
+  assert.equal(calls[1][0], 'save')
 })

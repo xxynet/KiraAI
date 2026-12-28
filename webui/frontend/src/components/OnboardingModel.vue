@@ -99,6 +99,7 @@ const loginRequired = computed(() => {
   const key = schema.value?.login_ui?.required_field
   return !!key && !config.value[key]
 })
+const savedDefault = ref('')
 const providerId = ref('')
 const selected = computed(() => providers.value.find(p => p.id === providerId.value))
 const models = computed<Record<string, ConfiguredModel>>(() => selected.value?.model_config.llm ?? {})
@@ -116,7 +117,7 @@ function resetFeedback() {
   success.value = ''
   error.value = ''
 }
-watch([choice, manual], resetFeedback)
+watch([choice, manual], resetFeedback, { flush: 'sync' })
 
 async function run(label: string, task: () => Promise<void>) {
   if (locked.value) return
@@ -137,19 +138,22 @@ function initialize() {
     loadFailed.value = true
     const [list, current] = await Promise.all([getProviders(), getConfiguration()])
     allProviders.value = list.data
-    const [id, model] = (current.data.configuration.models?.default_llm || '').split(':')
-    const initial = providers.value.find(p => p.id === id) ?? providers.value[0]
-    if (initial) selectProvider(initial.id, initial.id === id ? model : '')
+    savedDefault.value = current.data.configuration.models?.default_llm || ''
+    const [id] = savedDefault.value.split(':')
+    const initial = id ? providers.value.find(p => p.id === id) : providers.value[0]
+    if (initial) selectProvider(initial.id)
     loadFailed.value = false
   })
 }
 onMounted(initialize)
 
-function selectProvider(id: string, modelId = '') {
+function selectProvider(id: string) {
   providerId.value = id
   remote.value = []
   manual.value = ''
-  choice.value = models.value[modelId]?.model_name ?? Object.values(models.value)[0]?.model_name ?? ''
+  const [savedProvider, savedModel] = savedDefault.value.split(':')
+  const current = id === savedProvider ? models.value[savedModel]?.model_name : undefined
+  choice.value = current ?? (savedDefault.value ? '' : Object.values(models.value)[0]?.model_name ?? '')
   resetFeedback()
 }
 
@@ -164,7 +168,6 @@ function cancelForm() {
   editingId.value = type.value = name.value = ''
   config.value = {}
   schema.value = undefined
-  if (!selected.value) selectProvider(providers.value[0]?.id ?? '')
 }
 
 function editProvider(provider: ProviderResponse) {
@@ -200,12 +203,18 @@ function fetchModels() {
   return run(t('provider.fetch_remote_loading'), async () => {
     const { data } = await fetchRemoteModels(providerId.value)
     remote.value = data.models
+    if (choice.value && !options.value.some(option => option.value === choice.value)) {
+      manual.value = choice.value
+      choice.value = ''
+    }
     if (!remote.value.length) throw new Error(t('onboarding.no_remote'))
-    if (!modelName.value) choice.value = remote.value[0].id
+    if (!savedDefault.value && !modelName.value) choice.value = remote.value[0].id
   })
 }
 
 async function ensureModel() {
+  const [savedProvider, savedModel] = savedDefault.value.split(':')
+  if (providerId.value === savedProvider && models.value[savedModel]?.model_name === modelName.value) return savedModel
   const existing = Object.entries(models.value).find(([, m]) => m.model_name === modelName.value)
   if (existing) return existing[0]
   const provider = selected.value!
@@ -231,12 +240,14 @@ function saveDefault() {
   if (!selected.value || !modelName.value) return emit('next')
   return run(t('onboarding.saving'), async () => {
     const id = await ensureModel()
+    const reference = providerId.value + ':' + id
+    if (savedDefault.value === reference) return emit('next')
     const { data } = await getConfiguration()
     const defaults = data.configuration.models
-    const reference = providerId.value + ':' + id
     if (defaults.default_llm !== reference) {
       await saveConfiguration({ models: { ...defaults, default_llm: reference } })
     }
+    savedDefault.value = reference
     emit('next')
   })
 }

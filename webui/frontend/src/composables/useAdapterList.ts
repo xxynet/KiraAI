@@ -35,7 +35,8 @@ export function useAdapterList(onUpdated: (adapter: AdapterResponse) => void | P
         config: adapter.config || {},
       })
       await onUpdated(data)
-      notify(t('adapter.status_updated'), 'success')
+      if (enabled && data.error) notify(data.error.message, 'error')
+      else notify(t('adapter.status_updated'), 'success')
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       notify(t('adapter.status_update_failed') + ': ' + detail, 'error')

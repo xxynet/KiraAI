@@ -21,6 +21,7 @@
         <p class="truncate font-medium text-theme-high" :title="adapter.name">{{ adapter.name }}</p>
         <p class="mt-0.5 truncate text-xs text-theme-subtle" :title="platformName(adapter)">{{ platformName(adapter) }}</p>
       </div>
+      <AdapterErrorDetails v-if="adapter.error" :error="adapter.error" />
       <ToggleSwitch
         :model-value="adapter.status === 'active'" :aria-label="adapter.name"
         :disabled="loading || updating.has(adapter.id)"
@@ -43,6 +44,7 @@ import { IconPlus, IconTerminal } from '@/components/icons'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import type { AdapterResponse } from '@/types'
 import UiButton from '@/components/ui/UiButton.vue'
+import AdapterErrorDetails from './AdapterErrorDetails.vue'
 import AdapterFormModal from './AdapterFormModal.vue'
 
 const { t } = useI18n()

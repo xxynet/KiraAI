@@ -221,3 +221,15 @@ test('onboarding loads adapters without polling and the shared form signals a su
   assert.equal(state.dialogVisible.value, false)
   assert.deepEqual(events, ['saved'])
 })
+
+test('onboarding keeps startup error details and reports a failure even when enabled', async () => {
+  const error = { message: 'Startup failed', traceback: 'stack' }
+  const adapter = { id: 'one', status: 'inactive' }
+  const { state, notifications } = setup(onboarding, {
+    updateAdapter: async () => ({ data: { ...adapter, status: 'active', error } }),
+  })
+  state.adapters.value = [adapter]
+  await state.toggleStatus(adapter, true)
+  assert.deepEqual(state.adapters.value[0].error, error)
+  assert.deepEqual(notifications, [[error.message, 'error']])
+})
