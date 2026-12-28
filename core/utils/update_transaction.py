@@ -43,8 +43,9 @@ def _write_journal(root: Path, journal_name: str, data: dict[str, Any]) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_name, journal)
-    finally:
+    except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 class UpdateTransaction:
@@ -128,8 +129,9 @@ class UpdateTransaction:
     def commit(self) -> None:
         """Finalize the transaction after all post-update checks succeed."""
         if self.data.get("phase") != "committed":
-            self.data["phase"] = "committed"
-            self._save()
+            committed = {**self.data, "phase": "committed"}
+            _write_journal(self.root, self.journal_name, committed)
+            self.data = committed
         _remove_path(self.backup_dir)
         (self.root / self.journal_name).unlink(missing_ok=True)
 
@@ -175,16 +177,20 @@ def _rollback_from_data(
     phase = data.get("phase")
     if phase == "committed":
         return _cleanup_committed(root, data, journal_name)
-    if phase not in _VALID_PHASES:
+    if not isinstance(phase, str) or phase not in _VALID_PHASES:
         return [f"Update recovery skipped an unknown transaction phase: {phase!r}."]
 
     backup_dir = root / str(data.get("backup_dir") or "")
     if not _is_direct_child(root, backup_dir, BACKUP_PREFIX):
         return ["Update recovery skipped because its backup path is unsafe."]
 
+    actions = data.get("actions")
+    if not isinstance(actions, list) or not all(isinstance(a, dict) for a in actions):
+        return ["Update recovery skipped invalid journal actions; preserving files."]
+
     errors: list[str] = []
     data["phase"] = "rolling_back"
-    for action in reversed(data.get("actions") or []):
+    for action in reversed(actions):
         state = action.get("state")
         if state == "rolled_back":
             continue
@@ -192,7 +198,7 @@ def _rollback_from_data(
         if not isinstance(name, str) or not name or Path(name).name != name:
             errors.append("Update recovery skipped an invalid item name.")
             continue
-        if state not in _KNOWN_STATES:
+        if not isinstance(state, str) or state not in _KNOWN_STATES:
             errors.append(
                 f"Update recovery found unknown state {state!r} for '{name}'; preserving files."
             )

@@ -567,3 +567,56 @@ def test_committed_cleanup_failure_retries_without_rolling_back(tmp_path: Path, 
     assert recover_interrupted_update(root) == []
     assert (root / "app.py").read_text(encoding="utf-8") == "after"
     assert not (root / JOURNAL_NAME).exists() and not tx.backup_dir.exists()
+
+
+def test_failed_commit_keeps_original_recoverable(tmp_path: Path, monkeypatch) -> None:
+    item = tmp_path / "app.py"
+    item.write_text("old", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=tmp_path))
+    (stage / item.name).write_text("new", encoding="utf-8")
+    tx = UpdateTransaction(tmp_path, stage, [item.name])
+    tx.apply()
+
+    def fail_replace(src, dst):
+        raise OSError("journal busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_replace)
+        for _ in range(2):
+            with pytest.raises(OSError, match="journal busy"):
+                tx.commit()
+            assert tx.data["phase"] == "applied"
+
+    assert tx.rollback() == []
+    assert item.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("phase", []),
+        ("phase", {}),
+        ("state", []),
+        ("state", {}),
+        ("actions", None),
+        ("actions", {}),
+        ("actions", [None]),
+    ],
+)
+def test_invalid_journal_types_preserve_files(tmp_path: Path, field, value) -> None:
+    item = tmp_path / "app.py"
+    item.write_text("old", encoding="utf-8")
+    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=tmp_path))
+    (stage / item.name).write_text("new", encoding="utf-8")
+    tx = UpdateTransaction(tmp_path, stage, [item.name])
+    tx.apply()
+    if field == "state":
+        tx.data["actions"][0]["state"] = value
+    else:
+        tx.data[field] = value
+    tx._save()
+
+    assert recover_interrupted_update(tmp_path)
+    assert (tmp_path / JOURNAL_NAME).exists()
+    assert item.read_text(encoding="utf-8") == "new"
+    assert (tx.backup_dir / item.name).read_text(encoding="utf-8") == "old"
