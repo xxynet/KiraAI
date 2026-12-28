@@ -108,15 +108,7 @@
             </fieldset>
             <OnboardingAdapter v-if="chatMethod === 'adapter'" />
           </div>
-          <div v-else class="space-y-4 text-center">
-            <div class="rounded-xl border border-divider p-5">
-              <p class="mb-4 text-theme-body">{{ t('onboarding.persona_hint') }}</p>
-              <UiButton variant="secondary" @click="personaModalVisible = true">
-                {{ t('onboarding.configure', { name: t('onboarding.persona') }) }}
-              </UiButton>
-            </div>
-            <p class="text-sm text-theme-subtle">{{ t('onboarding.configuration_hint') }}</p>
-          </div>
+          <OnboardingPersona v-else />
           <div class="flex justify-between gap-3">
             <UiButton variant="secondary" class="w-28 sm:w-32" :disabled="loading" @click="errorMessage = ''; step--">
               {{ t('onboarding.back') }}
@@ -136,18 +128,6 @@
         </div>
       </div>
     </div>
-
-    <Modal
-      v-if="step === 3"
-      v-model="personaModalVisible"
-      content-class="max-w-6xl"
-      :title="t('onboarding.persona')"
-      :close-label="t('onboarding.close_configuration')"
-    >
-      <div class="flex-1 overflow-y-auto p-6">
-        <PersonaView />
-      </div>
-    </Modal>
   </div>
 </template>
 
@@ -159,12 +139,11 @@ import { markOnboardingCompleted } from '@/router'
 import { useI18n } from 'vue-i18n'
 import { completeOnboarding } from '@/api/onboarding'
 import CustomSelect from '@/components/common/CustomSelect.vue'
-import Modal from '@/components/common/Modal.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import OnboardingModel from '@/components/OnboardingModel.vue'
 import OnboardingAdapter from '@/components/OnboardingAdapter.vue'
-import PersonaView from '@/views/PersonaView.vue'
+import OnboardingPersona from '@/components/OnboardingPersona.vue'
 import { IconInfo, IconLightning, IconMoon, IconSpinner, IconSun } from '@/components/icons'
 import { useAppStore } from '@/stores/app'
 
@@ -178,7 +157,6 @@ const loading = ref(false)
 const errorMessage = ref('')
 const started = ref(false)
 const step = ref(0)
-const personaModalVisible = ref(false)
 const chatOptions = [
   { value: 'webchat', titleKey: 'onboarding.webchat', descriptionKey: 'onboarding.webchat_hint' },
   { value: 'adapter', titleKey: 'adapter.add', descriptionKey: 'onboarding.adapter_hint' },

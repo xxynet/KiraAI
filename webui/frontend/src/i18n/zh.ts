@@ -1667,7 +1667,6 @@ export default {
   onboarding: {
     progress: '引导进度',
     basic_settings: '基础设置',
-    configure: '配置{name}',
     configuration_hint: '可以直接继续，稍后在管理后台完成这项设置。',
     next: '下一步',
     back: '上一步',
@@ -1687,7 +1686,6 @@ export default {
     adapter_hint: '连接 QQ、Telegram 等平台，在常用的聊天应用中与 KiraAI 互动。',
     persona: '人设',
     persona_hint: '创建 KiraAI 使用的角色和行为设定。',
-    close_configuration: '关闭配置页面',
     title: '欢迎使用 KiraAI',
     subtitle: '只需几步，打造你的专属 AI 伙伴。',
     start: '开始设置',

@@ -1667,7 +1667,6 @@ export default {
   onboarding: {
     progress: 'Onboarding progress',
     basic_settings: 'Basic settings',
-    configure: 'Configure {name}',
     configuration_hint: 'You can continue now and finish this step later in the dashboard.',
     next: 'Next',
     back: 'Previous',
@@ -1687,7 +1686,6 @@ export default {
     adapter_hint: 'Connect a platform like QQ or Telegram to chat with KiraAI in your preferred app.',
     persona: 'Persona',
     persona_hint: 'Create the character and behavior KiraAI will use.',
-    close_configuration: 'Close configuration page',
     title: 'Welcome to KiraAI',
     subtitle: 'Create your own AI companion in a few steps.',
     start: 'Start setup',
