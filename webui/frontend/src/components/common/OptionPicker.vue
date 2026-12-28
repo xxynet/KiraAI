@@ -11,7 +11,7 @@
         :disabled="disabled" aria-haspopup="dialog" :aria-expanded="open"
         :aria-label="multiple ? title : title + ' · ' + summary" :title="summary" @click="show"
       >
-        <IconSearch class="h-4 w-4 text-theme-subtle" />
+        <IconChevronDown class="custom-select-arrow" width="20" height="20" aria-hidden="true" />
       </button>
     </div>
     <Modal v-model="open" :title="title" content-class="max-w-xl">
@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconCheck, IconSearch } from '@/components/icons'
+import { IconCheck, IconChevronDown } from '@/components/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
