@@ -262,14 +262,24 @@ class ProvidersRoutes(Routes):
             )
             return []
 
-    async def get_provider_types(self, details: bool = False):
+    async def get_provider_types(
+        self, details: bool = False, model_type: ModelType | None = None
+    ):
         try:
             if not self.lifecycle.provider_manager:
                 logger.warning("Provider manager not available for get_provider_types")
                 return []
             provider_manager = self.lifecycle.provider_manager
+            types = provider_manager.get_provider_types()
+            if model_type is not None:
+                types = [
+                    name
+                    for name in types
+                    if model_type
+                    in getattr(provider_manager.get_provider_class(name), "models", {})
+                ]
             if not details:
-                return provider_manager.get_provider_types()
+                return types
             return [
                 {
                     "id": provider_type,
@@ -279,7 +289,7 @@ class ProvidersRoutes(Routes):
                     "icon": self._get_provider_type_icon(provider_type),
                     "icon_dark": self._get_provider_type_icon(provider_type, dark=True),
                 }
-                for provider_type in provider_manager.get_provider_types()
+                for provider_type in types
                 for manifest in [provider_manager.get_manifest(provider_type)]
             ]
         except Exception as e:

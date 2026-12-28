@@ -4,7 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
-const view = readFileSync(new URL('../src/views/ProviderView.vue', import.meta.url), 'utf8')
+const view = readFileSync(new URL('../src/components/ProviderCreateModal.vue', import.meta.url), 'utf8')
 const handlers = view.slice(view.indexOf('function openCreateDialog'), view.indexOf('async function handleCreate()'))
 const names = readFileSync(new URL('../src/utils/availableName.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(names + handlers, {
