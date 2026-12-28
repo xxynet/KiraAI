@@ -2,11 +2,11 @@ import apiClient from './client'
 import type { ProviderBase, ProviderResponse, ProviderModels, RemoteModelInfo, ProviderType, ModelCreateRequest, ModelUpdateRequest, ModelMetadata } from '@/types'
 import type { AxiosPromise } from 'axios'
 
-export function getProviderTypes(details: true): AxiosPromise<ProviderType[]>
+export function getProviderTypes(details: true, modelType?: string): AxiosPromise<ProviderType[]>
 export function getProviderTypes(details?: false): AxiosPromise<string[]>
-export function getProviderTypes(details = false) {
+export function getProviderTypes(details = false, modelType?: string) {
   return apiClient.get<string[] | ProviderType[]>('/provider-types', {
-    params: details ? { details: true } : undefined,
+    params: details ? { details: true, model_type: modelType } : undefined,
   })
 }
 

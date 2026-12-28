@@ -76,7 +76,10 @@
           </div>
         </form>
 
-        <div v-else-if="configuration" class="min-h-0 space-y-6 overflow-y-auto">
+        <KeepAlive>
+          <OnboardingModel v-if="step === 1" @back="step--" @next="step++" />
+        </KeepAlive>
+        <div v-if="configuration" class="min-h-0 space-y-6 overflow-y-auto">
           <div v-if="configuration.chatOptions" class="space-y-4">
             <fieldset>
               <legend class="sr-only">{{ t(configuration.titleKey) }}</legend>
@@ -141,7 +144,7 @@
       :close-label="t('onboarding.close_configuration')"
     >
       <div class="flex-1 overflow-y-auto p-6">
-        <component :is="configuration.component" :initial-tab="configuration.initialTab" />
+        <component :is="configuration.component" />
       </div>
     </Modal>
   </div>
@@ -158,9 +161,8 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import Modal from '@/components/common/Modal.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
-import ProviderView from '@/views/ProviderView.vue'
+import OnboardingModel from '@/components/OnboardingModel.vue'
 import AdapterView from '@/views/AdapterView.vue'
-import ConfigView from '@/views/ConfigView.vue'
 import PersonaView from '@/views/PersonaView.vue'
 import { IconInfo, IconLightning, IconMoon, IconSpinner, IconSun } from '@/components/icons'
 import { useAppStore } from '@/stores/app'
@@ -182,13 +184,11 @@ const chatOptions = [
 ] as const
 const chatMethod = ref<typeof chatOptions[number]['value']>('webchat')
 const configurationSteps = [
-  { component: ProviderView, titleKey: 'onboarding.provider', descriptionKey: 'onboarding.provider_hint' },
-  { component: ConfigView, titleKey: 'onboarding.default_models', descriptionKey: 'onboarding.default_models_hint', initialTab: 'models' },
   { component: AdapterView, titleKey: 'onboarding.chat_method', modalTitleKey: 'onboarding.adapter', chatOptions },
   { component: PersonaView, titleKey: 'onboarding.persona', descriptionKey: 'onboarding.persona_hint' },
 ]
-const stepLabels = ['onboarding.basic_settings', ...configurationSteps.map(item => item.titleKey)]
-const configuration = computed(() => configurationSteps[step.value - 1])
+const stepLabels = ['onboarding.basic_settings', 'onboarding.model_setup', ...configurationSteps.map(item => item.titleKey)]
+const configuration = computed(() => configurationSteps[step.value - 2])
 const configurationTitle = computed(() => {
   const current = configuration.value
   return current ? t(current.modalTitleKey ?? current.titleKey) : ''
