@@ -79,13 +79,13 @@
         <KeepAlive>
           <OnboardingModel v-if="step === 1" @back="step--" @next="step++" />
         </KeepAlive>
-        <div v-if="configuration" class="min-h-0 space-y-6 overflow-y-auto">
-          <div v-if="configuration.chatOptions" class="space-y-4">
+        <div v-if="step >= 2" class="min-h-0 space-y-6 overflow-y-auto">
+          <div v-if="step === 2" class="space-y-4">
             <fieldset>
-              <legend class="sr-only">{{ t(configuration.titleKey) }}</legend>
+              <legend class="sr-only">{{ t('onboarding.chat_method') }}</legend>
               <div class="grid gap-3 sm:grid-cols-2">
                 <label
-                  v-for="option in configuration.chatOptions"
+                  v-for="option in chatOptions"
                   :key="option.value"
                   class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors"
                   :class="chatMethod === option.value
@@ -106,12 +106,13 @@
                 </label>
               </div>
             </fieldset>
+            <OnboardingAdapter v-if="chatMethod === 'adapter'" />
           </div>
-          <div v-if="!configuration.chatOptions || chatMethod === 'adapter'" class="space-y-4 text-center">
-            <div :class="{ 'rounded-xl border border-divider p-5': configuration.descriptionKey }">
-              <p v-if="configuration.descriptionKey" class="mb-4 text-theme-body">{{ t(configuration.descriptionKey) }}</p>
-              <UiButton variant="secondary" @click="configurationModalVisible = true">
-                {{ t('onboarding.configure', { name: configurationTitle }) }}
+          <div v-else class="space-y-4 text-center">
+            <div class="rounded-xl border border-divider p-5">
+              <p class="mb-4 text-theme-body">{{ t('onboarding.persona_hint') }}</p>
+              <UiButton variant="secondary" @click="personaModalVisible = true">
+                {{ t('onboarding.configure', { name: t('onboarding.persona') }) }}
               </UiButton>
             </div>
             <p class="text-sm text-theme-subtle">{{ t('onboarding.configuration_hint') }}</p>
@@ -137,14 +138,14 @@
     </div>
 
     <Modal
-      v-if="configuration"
-      v-model="configurationModalVisible"
+      v-if="step === 3"
+      v-model="personaModalVisible"
       content-class="max-w-6xl"
-      :title="configurationTitle"
+      :title="t('onboarding.persona')"
       :close-label="t('onboarding.close_configuration')"
     >
       <div class="flex-1 overflow-y-auto p-6">
-        <component :is="configuration.component" />
+        <PersonaView />
       </div>
     </Modal>
   </div>
@@ -152,7 +153,7 @@
 
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, nextTick, ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { markOnboardingCompleted } from '@/router'
 import { useI18n } from 'vue-i18n'
@@ -162,7 +163,7 @@ import Modal from '@/components/common/Modal.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import OnboardingModel from '@/components/OnboardingModel.vue'
-import AdapterView from '@/views/AdapterView.vue'
+import OnboardingAdapter from '@/components/OnboardingAdapter.vue'
 import PersonaView from '@/views/PersonaView.vue'
 import { IconInfo, IconLightning, IconMoon, IconSpinner, IconSun } from '@/components/icons'
 import { useAppStore } from '@/stores/app'
@@ -177,22 +178,13 @@ const loading = ref(false)
 const errorMessage = ref('')
 const started = ref(false)
 const step = ref(0)
-const configurationModalVisible = ref(false)
+const personaModalVisible = ref(false)
 const chatOptions = [
   { value: 'webchat', titleKey: 'onboarding.webchat', descriptionKey: 'onboarding.webchat_hint' },
   { value: 'adapter', titleKey: 'adapter.add', descriptionKey: 'onboarding.adapter_hint' },
 ] as const
 const chatMethod = ref<typeof chatOptions[number]['value']>('webchat')
-const configurationSteps = [
-  { component: AdapterView, titleKey: 'onboarding.chat_method', modalTitleKey: 'onboarding.adapter', chatOptions },
-  { component: PersonaView, titleKey: 'onboarding.persona', descriptionKey: 'onboarding.persona_hint' },
-]
-const stepLabels = ['onboarding.basic_settings', 'onboarding.model_setup', ...configurationSteps.map(item => item.titleKey)]
-const configuration = computed(() => configurationSteps[step.value - 2])
-const configurationTitle = computed(() => {
-  const current = configuration.value
-  return current ? t(current.modalTitleKey ?? current.titleKey) : ''
-})
+const stepLabels = ['onboarding.basic_settings', 'onboarding.model_setup', 'onboarding.chat_method', 'onboarding.persona']
 
 function setSetupStarted(value: boolean) {
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
