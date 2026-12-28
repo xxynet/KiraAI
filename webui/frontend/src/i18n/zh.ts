@@ -1680,7 +1680,6 @@ export default {
     testing: '正在测试连接…',
     test_hint: '测试会添加所选模型并发送一条请求，可能产生少量费用。点击「下一步」将其设为默认对话模型。',
     no_remote: '没有获取到模型，请手动输入模型 ID。',
-    skip: '跳过',
     adapter: '适配器',
     chat_method: '聊天方式',
     webchat: '内置 WebChat',

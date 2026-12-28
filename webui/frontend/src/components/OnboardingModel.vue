@@ -55,8 +55,7 @@
     <p v-if="error" role="alert" class="break-words text-status-danger">{{ error }}</p>
     <div class="flex items-center justify-between gap-2">
       <UiButton variant="secondary" class="w-28 sm:w-32" :disabled="locked" @click="emit('back')">{{ t('onboarding.back') }}</UiButton>
-      <UiButton variant="secondary" :disabled="locked" @click="emit('next')">{{ t('onboarding.skip') }}</UiButton>
-      <UiButton class="w-28 sm:w-32" :disabled="locked || editingId || !selected || !modelName" @click="saveDefault">
+      <UiButton class="w-28 sm:w-32" :disabled="locked || !!editingId" @click="saveDefault">
         {{ t('onboarding.next') }}
       </UiButton>
     </div>
@@ -229,6 +228,7 @@ function testConnection() {
 }
 
 function saveDefault() {
+  if (!selected.value || !modelName.value) return emit('next')
   return run(t('onboarding.saving'), async () => {
     const id = await ensureModel()
     const { data } = await getConfiguration()

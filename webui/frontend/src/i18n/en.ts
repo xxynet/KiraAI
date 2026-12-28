@@ -1680,7 +1680,6 @@ export default {
     testing: 'Testing connection…',
     test_hint: 'Testing adds the selected model and sends a request that may incur a small charge. Select Next to make it the default chat model.',
     no_remote: 'No models returned. Enter a model ID manually.',
-    skip: 'Skip',
     adapter: 'Adapter',
     chat_method: 'Chat Method',
     webchat: 'Built-in WebChat',

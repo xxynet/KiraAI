@@ -74,6 +74,16 @@ test('remote fetch and manual input are enabled when idle and locked during a re
   await checkControls(false)
 })
 
+test('Next continues without writing defaults when the model or provider is missing', async () => {
+  const { state, calls, events } = await setup()
+  state.manual.value = '  '
+  await state.saveDefault()
+  state.selectProvider('')
+  await state.saveDefault()
+  assert.deepEqual(events, ['next', 'next'])
+  assert.deepEqual(calls, [])
+})
+
 test('testing a remote model registers it once and only Next changes the chat default', async () => {
   const { state, calls, events } = await setup()
   await state.fetchModels()
