@@ -422,64 +422,83 @@
     </div>
 
     <!-- About Tab -->
-    <div v-show="activeTab === 'about'" class="space-y-6">
-      <div class="flex flex-col items-center py-8">
-        <div class="w-20 h-20 rounded-2xl overflow-hidden mb-4 shadow-lg">
-          <img src="/icon.png" alt="KiraAI" class="w-full h-full object-cover" />
+    <div v-show="activeTab === 'about'" class="mx-auto max-w-3xl space-y-4 text-sm">
+      <section class="glass-card overflow-hidden rounded-2xl">
+        <div class="flex flex-col items-center gap-5 bg-gradient-to-br from-rose-400/10 via-transparent to-amber-400/10 p-6 text-center sm:flex-row sm:p-8 sm:text-left">
+          <img src="/icon.png" alt="" class="h-20 w-20 shrink-0 rounded-2xl object-cover shadow-lg" />
+          <div class="min-w-0">
+            <h2 class="text-2xl font-bold tracking-tight text-theme-strong">KiraAI</h2>
+            <p class="mt-1 text-theme-supporting">{{ $t('settings.about_tagline') }}</p>
+            <div class="mt-3 flex flex-wrap justify-center gap-2 text-xs font-medium sm:justify-start">
+              <span class="inline-flex items-center break-all rounded-full bg-action-highlight px-2.5 py-1 text-[var(--color-action-highlight-text)]">
+                <span class="sr-only">{{ $t('settings.about_version') }}</span> {{ projectVersion }}
+              </span>
+              <span class="rounded-full border border-control px-2.5 py-1 text-theme-supporting">
+                <span class="sr-only">{{ $t('settings.about_license') }}</span> AGPL-3.0
+              </span>
+            </div>
+          </div>
         </div>
-        <h2 class="text-2xl font-bold text-theme-strong">KiraAI</h2>
-        <p class="text-sm text-theme-subtle mt-1">{{ $t('settings.about_tagline') }}</p>
-      </div>
+        <div class="flex flex-col gap-4 border-t border-divider px-6 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div>
+            <h3 class="font-semibold text-theme-strong">{{ $t('settings.about_star_title') }}</h3>
+            <p class="mt-1 leading-relaxed text-theme-subtle">{{ $t('settings.about_star_hint') }}</p>
+          </div>
+          <a
+            :href="projectRepo"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-control bg-[var(--color-surface-raised)] px-4 py-2.5 font-bold text-[#e3ac39] dark:text-[#f4c860] transition-colors hover:border-current hover:bg-[var(--color-surface-raised-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 active:bg-amber-500/10"
+          >
+            <StarFilled class="h-5 w-5" aria-hidden="true" />
+            {{ $t('settings.about_star_action') }}
+            <IconExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+      </section>
 
-      <div class="max-w-md mx-auto space-y-4">
-        <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 space-y-3">
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('settings.about_version') }}</span>
-            <span class="text-sm font-medium text-theme-strong">{{ projectVersion }}</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('settings.about_license') }}</span>
-            <span class="text-sm font-medium text-theme-strong">AGPL-3.0</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('settings.about_repo') }}</span>
-            <a
-              href="https://github.com/KiraAI-Dev/KiraAI"
-              target="_blank"
-              class="text-sm font-medium text-action hover:underline"
-            >
-              GitHub
-            </a>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('header.docs') }}</span>
-            <a
-              :href="$t('header.docs_url')"
-              target="_blank"
-              class="text-sm font-medium text-action hover:underline"
-            >
-              {{ $t('header.docs_url') }}
-            </a>
-          </div>
-        </div>
-
-        <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 space-y-3">
-          <h4 class="text-sm font-semibold text-theme-body">{{ $t('settings.about_community') }}</h4>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">QQ {{ $t('settings.about_group') }}</span>
-            <span class="text-sm font-medium text-theme-strong">874381335</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">Discord</span>
-            <a
-              href="https://discord.gg/mRNmVmFHn3"
-              target="_blank"
-              class="text-sm font-medium text-action hover:underline"
-            >
-              KiraAI
-            </a>
-          </div>
-        </div>
+      <div class="grid gap-4 md:grid-cols-2">
+        <section class="glass-card rounded-xl p-4">
+          <h3 class="mb-2 px-2 font-semibold text-theme-strong">{{ $t('settings.about_resources') }}</h3>
+          <a
+            v-for="link in projectLinks"
+            :key="link.href"
+            :href="link.href"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex items-center gap-3 rounded-lg px-2 py-3 text-theme-body transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+          >
+            <component :is="link.icon" class="h-5 w-5 shrink-0 text-action" aria-hidden="true" />
+            {{ link.label }}
+            <IconExternalLink class="ml-auto h-4 w-4 shrink-0 text-theme-subtle" aria-hidden="true" />
+          </a>
+        </section>
+        <section class="glass-card rounded-xl p-4">
+          <h3 class="mb-2 px-2 font-semibold text-theme-strong">{{ $t('settings.about_community') }}</h3>
+          <button
+            type="button"
+            class="flex w-full flex-wrap items-center gap-2 rounded-lg px-2 py-3 text-theme-body transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+            :title="$t('settings.about_copy_group')"
+            :aria-label="$t('settings.about_copy_group') + ' ' + qqGroup"
+            @click="copyGroupNumber"
+          >
+            <IconChat class="mr-1 h-5 w-5 text-action" aria-hidden="true" />
+            {{ $t('settings.about_group') }}
+            <span class="ml-auto select-all tabular-nums text-theme-supporting">{{ qqGroup }}</span>
+            <IconCheck v-if="groupCopied" class="h-4 w-4 text-status-success" aria-hidden="true" />
+            <IconCopy v-else class="h-4 w-4 text-theme-subtle" aria-hidden="true" />
+          </button>
+          <a
+            href="https://discord.gg/mRNmVmFHn3"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex items-center gap-3 rounded-lg px-2 py-3 text-theme-body transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+          >
+            <IconChat class="h-5 w-5 text-action" aria-hidden="true" />
+            Discord
+            <IconExternalLink class="ml-auto h-4 w-4 text-theme-subtle" aria-hidden="true" />
+          </a>
+        </section>
       </div>
     </div>
 
@@ -596,6 +615,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
+import { StarFilled } from '@element-plus/icons-vue'
+import { IconBook, IconChat, IconCheck, IconCopy, IconExternalLink, IconGithub } from '@/components/icons'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { seasonalIntensities, useAppStore } from '@/stores/app'
@@ -644,6 +666,35 @@ const activeTab = ref('storage')
 const authEnabled = ref(true)
 
 const projectVersion = ref('dev')
+const projectRepo = 'https://github.com/KiraAI-Dev/KiraAI'
+const qqGroup = '874381335'
+const projectLinks = computed(() => [
+  { icon: IconGithub, label: t('settings.about_repo'), href: projectRepo },
+  { icon: IconBook, label: t('header.docs'), href: t('header.docs_url') },
+])
+
+const groupCopied = ref(false)
+let groupCopyTimer: ReturnType<typeof setTimeout> | undefined
+
+async function copyGroupNumber() {
+  clearTimeout(groupCopyTimer)
+  groupCopied.value = false
+  try {
+    const copied = await copyTextToClipboard(qqGroup)
+    if (disposed) return
+    if (!copied) {
+      notify(t('settings.about_copy_failed'), 'error')
+      return
+    }
+    groupCopied.value = true
+    clearTimeout(groupCopyTimer)
+    groupCopyTimer = setTimeout(() => { groupCopied.value = false }, 1500)
+    notify(t('settings.about_group_copied'), 'success')
+  } catch (error) {
+    notify(`${t('settings.about_copy_failed')} ${error}`, 'error')
+  }
+}
+
 
 const tabs = computed(() => [
   { key: 'storage', label: t('settings.tab_storage') },
@@ -1018,6 +1069,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  clearTimeout(groupCopyTimer)
   clearTimeout(backupPollTimer)
   backupPollController.abort()
 })
