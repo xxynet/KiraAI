@@ -16,6 +16,10 @@
         @click="activeTab = tab.key"
       >
         {{ tab.label }}
+        <span
+          v-if="tab.key === 'custom' && customDirty"
+          class="inline-block h-2 w-2 rounded-full bg-[var(--accent-500)] align-middle"
+        ><span class="sr-only">{{ $t('settings.custom_unsaved') }}</span></span>
       </button>
     </div>
 
@@ -282,51 +286,86 @@
 
     <!-- Customization Tab -->
     <div v-show="activeTab === 'custom'" class="space-y-6">
-      <div class="flex items-center justify-between gap-4">
-        <div>
-          <label for="sidebar-collapsed-icons" class="block text-sm font-medium text-theme-body">
-            {{ $t('settings.sidebar_collapsed_icons') }}
-          </label>
-          <p id="sidebar-collapsed-icons-description" class="text-xs text-theme-subtle mt-1">
-            {{ $t('settings.sidebar_collapsed_icons_desc') }}
-          </p>
+      <div
+        class="sticky top-20 z-20 flex items-center justify-between gap-3 rounded-xl border bg-[var(--color-surface)] p-3 shadow-sm transition-colors"
+        :class="customDirty ? 'border-[var(--accent-500)]' : 'border-divider'"
+      >
+        <div role="status" class="flex items-center gap-2 text-sm">
+          <IconWarning v-if="customDirty" class="h-5 w-5 shrink-0 text-status-warning" aria-hidden="true" />
+          <IconInfo v-else class="h-5 w-5 shrink-0 text-action" aria-hidden="true" />
+          <span :class="customDirty ? 'font-medium text-theme-strong' : 'text-theme-subtle'">
+            {{ $t(customDirty ? 'settings.custom_unsaved' : 'settings.custom_save_hint') }}
+          </span>
         </div>
-        <ToggleSwitch
-          id="sidebar-collapsed-icons"
-          v-model="sidebarCollapsedIcons"
-          show-state
-          :aria-label="$t('settings.sidebar_collapsed_icons')"
-          aria-describedby="sidebar-collapsed-icons-description"
-        />
+        <UiButton
+          class="shrink-0 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-500)]"
+          :disabled="saving || !customDirty"
+          @click="handleSave"
+        >
+          {{ $t('settings.save') }}
+        </UiButton>
       </div>
 
-      <fieldset>
-        <legend class="text-sm font-medium text-theme-body mb-2">
-          {{ $t('settings.sidebar_group_style') }}
-        </legend>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label
-            v-for="option in sidebarGroupStyleOptions"
-            :key="option.value"
-            class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
-            :class="sidebarGroupStyle === option.value
-              ? 'border-[var(--accent-500)] bg-action-subtle'
-              : 'border-control hover:border-[var(--accent-400)] dark:hover:border-control'"
-          >
-            <input
-              v-model="sidebarGroupStyle"
-              type="radio"
-              name="sidebar-group-style"
-              :value="option.value"
-              class="ui-radio mt-0.5"
-            />
-            <span>
-              <span class="block text-sm font-medium text-theme-body">{{ option.label }}</span>
-              <span class="block text-xs text-theme-subtle mt-1">{{ option.description }}</span>
-            </span>
+      <section class="space-y-5 rounded-lg border border-control p-4">
+        <div>
+          <label for="custom-webui-title" class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('settings.custom_webui_title') }}
           </label>
+          <UiInput
+            id="custom-webui-title"
+            v-model="customWebUITitle"
+            type="text"
+            class="w-full px-3 py-2 text-sm rounded-lg"
+            :placeholder="$t('settings.custom_webui_title_placeholder')"
+          />
         </div>
-      </fieldset>
+
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label for="sidebar-collapsed-icons" class="block text-sm font-medium text-theme-body">
+              {{ $t('settings.sidebar_collapsed_icons') }}
+            </label>
+            <p id="sidebar-collapsed-icons-description" class="text-xs text-theme-subtle mt-1">
+              {{ $t('settings.sidebar_collapsed_icons_desc') }}
+            </p>
+          </div>
+          <ToggleSwitch
+            id="sidebar-collapsed-icons"
+            v-model="sidebarCollapsedIcons"
+            show-state
+            :aria-label="$t('settings.sidebar_collapsed_icons')"
+            aria-describedby="sidebar-collapsed-icons-description"
+          />
+        </div>
+
+        <fieldset>
+          <legend class="text-sm font-medium text-theme-body mb-2">
+            {{ $t('settings.sidebar_group_style') }}
+          </legend>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label
+              v-for="option in sidebarGroupStyleOptions"
+              :key="option.value"
+              class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
+              :class="sidebarGroupStyle === option.value
+                ? 'border-[var(--accent-500)] bg-action-subtle'
+                : 'border-control hover:border-[var(--accent-400)] dark:hover:border-control'"
+            >
+              <input
+                v-model="sidebarGroupStyle"
+                type="radio"
+                name="sidebar-group-style"
+                :value="option.value"
+                class="ui-radio mt-0.5"
+              />
+              <span>
+                <span class="block text-sm font-medium text-theme-body">{{ option.label }}</span>
+                <span class="block text-xs text-theme-subtle mt-1">{{ option.description }}</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+      </section>
 
       <section aria-labelledby="seasonal-title" class="rounded-lg border border-control p-4 text-sm text-theme-body">
         <div class="flex items-center justify-between gap-4">
@@ -361,20 +400,9 @@
         </div>
       </section>
 
-      <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
-
-      <div>
-        <label for="custom-webui-title" class="block text-sm font-medium text-theme-body mb-2">
-          {{ $t('settings.custom_webui_title') }}
-        </label>
-        <UiInput
-          id="custom-webui-title"
-          v-model="customWebUITitle"
-          type="text"
-          class="w-full px-3 py-2 text-sm rounded-lg"
-          :placeholder="$t('settings.custom_webui_title_placeholder')"
-        />
-      </div>
+      <section class="space-y-5 rounded-lg border border-control p-4">
+        <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
+      </section>
 
       <CollapsibleSection
         v-model:collapsed="customCodeCollapsed"
@@ -408,17 +436,6 @@
           </div>
         </div>
       </CollapsibleSection>
-
-      <div class="flex justify-end">
-        <button
-          type="button"
-          class="px-6 py-2 bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          :disabled="saving"
-          @click="handleSave"
-        >
-          {{ saving ? '...' : $t('settings.save') }}
-        </button>
-      </div>
     </div>
 
     <!-- About Tab -->
@@ -616,7 +633,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { StarFilled } from '@element-plus/icons-vue'
-import { IconBook, IconChat, IconCheck, IconCopy, IconExternalLink, IconGithub } from '@/components/icons'
+import { IconBook, IconChat, IconCheck, IconCopy, IconExternalLink, IconGithub, IconInfo, IconWarning } from '@/components/icons'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -635,6 +652,7 @@ import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
+import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { applyWebUITitle, CUSTOM_WEBUI_TITLE_KEY } from '@/utils/customWebUI'
 import {
@@ -719,6 +737,19 @@ const intensityOptions = computed(() => seasonalIntensities.map(value => ({
 })))
 const sidebarLayout = ref<SidebarLayoutEntry[] | null>(normalizeSidebarLayout(sidebarStore.layout))
 const sidebarHiddenItems = ref([...sidebarStore.hiddenItems])
+const customSnapshot = computed(() => JSON.stringify({
+  title: customWebUITitle.value,
+  css: customCSS.value,
+  js: customJS.value,
+  groupStyle: sidebarGroupStyle.value,
+  collapsedIcons: sidebarCollapsedIcons.value,
+  seasonal: seasonal.value,
+  layout: sidebarLayout.value,
+  hiddenItems: sidebarHiddenItems.value,
+}))
+const savedCustomSnapshot = ref('')
+const customDirty = computed(() => savedCustomSnapshot.value !== customSnapshot.value)
+
 const sidebarGroupStyleOptions = computed(() => [
   { value: 'section', label: t('settings.sidebar_group_style_section'), description: t('settings.sidebar_group_style_section_desc') },
   { value: 'nested', label: t('settings.sidebar_group_style_nested'), description: t('settings.sidebar_group_style_nested_desc') },
@@ -1054,6 +1085,8 @@ onMounted(() => {
   customCSS.value = localStorage.getItem('custom_css') || ''
   customJS.value = localStorage.getItem('custom_js') || ''
 
+  savedCustomSnapshot.value = customSnapshot.value
+
   apiClient.get('/version').then(({ data }) => {
     if (data?.version) projectVersion.value = data.version
   }).catch(() => {})
@@ -1110,6 +1143,7 @@ async function handleSave() {
     applyWebUITitle(customWebUITitle.value)
     applyCustomCSS()
     applyCustomJS()
+    savedCustomSnapshot.value = customSnapshot.value
 
     notify(t('settings.saved'), 'success')
   } catch (error) {
