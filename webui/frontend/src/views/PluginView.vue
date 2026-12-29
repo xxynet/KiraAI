@@ -207,6 +207,12 @@
           <span class="mr-1">+</span>
           <span>{{ $t('plugin.mcp_add') }}</span>
         </button>
+        <UiSearchInput
+          v-model="mcpQuery"
+          compact
+          class="w-full sm:ml-auto sm:w-56"
+          :placeholder="$t('plugin.mcp_search')"
+        />
       </div>
 
       <PluginDetailState v-if="mcpServersError" :icon="IconWarning" role="alert" class="py-12">
@@ -220,9 +226,13 @@
         </div>
       </div>
 
+      <PluginDetailState v-else-if="!filteredMcpServers.length" :icon="IconSearch" role="status" class="py-12">
+        {{ $t('plugin.mcp_no_matches') }}
+      </PluginDetailState>
+
       <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div
-          v-for="server in mcpServers"
+          v-for="server in filteredMcpServers"
           :key="server.id"
           class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow"
           @click="openMcpTools(server)"
@@ -289,6 +299,12 @@
           <IconRefresh class="w-4 h-4 mr-1" />
           <span>{{ $t('common.refresh') }}</span>
         </button>
+        <UiSearchInput
+          v-model="skillsQuery"
+          compact
+          class="w-full sm:ml-auto sm:w-56"
+          :placeholder="$t('plugin.skills_search')"
+        />
       </div>
 
       <div v-if="skillsError" class="flex justify-center items-center py-12">
@@ -305,9 +321,13 @@
         </div>
       </div>
 
+      <PluginDetailState v-else-if="!filteredSkills.length" :icon="IconSearch" role="status" class="py-12">
+        {{ $t('plugin.skills_no_matches') }}
+      </PluginDetailState>
+
       <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div
-          v-for="skill in skills"
+          v-for="skill in filteredSkills"
           :key="skill.id"
           class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none"
           role="button"
@@ -365,9 +385,6 @@
 
     <!-- Scope Tab Content -->
     <div v-show="activeTab === 'scope'">
-      <!-- Warning hint -->
-      <AlertHint type="warning">{{ $t('plugin.scope_warning') }}</AlertHint>
-
       <!-- Loading -->
       <div v-if="scopeLoading" class="flex justify-center items-center py-12">
         <IconSpinner class="w-8 h-8 text-[var(--accent-500)] animate-spin" />
@@ -378,69 +395,83 @@
         <p class="text-status-danger">{{ scopeError }}</p>
       </PluginDetailState>
 
-      <template v-else>
-        <template v-for="(resources, type) in scopeResources" :key="type">
-          <div v-if="resources.length > 0" class="mb-6">
-            <h4 class="text-sm font-semibold text-theme-body mb-3">{{ $t(scopeSectionLabels[type]) }}</h4>
-            <div v-for="resource in resources" :key="resource.id" class="glass-card rounded-lg shadow p-4 mb-3">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-sm font-medium text-theme-strong">{{ resource.name }}</span>
-                <div class="flex items-center space-x-0.5 flex-shrink-0">
-                  <button
-                    type="button"
-                    class="px-2.5 py-1 text-xs rounded-l-md border transition-colors"
-                    :class="resource.mode === 'global' ? 'bg-status-success-soft text-green-700 dark:text-green-300 border-green-300 dark:border-green-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
-                    @click="onScopeModeChange(resource, 'global')"
-                  >{{ $t('plugin.scope_global') }}</button>
-                  <button
-                    type="button"
-                    class="px-2.5 py-1 text-xs border-t border-b transition-colors"
-                    :class="resource.mode === 'allow' ? 'bg-status-info-soft text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
-                    @click="onScopeModeChange(resource, 'allow')"
-                  >{{ $t('plugin.scope_mode_allow') }}</button>
-                  <button
-                    type="button"
-                    class="px-2.5 py-1 text-xs rounded-r-md border transition-colors"
-                    :class="resource.mode === 'deny' ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 border-red-300 dark:border-red-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
-                    @click="onScopeModeChange(resource, 'deny')"
-                  >{{ $t('plugin.scope_mode_deny') }}</button>
-                </div>
-              </div>
-              <div v-if="resource.mode !== 'global'" class="mt-2 pt-2 border-t border-divider-soft">
-                <p class="text-xs text-theme-faint mb-1.5">
-                  {{ resource.mode === 'allow' ? $t('plugin.scope_mode_allow_hint') : $t('plugin.scope_mode_deny_hint') }}
-                </p>
-                <div v-if="scopeSessions.length" class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
-                  <div v-for="s in scopeSessions" :key="s.id" class="flex items-center justify-between py-0.5">
-                    <span class="text-xs text-theme-supporting truncate mr-2">{{ s.title ? `${s.title} | ${s.id}` : s.id }}</span>
-                    <ToggleSwitch
-                      class="ml-2"
-                      :model-value="resource.sessions.has(s.id)"
-                      :width="28"
-                      :height="16"
-                      :aria-label="s.title ? `${s.title} | ${s.id}` : s.id"
-                      @update:model-value="onScopeSessionToggle(resource, s.id)"
-                    />
-                  </div>
-                </div>
-                <p v-else class="text-xs text-theme-supporting">{{ $t('plugin.scope_no_sessions') }}</p>
+      <div v-else-if="hasScopeResources" class="space-y-4">
+        <div class="sticky top-0 z-10 flex items-center gap-3 rounded-xl border border-divider bg-[var(--color-surface)] p-3">
+          <UiSearchInput v-model="scopeQuery" class="flex-1 text-sm sm:max-w-sm" :placeholder="$t('plugin.scope_search')" />
+          <UiButton class="ml-auto inline-flex shrink-0 items-center gap-2 text-sm font-medium" :disabled="savingScope" @click="saveScope">
+            <IconSpinner v-if="savingScope" class="h-4 w-4 animate-spin" aria-hidden="true" />
+            {{ $t('plugin.scope_save_all') }}
+          </UiButton>
+        </div>
+        <p class="flex items-start gap-2 text-sm text-theme-subtle">
+          <IconInfo class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ $t('plugin.scope_help') }}
+        </p>
+        <p v-if="!visibleScopeGroups.length" role="status" class="py-10 text-center text-sm text-theme-subtle">
+          {{ $t('plugin.scope_no_matches') }}
+        </p>
+        <section v-for="group in visibleScopeGroups" :key="group.type" class="glass-card rounded-xl">
+          <h4 class="flex items-center gap-2 rounded-t-xl border-b border-divider bg-action-subtle px-4 py-3 text-sm font-semibold text-theme-strong">
+            <component :is="group.icon" class="h-4 w-4 text-action" aria-hidden="true" />
+            {{ $t(group.label) }}
+            <span class="rounded-full border border-control px-2 py-0.5 text-xs font-medium tabular-nums text-theme-supporting">
+              {{ group.resources.length }}
+            </span>
+          </h4>
+          <div v-for="resource in group.resources" :key="resource.id" class="border-b border-divider-soft px-4 py-3 last:border-0">
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <span class="min-w-0 break-all text-sm font-medium text-theme-strong">{{ resource.name }}</span>
+              <div
+                role="group"
+                :aria-label="resource.name"
+                class="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-control bg-gray-50 p-0.5 dark:bg-gray-900"
+              >
+                <button
+                  v-for="option in scopeModes"
+                  :key="option.mode"
+                  type="button"
+                  :aria-pressed="resource.mode === option.mode"
+                  :disabled="savingScope"
+                  class="inline-flex items-center justify-center gap-1 rounded-md border px-1.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3"
+                  :class="resource.mode === option.mode ? option.selected : 'border-transparent text-theme-subtle hover:bg-gray-200 dark:hover:bg-gray-700'"
+                  @click="onScopeModeChange(resource, option.mode)"
+                >
+                  <IconCheck v-if="resource.mode === option.mode" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {{ $t(option.label) }}
+                </button>
               </div>
             </div>
+            <div v-if="resource.mode !== 'global'" class="mt-3 rounded-lg border border-divider-soft bg-gray-50 p-3 dark:bg-gray-900/50">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p class="text-theme-supporting">
+                  {{ $t(resource.mode === 'allow' ? 'plugin.scope_mode_allow_hint' : 'plugin.scope_mode_deny_hint') }}
+                </p>
+                <span class="font-medium" :class="resource.mode === 'allow' ? 'text-blue-700 dark:text-blue-300' : 'text-red-700 dark:text-red-300'">
+                  {{ $t('plugin.scope_selected', { count: resource.sessions.size }) }}
+                </span>
+              </div>
+              <div v-if="scopeSessions.length" class="mt-2 grid max-h-60 grid-cols-1 gap-x-5 overflow-y-auto sm:grid-cols-2">
+                <div v-for="session in scopeSessions" :key="session.id" class="flex items-center justify-between gap-3 px-1 py-2">
+                  <div class="min-w-0">
+                    <p class="break-all text-sm text-theme-body">{{ session.title || session.id }}</p>
+                    <p v-if="session.title" class="break-all text-xs text-theme-subtle">{{ session.id }}</p>
+                  </div>
+                  <ToggleSwitch
+                    :model-value="resource.sessions.has(session.id)"
+                    :color="resource.mode === 'allow' ? 'blue' : 'red'"
+                    :disabled="savingScope"
+                    size="sm"
+                    :aria-label="session.title ? `${session.title} | ${session.id}` : session.id"
+                    @update:model-value="onScopeSessionToggle(resource, session.id)"
+                  />
+                </div>
+              </div>
+              <p v-else class="mt-2 text-xs text-theme-subtle">{{ $t('plugin.scope_no_sessions') }}</p>
+            </div>
           </div>
-        </template>
-
-        <!-- Save button -->
-        <div class="flex justify-end">
-          <button
-            type="button"
-            class="px-5 py-2 bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] dark:bg-[var(--color-button-primary-bright-bg)] dark:hover:bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg text-sm font-medium transition-colors"
-            :disabled="savingScope"
-            @click="saveScope"
-          >
-            {{ $t('plugin.save') }}
-          </button>
-        </div>
-      </template>
+        </section>
+      </div>
+      <PluginDetailState v-else :icon="IconBox" class="py-12">{{ $t('plugin.scope_empty') }}</PluginDetailState>
     </div>
 
     <!-- Plugin Store Tab Content -->
@@ -465,9 +496,6 @@
           <IconRefresh class="w-4 h-4 mr-1" :class="{ 'animate-spin': storeLoading }" />
           <span>{{ $t('common.refresh') }}</span>
         </button>
-        <span v-if="currentStoreSource" class="w-full text-sm text-theme-subtle sm:w-auto sm:ml-1">
-          {{ $t('pluginStore.current_source') }}: <span class="font-medium text-theme-body">{{ currentStoreSource.name }}</span>
-        </span>
         <GitHubAccountButton />
         <div v-if="currentStoreSource && !storeLoading && storePlugins.length > 0" class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
           <label class="flex w-full items-center justify-between gap-2 text-sm text-theme-supporting sm:w-auto sm:justify-start">
@@ -613,82 +641,95 @@
 
       <!-- Plugin Sources Management Modal -->
       <Modal v-model="sourceManageVisible" content-class="max-w-lg" :title="$t('pluginStore.source_manage')">
-        <div class="px-6 py-5 flex-1 overflow-y-auto space-y-4">
-          <p class="text-sm text-theme-subtle">{{ $t('pluginStore.source_manage_desc') }}</p>
-
-          <!-- Existing Sources List -->
-          <div v-if="pluginSources.length > 0" class="space-y-2">
-            <div
-              v-for="src in pluginSources"
+        <div class="space-y-4 overflow-y-auto px-4 py-5 text-sm sm:px-6">
+          <ul v-if="pluginSources.length" class="space-y-2">
+            <li
+              v-for="(src, index) in pluginSources"
               :key="src.id"
-              class="flex items-center justify-between p-3 rounded-lg border transition-colors"
-              :class="currentStoreSource && currentStoreSource.id === src.id
-                ? 'border-[var(--accent-300)] bg-action-subtle dark:border-[var(--accent-700)]'
-                : 'border-divider bg-gray-50 dark:bg-gray-800'"
+              class="flex items-start gap-3 rounded-xl border p-3"
+              :class="isCurrentSource(src) ? 'border-[var(--accent-300)] bg-action-subtle dark:border-[var(--accent-700)]' : 'border-divider'"
             >
-              <div class="flex-1 min-w-0 mr-3">
-                <div class="text-sm font-medium text-theme-high">{{ src.name }}</div>
-                <div class="text-xs text-theme-subtle truncate">{{ src.url }}</div>
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                :class="isCurrentSource(src) ? 'bg-action-soft text-action' : 'bg-gray-100 text-theme-subtle dark:bg-gray-800'"
+              >
+                <IconServer class="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span class="break-all font-semibold text-theme-strong">{{ src.name }}</span>
+                  <span v-if="isCurrentSource(src)" class="inline-flex items-center gap-1 rounded-full border border-green-300 bg-status-success-soft px-2 py-0.5 text-xs font-medium text-green-800 dark:border-green-700 dark:text-green-300">
+                    <IconCheck class="h-3 w-3" aria-hidden="true" />
+                    {{ $t('pluginStore.current_source') }}
+                  </span>
+                  <button
+                    v-else
+                    type="button"
+                    class="rounded-md bg-action-soft px-2 py-1 text-xs font-medium text-action hover:underline focus-visible:outline-offset-2"
+                    :aria-label="$t('pluginStore.switch_source', { name: src.name })"
+                    @click="switchToSource(src)"
+                  >
+                    {{ $t('pluginStore.switch_action') }}
+                  </button>
+                </div>
+                <p class="mt-1 break-all text-xs leading-5 text-theme-subtle">{{ src.url }}</p>
               </div>
-              <div class="flex items-center space-x-2">
-                <button
-                  v-if="!currentStoreSource || currentStoreSource.id !== src.id"
-                  type="button"
-                  class="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--accent-300)] text-action hover:bg-action-soft dark:border-[var(--accent-600)] transition-colors"
-                  @click="switchToSource(src)"
-                >
-                  {{ $t('pluginStore.switch_source') }}
-                </button>
-                <span
-                  v-else
-                  class="px-2.5 py-1 text-xs font-medium rounded-md bg-status-info-soft text-blue-700 dark:text-blue-300"
-                >
-                  {{ $t('pluginStore.current_source') }}
-                </span>
-                <button
-                  type="button"
-                  class="px-2.5 py-1 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
-                  @click="removeSource(pluginSources.indexOf(src))"
-                >
-                  {{ $t('pluginStore.remove_source') }}
-                </button>
-              </div>
-            </div>
-          </div>
-          <div v-else class="text-center py-4 text-sm text-theme-faint">
-            {{ $t('pluginStore.no_sources') }}
-          </div>
+              <button
+                type="button"
+                class="flex h-8 w-8 shrink-0 self-center items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-red-50 hover:text-status-danger focus-visible:outline-offset-2 dark:hover:bg-red-900/30"
+                :title="$t('pluginStore.remove_source', { name: src.name })"
+                :aria-label="$t('pluginStore.remove_source', { name: src.name })"
+                @click="removeSource(index)"
+              >
+                <IconTrash class="h-4 w-4" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          <p v-else class="text-center text-theme-subtle">{{ $t('pluginStore.no_sources') }}</p>
 
-          <!-- Add New Source Form -->
-          <div class="border-t border-divider pt-4">
-            <div class="mb-3">
-              <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_name') }}</label>
+          <button
+            v-if="!showSourceForm"
+            ref="addSourceButton"
+            type="button"
+            class="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-control py-3 font-medium text-action transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+            @click="toggleSourceForm(true)"
+          >
+            <IconPlus class="h-4 w-4" aria-hidden="true" />
+            {{ $t('pluginStore.add_source') }}
+          </button>
+          <form v-else class="space-y-3 border-t border-divider pt-4" @submit.prevent="addNewSource">
+            <h4 class="font-semibold text-theme-strong">{{ $t('pluginStore.add_source') }}</h4>
+            <label class="block space-y-1 text-theme-body">
+              <span>{{ $t('pluginStore.source_name') }}</span>
               <UiInput
+                ref="sourceNameInput"
                 v-model="newSourceName"
-                type="text"
+                :disabled="addingSource"
                 :placeholder="$t('pluginStore.source_name_placeholder')"
                 class="w-full rounded-lg px-3 py-2 transition-colors"
               />
-            </div>
-            <div class="mb-3">
-              <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_url') }}</label>
+            </label>
+            <label class="block space-y-1 text-theme-body">
+              <span>{{ $t('pluginStore.source_url') }}</span>
               <UiInput
                 v-model="newSourceUrl"
-                type="text"
+                inputmode="url"
+                :spellcheck="false"
+                :disabled="addingSource"
                 :placeholder="$t('pluginStore.source_url_placeholder')"
                 class="w-full rounded-lg px-3 py-2 transition-colors"
               />
+            </label>
+            <div class="flex justify-end gap-3 pt-1">
+              <UiButton variant="secondary" :disabled="addingSource" @click="toggleSourceForm(false)">
+                {{ $t('pluginStore.cancel') }}
+              </UiButton>
+              <UiButton type="submit" :disabled="addingSource || !newSourceName.trim() || !newSourceUrl.trim()">
+                {{ $t('pluginStore.add_source') }}
+              </UiButton>
             </div>
-          </div>
+          </form>
         </div>
-        <template #footer>
-          <UiButton variant="secondary" @click="sourceManageVisible = false">
-            {{ $t('pluginStore.cancel') }}
-          </UiButton>
-          <UiButton :disabled="!newSourceName.trim() || !newSourceUrl.trim()" @click="addNewSource">
-            {{ $t('pluginStore.add_source') }}
-          </UiButton>
-        </template>
       </Modal>
     </div>
 
@@ -1162,7 +1203,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleCheck } from '@element-plus/icons-vue'
 import { useLocalized } from '@/composables/useLocalized'
@@ -1173,7 +1214,7 @@ import { IconCpu, IconWarning } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
-import AlertHint from '@/components/common/AlertHint.vue'
+import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import PluginComments from '@/components/common/PluginComments.vue'
 import MarkdownPreview from '@/components/common/MarkdownPreview.vue'
 import SkillDetails from '@/components/common/SkillDetails.vue'
@@ -1211,7 +1252,7 @@ import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
 import {
   IconPuzzle, IconExternalLink, IconServer, IconUpload, IconRefresh,
-  IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash,
+  IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash, IconPlus, IconCheck,
 } from '@/components/icons'
 import type { PluginComponent, PluginItem, McpServerItem, McpToolItem, PluginStoreSource, PluginStoreItem, PluginUpdateCheckItem, PluginTask, PluginUpdateQueueItem, ScopeEntry, ScopeResponse } from '@/types'
 import { getSources, addSource as apiAddSource, deleteSource as apiDeleteSource, setCurrentSource as apiSetCurrentSource, fetchPluginsFromSource } from '@/api/pluginStore'
@@ -1365,6 +1406,14 @@ const hasPluginConfigFields = computed(() =>
 
 // MCP
 const mcpServers = ref<McpServerItem[]>([])
+const mcpQuery = ref('')
+const filteredMcpServers = computed(() => {
+  const query = mcpQuery.value.trim().toLowerCase()
+  if (!query) return mcpServers.value
+  return mcpServers.value.filter((server) =>
+    [server.name, server.id, server.description, server.type].some(field => field?.toLowerCase().includes(query)),
+  )
+})
 const mcpDialogVisible = ref(false)
 const mcpEditMode = ref(false)
 const mcpEditId = ref<string | null>(null)
@@ -1391,6 +1440,14 @@ const savingMcp = ref(false)
 
 // Skills
 const skills = ref<SkillItem[]>([])
+const skillsQuery = ref('')
+const filteredSkills = computed(() => {
+  const query = skillsQuery.value.trim().toLowerCase()
+  if (!query) return skills.value
+  return skills.value.filter((skill) =>
+    [skill.name, skill.id, skill.description, skill.plugin_id].some(field => field?.toLowerCase().includes(query)),
+  )
+})
 const selectedSkill = ref<SkillItem | null>(null)
 const skillDetailsVisible = ref(false)
 const skillsError = ref<string | null>(null)
@@ -1408,20 +1465,34 @@ type ScopeResource = {
   sessions: Set<string>
 }
 
-const scopeSectionLabels = {
-  mcp: 'plugin.scope_mcp_section',
-  skill: 'plugin.scope_skills_section',
-  subagent: 'plugin.scope_subagents_section',
-}
+const scopeSections = [
+  { type: 'mcp', label: 'plugin.scope_mcp_section', icon: IconServer },
+  { type: 'skill', label: 'plugin.scope_skills_section', icon: IconLightbulb },
+  { type: 'subagent', label: 'plugin.scope_subagents_section', icon: IconCpu },
+] as const
+const scopeModes = [
+  { mode: 'global', label: 'plugin.scope_global', selected: 'border-green-300 bg-status-success-soft text-green-800 dark:border-green-700 dark:text-green-300' },
+  { mode: 'allow', label: 'plugin.scope_mode_allow', selected: 'border-blue-300 bg-status-info-soft text-blue-800 dark:border-blue-700 dark:text-blue-300' },
+  { mode: 'deny', label: 'plugin.scope_mode_deny', selected: 'border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-900/50 dark:text-red-300' },
+] as const
 const scopeLoading = ref(false)
 const scopeError = ref<string | null>(null)
 const scopeSessions = ref<ScopeResponse['sessions']>([])
-const scopeResources = ref<Record<keyof typeof scopeSectionLabels, ScopeResource[]>>({
+const scopeResources = ref<Record<(typeof scopeSections)[number]['type'], ScopeResource[]>>({
   mcp: [],
   skill: [],
   subagent: [],
 })
 const savingScope = ref(false)
+const scopeQuery = ref('')
+const hasScopeResources = computed(() => scopeSections.some(({ type }) => scopeResources.value[type].length))
+const visibleScopeGroups = computed(() => {
+  const query = scopeQuery.value.trim().toLowerCase()
+  return scopeSections.map(section => ({
+    ...section,
+    resources: scopeResources.value[section.type].filter(resource => resource.name.toLowerCase().includes(query)),
+  })).filter(group => group.resources.length)
+})
 
 // Confirm modal state
 const confirmModalRef = ref<InstanceType<typeof ConfirmModal> | null>(null)
@@ -2431,6 +2502,10 @@ const storeInstallRepo = computed(() => {
   }
 })
 const sourceManageVisible = ref(false)
+const showSourceForm = ref(false)
+const addingSource = ref(false)
+const sourceNameInput = ref<InstanceType<typeof UiInput>>()
+const addSourceButton = ref<HTMLButtonElement>()
 const newSourceName = ref('')
 const newSourceUrl = ref('')
 const storeSearchTerm = ref('')
@@ -2574,17 +2649,27 @@ async function loadSourcesFromBackend() {
   }
 }
 
-async function openSourceManage() {
-  await loadSourcesFromBackend()
+async function toggleSourceForm(open: boolean) {
+  showSourceForm.value = open
   newSourceName.value = ''
   newSourceUrl.value = ''
+  await nextTick()
+  if (open) sourceNameInput.value?.focus()
+  else addSourceButton.value?.focus()
+}
+
+async function openSourceManage() {
+  await loadSourcesFromBackend()
+  showSourceForm.value = !pluginSources.value.length
   sourceManageVisible.value = true
+  if (showSourceForm.value) await toggleSourceForm(true)
 }
 
 async function addNewSource() {
   const name = newSourceName.value.trim()
   const url = newSourceUrl.value.trim()
-  if (!name || !url) return
+  if (addingSource.value || !name || !url) return
+  addingSource.value = true
   try {
     const created = await apiAddSource(name, url)
     pluginSources.value.push(created)
@@ -2592,12 +2677,13 @@ async function addNewSource() {
     if (!currentStoreSource.value) {
       await switchToSource(created)
     }
-    newSourceName.value = ''
-    newSourceUrl.value = ''
+    await toggleSourceForm(false)
     notify(t('pluginStore.source_added'), 'success')
   } catch (e: any) {
     const msg = e?.response?.data?.detail || e?.message || ''
     notify(`${t('pluginStore.source_add_error')}${msg ? ': ' + msg : ''}`, 'error')
+  } finally {
+    addingSource.value = false
   }
 }
 

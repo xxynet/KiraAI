@@ -162,8 +162,14 @@
         class="config-group-body border border-t-0 border-divider rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
         :class="{ 'max-h-0 opacity-0 py-0 border-0': collapsedGroups.has(group.id), 'max-h-[2000px] opacity-100': !collapsedGroups.has(group.id) }"
       >
-        <p v-if="loading || !modelOptionsLoaded" class="p-4 text-sm text-theme-subtle" role="status">
-          {{ loading ? t('configuration.loading') : t('configuration.models_load_failed') }}
+        <UiLoadingPlaceholder v-if="loading" :label="t('configuration.loading')" class="block p-4">
+          <span class="flex flex-col gap-3 py-3 motion-safe:animate-pulse md:flex-row md:items-center md:justify-between">
+            <span class="h-4 w-28 rounded bg-gray-200 dark:bg-gray-700" />
+            <span class="h-10 w-full rounded-lg bg-gray-200 dark:bg-gray-700 md:w-64" />
+          </span>
+        </UiLoadingPlaceholder>
+        <p v-else-if="!modelOptionsLoaded" class="p-4 text-sm text-theme-subtle" role="alert">
+          {{ t('configuration.models_load_failed') }}
         </p>
         <div v-else class="p-4 space-y-4">
           <div
@@ -343,6 +349,7 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, type RouteLocationNormalized } from 'vue-router'

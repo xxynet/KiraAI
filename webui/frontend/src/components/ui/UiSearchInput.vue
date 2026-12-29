@@ -5,8 +5,8 @@
       ref="input"
       v-model="query"
       type="search"
-      class="ui-search-input w-full rounded-lg py-2 pr-10"
-      :class="showIcon ? 'pl-9' : 'pl-3'"
+      class="ui-search-input w-full rounded-lg"
+      :class="[showIcon ? 'pl-9' : 'pl-3', compact ? 'py-1.5 text-sm' : 'py-2', compact && !query ? 'pr-3' : 'pr-10']"
       :placeholder="placeholder"
       :aria-label="placeholder"
     />
@@ -31,6 +31,7 @@ import UiInput from './UiInput.vue'
 withDefaults(defineProps<{
   placeholder: string
   showIcon?: boolean
+  compact?: boolean
 }>(), { showIcon: true })
 
 const query = defineModel<string>({ required: true })

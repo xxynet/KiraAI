@@ -139,9 +139,10 @@
             @click="referenceImageInput?.click()"
           >
             <img v-if="referenceImagePreview" :src="referenceImagePreview" :alt="t('persona.reference_image')" class="absolute inset-0 h-full w-full object-contain" @load="handleReferenceImageLoad" />
-            <span v-else class="px-3 text-sm text-theme-subtle">
-              {{ referenceImageLoading ? t('persona.reference_image_loading') : t('persona.select_reference_image') }}
-            </span>
+            <UiLoadingPlaceholder v-else-if="referenceImageLoading" :label="t('persona.reference_image_loading')" class="block h-6 w-6 text-action">
+              <IconSpinner class="h-full w-full motion-safe:animate-spin" />
+            </UiLoadingPlaceholder>
+            <span v-else class="px-3 text-sm text-theme-subtle">{{ t('persona.select_reference_image') }}</span>
           </button>
           <button
             v-if="!referenceImageRemoved && (referenceImagePreview || referenceImageStored)"
@@ -248,6 +249,7 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { notify } from '@/composables/useNotification'
@@ -264,7 +266,7 @@ import Modal from '@/components/common/Modal.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { IconClose } from '@/components/icons'
+import { IconClose, IconSpinner } from '@/components/icons'
 import type { PersonaResponse } from '@/types'
 
 const { t } = useI18n()
