@@ -610,82 +610,95 @@
 
       <!-- Plugin Sources Management Modal -->
       <Modal v-model="sourceManageVisible" content-class="max-w-lg" :title="$t('pluginStore.source_manage')">
-        <div class="px-6 py-5 flex-1 overflow-y-auto space-y-4">
-          <p class="text-sm text-theme-subtle">{{ $t('pluginStore.source_manage_desc') }}</p>
-
-          <!-- Existing Sources List -->
-          <div v-if="pluginSources.length > 0" class="space-y-2">
-            <div
-              v-for="src in pluginSources"
+        <div class="space-y-4 overflow-y-auto px-4 py-5 text-sm sm:px-6">
+          <ul v-if="pluginSources.length" class="space-y-2">
+            <li
+              v-for="(src, index) in pluginSources"
               :key="src.id"
-              class="flex items-center justify-between p-3 rounded-lg border transition-colors"
-              :class="currentStoreSource && currentStoreSource.id === src.id
-                ? 'border-[var(--accent-300)] bg-action-subtle dark:border-[var(--accent-700)]'
-                : 'border-divider bg-gray-50 dark:bg-gray-800'"
+              class="flex items-start gap-3 rounded-xl border p-3"
+              :class="isCurrentSource(src) ? 'border-[var(--accent-300)] bg-action-subtle dark:border-[var(--accent-700)]' : 'border-divider'"
             >
-              <div class="flex-1 min-w-0 mr-3">
-                <div class="text-sm font-medium text-theme-high">{{ src.name }}</div>
-                <div class="text-xs text-theme-subtle truncate">{{ src.url }}</div>
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                :class="isCurrentSource(src) ? 'bg-action-soft text-action' : 'bg-gray-100 text-theme-subtle dark:bg-gray-800'"
+              >
+                <IconServer class="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span class="break-all font-semibold text-theme-strong">{{ src.name }}</span>
+                  <span v-if="isCurrentSource(src)" class="inline-flex items-center gap-1 rounded-full border border-green-300 bg-status-success-soft px-2 py-0.5 text-xs font-medium text-green-800 dark:border-green-700 dark:text-green-300">
+                    <IconCheck class="h-3 w-3" aria-hidden="true" />
+                    {{ $t('pluginStore.current_source') }}
+                  </span>
+                  <button
+                    v-else
+                    type="button"
+                    class="rounded-md bg-action-soft px-2 py-1 text-xs font-medium text-action hover:underline focus-visible:outline-offset-2"
+                    :aria-label="$t('pluginStore.switch_source', { name: src.name })"
+                    @click="switchToSource(src)"
+                  >
+                    {{ $t('pluginStore.switch_action') }}
+                  </button>
+                </div>
+                <p class="mt-1 break-all text-xs leading-5 text-theme-subtle">{{ src.url }}</p>
               </div>
-              <div class="flex items-center space-x-2">
-                <button
-                  v-if="!currentStoreSource || currentStoreSource.id !== src.id"
-                  type="button"
-                  class="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--accent-300)] text-action hover:bg-action-soft dark:border-[var(--accent-600)] transition-colors"
-                  @click="switchToSource(src)"
-                >
-                  {{ $t('pluginStore.switch_source') }}
-                </button>
-                <span
-                  v-else
-                  class="px-2.5 py-1 text-xs font-medium rounded-md bg-status-info-soft text-blue-700 dark:text-blue-300"
-                >
-                  {{ $t('pluginStore.current_source') }}
-                </span>
-                <button
-                  type="button"
-                  class="px-2.5 py-1 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
-                  @click="removeSource(pluginSources.indexOf(src))"
-                >
-                  {{ $t('pluginStore.remove_source') }}
-                </button>
-              </div>
-            </div>
-          </div>
-          <div v-else class="text-center py-4 text-sm text-theme-faint">
-            {{ $t('pluginStore.no_sources') }}
-          </div>
+              <button
+                type="button"
+                class="flex h-8 w-8 shrink-0 self-center items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-red-50 hover:text-status-danger focus-visible:outline-offset-2 dark:hover:bg-red-900/30"
+                :title="$t('pluginStore.remove_source', { name: src.name })"
+                :aria-label="$t('pluginStore.remove_source', { name: src.name })"
+                @click="removeSource(index)"
+              >
+                <IconTrash class="h-4 w-4" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          <p v-else class="text-center text-theme-subtle">{{ $t('pluginStore.no_sources') }}</p>
 
-          <!-- Add New Source Form -->
-          <div class="border-t border-divider pt-4">
-            <div class="mb-3">
-              <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_name') }}</label>
+          <button
+            v-if="!showSourceForm"
+            ref="addSourceButton"
+            type="button"
+            class="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-control py-3 font-medium text-action transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+            @click="toggleSourceForm(true)"
+          >
+            <IconPlus class="h-4 w-4" aria-hidden="true" />
+            {{ $t('pluginStore.add_source') }}
+          </button>
+          <form v-else class="space-y-3 border-t border-divider pt-4" @submit.prevent="addNewSource">
+            <h4 class="font-semibold text-theme-strong">{{ $t('pluginStore.add_source') }}</h4>
+            <label class="block space-y-1 text-theme-body">
+              <span>{{ $t('pluginStore.source_name') }}</span>
               <UiInput
+                ref="sourceNameInput"
                 v-model="newSourceName"
-                type="text"
+                :disabled="addingSource"
                 :placeholder="$t('pluginStore.source_name_placeholder')"
                 class="w-full rounded-lg px-3 py-2 transition-colors"
               />
-            </div>
-            <div class="mb-3">
-              <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_url') }}</label>
+            </label>
+            <label class="block space-y-1 text-theme-body">
+              <span>{{ $t('pluginStore.source_url') }}</span>
               <UiInput
                 v-model="newSourceUrl"
-                type="text"
+                inputmode="url"
+                :spellcheck="false"
+                :disabled="addingSource"
                 :placeholder="$t('pluginStore.source_url_placeholder')"
                 class="w-full rounded-lg px-3 py-2 transition-colors"
               />
+            </label>
+            <div class="flex justify-end gap-3 pt-1">
+              <UiButton variant="secondary" :disabled="addingSource" @click="toggleSourceForm(false)">
+                {{ $t('pluginStore.cancel') }}
+              </UiButton>
+              <UiButton type="submit" :disabled="addingSource || !newSourceName.trim() || !newSourceUrl.trim()">
+                {{ $t('pluginStore.add_source') }}
+              </UiButton>
             </div>
-          </div>
+          </form>
         </div>
-        <template #footer>
-          <UiButton variant="secondary" @click="sourceManageVisible = false">
-            {{ $t('pluginStore.cancel') }}
-          </UiButton>
-          <UiButton :disabled="!newSourceName.trim() || !newSourceUrl.trim()" @click="addNewSource">
-            {{ $t('pluginStore.add_source') }}
-          </UiButton>
-        </template>
       </Modal>
     </div>
 
@@ -1159,7 +1172,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleCheck } from '@element-plus/icons-vue'
 import { useLocalized } from '@/composables/useLocalized'
@@ -1208,7 +1221,7 @@ import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
 import {
   IconPuzzle, IconExternalLink, IconServer, IconUpload, IconRefresh,
-  IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash,
+  IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash, IconPlus, IconCheck,
 } from '@/components/icons'
 import type { PluginComponent, PluginItem, McpServerItem, McpToolItem, PluginStoreSource, PluginStoreItem, PluginUpdateCheckItem, PluginTask, PluginUpdateQueueItem, ScopeEntry, ScopeResponse } from '@/types'
 import { getSources, addSource as apiAddSource, deleteSource as apiDeleteSource, setCurrentSource as apiSetCurrentSource, fetchPluginsFromSource } from '@/api/pluginStore'
@@ -2428,6 +2441,10 @@ const storeInstallRepo = computed(() => {
   }
 })
 const sourceManageVisible = ref(false)
+const showSourceForm = ref(false)
+const addingSource = ref(false)
+const sourceNameInput = ref<InstanceType<typeof UiInput>>()
+const addSourceButton = ref<HTMLButtonElement>()
 const newSourceName = ref('')
 const newSourceUrl = ref('')
 const storeSearchTerm = ref('')
@@ -2571,17 +2588,27 @@ async function loadSourcesFromBackend() {
   }
 }
 
-async function openSourceManage() {
-  await loadSourcesFromBackend()
+async function toggleSourceForm(open: boolean) {
+  showSourceForm.value = open
   newSourceName.value = ''
   newSourceUrl.value = ''
+  await nextTick()
+  if (open) sourceNameInput.value?.focus()
+  else addSourceButton.value?.focus()
+}
+
+async function openSourceManage() {
+  await loadSourcesFromBackend()
+  showSourceForm.value = !pluginSources.value.length
   sourceManageVisible.value = true
+  if (showSourceForm.value) await toggleSourceForm(true)
 }
 
 async function addNewSource() {
   const name = newSourceName.value.trim()
   const url = newSourceUrl.value.trim()
-  if (!name || !url) return
+  if (addingSource.value || !name || !url) return
+  addingSource.value = true
   try {
     const created = await apiAddSource(name, url)
     pluginSources.value.push(created)
@@ -2589,12 +2616,13 @@ async function addNewSource() {
     if (!currentStoreSource.value) {
       await switchToSource(created)
     }
-    newSourceName.value = ''
-    newSourceUrl.value = ''
+    await toggleSourceForm(false)
     notify(t('pluginStore.source_added'), 'success')
   } catch (e: any) {
     const msg = e?.response?.data?.detail || e?.message || ''
     notify(`${t('pluginStore.source_add_error')}${msg ? ': ' + msg : ''}`, 'error')
+  } finally {
+    addingSource.value = false
   }
 }
 
