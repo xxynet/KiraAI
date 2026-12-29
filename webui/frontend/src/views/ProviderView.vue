@@ -84,16 +84,24 @@
           />
           <div v-if="providerSchema && Object.keys(providerSchema.provider_config || providerSchema).length > 0">
             <ConfigForm
+              :key="selectedId"
               ref="configFormRef"
               v-model="providerConfigValues"
               :schema="providerSchema"
             />
           </div>
           <div v-else-if="schemaError" class="text-red-500 dark:text-red-400 py-2">{{ $t('provider.schema_error') }}</div>
-          <div v-else-if="schemaLoading" class="text-center text-theme-subtle py-4">{{ $t('provider.schema_loading') }}</div>
+          <UiLoadingPlaceholder v-else-if="schemaLoading" :key="selectedId" :label="$t('provider.schema_loading')" class="block">
+            <span class="block space-y-4 motion-safe:animate-pulse">
+              <span v-for="row in 2" :key="row" class="block space-y-2">
+                <span class="block h-5 w-24 rounded bg-gray-200 dark:bg-gray-700" />
+                <span class="block h-10 rounded-lg bg-gray-200 dark:bg-gray-700" />
+              </span>
+            </span>
+          </UiLoadingPlaceholder>
           <div v-else-if="providerSchema?.login_method !== 'oauth'" class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
           <div class="flex justify-end space-x-3 pt-2">
-            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="editingLogin || saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
+            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="editingLogin || saving || schemaLoading || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
               {{ $t('provider.save') }}
             </button>
             <button
@@ -334,6 +342,7 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -405,6 +414,9 @@ const togglingIds = ref(new Set<string>())
 const schemaLoading = ref(false)
 const schemaError = ref(false)
 let selectProviderRequestId = 0
+const schemaCache = new Map<string, Record<string, any>>()
+const pendingSchemas = new Map<string, Promise<Record<string, any>>>()
+
 // Add model
 const modelDialogVisible = ref(false)
 const modelForm = ref({ model_name: '', model_type: '', config: {} as Record<string, any>, metadata: {} as ModelMetadata })
@@ -523,58 +535,59 @@ async function toggleProviderStatus(provider: ProviderResponse, enabled: boolean
   }
 }
 
+function loadProviderSchema(type: string) {
+  const pending = pendingSchemas.get(type)
+  if (pending) return pending
+
+  const request = getProviderSchema(type).then(({ data }) => {
+    schemaCache.set(type, data)
+    return data
+  }).finally(() => pendingSchemas.delete(type))
+  pendingSchemas.set(type, request)
+  return request
+}
+
 async function selectProvider(id: string) {
-  selectedId.value = id
-  providerSchema.value = null
-  providerConfigValues.value = {}
-  providerModels.value = {}
-  activeModelGroups.value = []
-  providerName.value = ''
-  schemaLoading.value = true
-  schemaError.value = false
-  const currentRequestId = ++selectProviderRequestId
   const provider = providers.value.find(p => p.id === id)
-  if (!provider) {
-    schemaLoading.value = false
-    return
+  if (!provider || (selectedId.value === id && !schemaError.value)) return
+
+  const currentRequestId = ++selectProviderRequestId
+  const isCurrent = () => selectProviderRequestId === currentRequestId && selectedId.value === id
+  if (selectedId.value !== id) {
+    selectedId.value = id
+    providerConfigValues.value = deepClone(provider.config || {})
+    providerName.value = provider.name || ''
+    providerModels.value = {}
+    activeModelGroups.value = []
   }
 
-  // Seed from existing provider data immediately so saveProviderConfig()
-  // has valid values even if the schema request fails.
-  providerConfigValues.value = deepClone(provider.config || {})
-  providerName.value = provider.name || ''
+  providerSchema.value = schemaCache.get(provider.type) ?? null
+  schemaLoading.value = !providerSchema.value
+  schemaError.value = false
 
-  try {
-    const schemaRes = await getProviderSchema(provider.type)
-    if (selectProviderRequestId === currentRequestId) {
-      providerSchema.value = schemaRes.data
-    }
-  } catch (e: any) {
-    console.error('Error loading provider schema:', e)
-    if (selectProviderRequestId === currentRequestId) {
-      providerSchema.value = null
-      schemaError.value = true
-    }
-  } finally {
-    if (selectProviderRequestId === currentRequestId) {
-      schemaLoading.value = false
+  const modelsRequest = getModels(id).then(({ data }) => {
+    if (isCurrent()) providerModels.value = deepClone(data || {})
+  }).catch((error) => {
+    console.error('Error loading provider models:', error)
+    if (isCurrent()) providerModels.value = {}
+  })
+
+  if (schemaLoading.value) {
+    try {
+      const schema = await loadProviderSchema(provider.type)
+      if (isCurrent()) providerSchema.value = schema
+    } catch (error) {
+      console.error('Error loading provider schema:', error)
+      if (isCurrent()) schemaError.value = true
+    } finally {
+      if (isCurrent()) schemaLoading.value = false
     }
   }
-
-  try {
-    const modelsRes = await getModels(id)
-    if (selectProviderRequestId === currentRequestId) {
-      providerModels.value = deepClone(modelsRes.data || {})
-    }
-  } catch {
-    if (selectProviderRequestId === currentRequestId) {
-      providerModels.value = {}
-    }
-  }
+  await modelsRequest
 }
 
 async function saveProviderConfig() {
-  if (!selectedId.value || togglingIds.value.has(selectedId.value)) return
+  if (schemaLoading.value || !selectedId.value || togglingIds.value.has(selectedId.value)) return
   const provider = selectedProvider.value
   if (!provider) return
   if (schemaError.value) {

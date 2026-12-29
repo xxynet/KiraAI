@@ -46,12 +46,17 @@
         <button type="button" class="chat-media-link" @click="loadMedia">{{ $t('sessions.history.retry') }}</button>
         <p role="alert" class="text-xs text-status-danger">{{ $t('sessions.history.media_failed') }}</p>
       </div>
-      <p v-else-if="loading" role="status" class="text-xs text-theme-subtle">{{ $t('sessions.history.loading') }}</p>
+      <UiLoadingPlaceholder v-else-if="loading" :label="$t('sessions.history.loading')" class="block h-36 w-36 max-w-full" />
       <img v-else-if="url" :src="url" :alt="$t('sessions.history.sticker')" class="max-w-full rounded object-contain" :class="frameless ? 'max-h-40' : 'max-h-full'" @error="failed = true" />
     </div>
     <p v-else-if="element.file_type !== 'archive'" class="text-xs text-theme-subtle">{{ $t('sessions.history.media_unavailable') }}</p>
     <template v-else>
-      <p v-if="loading" role="status" class="text-xs text-theme-subtle">{{ $t('sessions.history.loading') }}</p>
+      <UiLoadingPlaceholder
+        v-if="loading"
+        :label="$t('sessions.history.loading')"
+        class="block max-w-full"
+        :class="element.type === 'file' ? 'sr-only' : element.type === 'record' ? 'h-10 w-48' : 'h-36 w-56'"
+      />
       <button v-else-if="failed" type="button" class="chat-media-link" @click="loadMedia">
         {{ $t('sessions.history.retry') }}
       </button>
@@ -67,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import ChatFile from '../webchat/ChatFile.vue'
 import ChatVoice from '../webchat/ChatVoice.vue'
 import { computed, shallowRef, ref, onMounted, onBeforeUnmount } from 'vue'
