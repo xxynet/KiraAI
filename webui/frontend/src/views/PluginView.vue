@@ -209,12 +209,9 @@
         </button>
       </div>
 
-      <div v-if="mcpServersError" class="flex justify-center items-center py-12">
-        <div class="text-center">
-          <IconInfoCircle class="w-16 h-16 text-red-400 mx-auto mb-4" />
-          <p class="text-red-500">{{ mcpServersError }}</p>
-        </div>
-      </div>
+      <PluginDetailState v-if="mcpServersError" :icon="IconWarning" role="alert" class="py-12">
+        <p class="text-status-danger">{{ mcpServersError }}</p>
+      </PluginDetailState>
 
       <div v-else-if="mcpServers.length === 0" class="flex justify-center items-center py-12">
         <div class="text-center">
@@ -377,12 +374,9 @@
       </div>
 
       <!-- Error -->
-      <div v-else-if="scopeError" class="flex justify-center items-center py-12">
-        <div class="text-center">
-          <IconInfoCircle class="w-16 h-16 text-red-400 mx-auto mb-4" />
-          <p class="text-red-500">{{ scopeError }}</p>
-        </div>
-      </div>
+      <PluginDetailState v-else-if="scopeError" :icon="IconWarning" role="alert" class="py-12">
+        <p class="text-status-danger">{{ scopeError }}</p>
+      </PluginDetailState>
 
       <template v-else>
         <template v-for="(resources, type) in scopeResources" :key="type">
@@ -1216,7 +1210,7 @@ import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
 import {
-  IconPuzzle, IconExternalLink, IconInfoCircle, IconServer, IconUpload, IconRefresh,
+  IconPuzzle, IconExternalLink, IconServer, IconUpload, IconRefresh,
   IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash,
 } from '@/components/icons'
 import type { PluginComponent, PluginItem, McpServerItem, McpToolItem, PluginStoreSource, PluginStoreItem, PluginUpdateCheckItem, PluginTask, PluginUpdateQueueItem, ScopeEntry, ScopeResponse } from '@/types'
