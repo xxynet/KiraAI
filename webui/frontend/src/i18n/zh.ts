@@ -1669,6 +1669,8 @@ export default {
     next: '下一步',
     back: '上一步',
     finish: '完成',
+    completed_hint: '你可以随时在管理后台调整这些设置。',
+    get_started: '开始使用',
     model_setup: '模型配置',
     edit_provider: '修改配置',
     chat_model: '对话模型',
