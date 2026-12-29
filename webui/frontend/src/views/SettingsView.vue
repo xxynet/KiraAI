@@ -786,7 +786,7 @@ const customSnapshot = computed(() => JSON.stringify({
   collapsedIcons: sidebarCollapsedIcons.value,
   seasonal: seasonal.value,
   layout: sidebarLayout.value,
-  hiddenItems: sidebarHiddenItems.value,
+  hiddenItems: [...sidebarHiddenItems.value].sort(),
 }))
 const savedCustomSnapshot = ref('')
 const customDirty = computed(() => savedCustomSnapshot.value !== customSnapshot.value)
