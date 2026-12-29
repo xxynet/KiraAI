@@ -256,32 +256,56 @@
     </div>
 
     <!-- System Tab -->
-    <div v-show="activeTab === 'system'" class="space-y-6">
-      <div>
-        <h4 class="text-base font-semibold text-theme-strong mb-4">{{ $t('settings.system_title') }}</h4>
-        <p class="text-sm text-theme-subtle mb-4">{{ $t('settings.system_restart_desc') }}</p>
-        <button
-          type="button"
-          class="px-4 py-2 text-sm font-medium bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+    <div v-show="activeTab === 'system'" class="space-y-4">
+      <section aria-labelledby="access-title" class="flex flex-wrap items-center gap-4 rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4 sm:p-5">
+        <div class="flex min-w-0 flex-auto items-start gap-3 sm:flex-1">
+          <span class="rounded-lg bg-action-subtle p-2.5 text-action">
+            <IconKey class="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h4 id="access-title" class="font-semibold text-theme-strong">{{ $t('settings.system_access') }}</h4>
+              <span
+                v-if="typeof authEnabled === 'boolean'"
+                class="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium leading-none"
+                :class="authEnabled ? 'bg-[var(--color-success-soft)] text-green-800 dark:text-green-300' : 'bg-[var(--color-warning-soft)] text-amber-800 dark:text-amber-300'"
+              >
+                {{ $t(authEnabled ? 'settings.system_auth_on' : 'settings.system_auth_off') }}
+              </span>
+            </div>
+            <p role="status" class="mt-1 text-sm text-theme-subtle">
+              {{ $t(authDescription) }}
+            </p>
+          </div>
+        </div>
+        <UiButton v-if="authEnabled === true" class="w-full text-sm font-medium sm:w-auto" @click="openChangeTokenModal()">
+          {{ $t('settings.token_submit') }}
+        </UiButton>
+        <UiButton v-else-if="authEnabled === 'error'" variant="secondary" class="w-full text-sm sm:w-auto" @click="loadAuthConfig">
+          {{ $t('header.retry') }}
+        </UiButton>
+      </section>
+
+      <section aria-labelledby="maintenance-title" class="flex flex-wrap items-center gap-4 rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4 sm:p-5">
+        <div class="flex min-w-0 flex-auto items-start gap-3 sm:flex-1">
+          <span class="rounded-lg bg-red-50 p-2.5 text-status-danger dark:bg-red-900/20">
+            <IconServer class="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div>
+            <h4 id="maintenance-title" class="font-semibold text-theme-strong">{{ $t('settings.system_title') }}</h4>
+            <p class="mt-1 text-sm text-theme-subtle">{{ $t('settings.system_restart_desc') }}</p>
+          </div>
+        </div>
+        <UiButton
+          variant="danger"
+          class="inline-flex w-full items-center justify-center gap-2 text-sm font-medium sm:w-auto"
           :disabled="restarting"
           @click="restartConfirmRef?.open()"
         >
+          <IconRefresh class="h-4 w-4" :class="{ 'animate-spin': restarting }" aria-hidden="true" />
           {{ restarting ? $t('header.restarting') : $t('settings.system_restart') }}
-        </button>
-      </div>
-
-      <!-- Change Access Token -->
-      <div v-if="authEnabled">
-        <h4 class="text-base font-semibold text-theme-strong mb-4">{{ $t('settings.token_title') }}</h4>
-        <p class="text-sm text-theme-subtle mb-4">{{ $t('settings.token_desc') }}</p>
-        <button
-          type="button"
-          class="px-4 py-2 text-sm font-medium bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors"
-          @click="openChangeTokenModal()"
-        >
-          {{ $t('settings.token_submit') }}
-        </button>
-      </div>
+        </UiButton>
+      </section>
     </div>
 
     <!-- Customization Tab -->
@@ -633,7 +657,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { StarFilled } from '@element-plus/icons-vue'
-import { IconBook, IconChat, IconCheck, IconCopy, IconExternalLink, IconGithub, IconInfo, IconWarning } from '@/components/icons'
+import { IconBook, IconChat, IconCheck, IconCopy, IconExternalLink, IconGithub, IconInfo, IconKey, IconRefresh, IconServer, IconWarning } from '@/components/icons'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -681,7 +705,24 @@ const appStore = useAppStore()
 const sidebarStore = useSidebarStore()
 const saving = ref(false)
 const activeTab = ref('storage')
-const authEnabled = ref(true)
+const authEnabled = ref<boolean | 'loading' | 'error'>('loading')
+const authDescription = computed(() => {
+  if (authEnabled.value === 'loading') return 'settings.system_auth_loading'
+  if (authEnabled.value === 'error') return 'settings.system_auth_error'
+  return authEnabled.value ? 'settings.token_desc' : 'settings.system_auth_disabled_desc'
+})
+
+async function loadAuthConfig() {
+  authEnabled.value = 'loading'
+  try {
+    const { data } = await getAuthConfig()
+    authEnabled.value = data.auth_enabled
+  } catch (error) {
+    console.error('Failed to load authentication settings:', error)
+    authEnabled.value = 'error'
+  }
+}
+
 
 const projectVersion = ref('dev')
 const projectRepo = 'https://github.com/KiraAI-Dev/KiraAI'
@@ -1091,9 +1132,7 @@ onMounted(() => {
     if (data?.version) projectVersion.value = data.version
   }).catch(() => {})
 
-  getAuthConfig().then(({ data }) => {
-    authEnabled.value = data.auth_enabled
-  }).catch(() => {})
+  loadAuthConfig()
 
   fetchStorageInfo()
   fetchBackupList()
