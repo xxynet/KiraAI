@@ -1477,7 +1477,7 @@ async function loadPluginDetailsContent() {
       pluginReadme.value = readme
     }
   } catch {
-    // README is optional and must not prevent opening plugin details.
+    if (request === pluginDetailsRequest) pluginReadme.value = null
   } finally {
     if (request === pluginDetailsRequest) pluginDetailsOpening.value = false
   }
