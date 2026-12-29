@@ -465,9 +465,6 @@
           <IconRefresh class="w-4 h-4 mr-1" :class="{ 'animate-spin': storeLoading }" />
           <span>{{ $t('common.refresh') }}</span>
         </button>
-        <span v-if="currentStoreSource" class="w-full text-sm text-theme-subtle sm:w-auto sm:ml-1">
-          {{ $t('pluginStore.current_source') }}: <span class="font-medium text-theme-body">{{ currentStoreSource.name }}</span>
-        </span>
         <GitHubAccountButton />
         <div v-if="currentStoreSource && !storeLoading && storePlugins.length > 0" class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
           <label class="flex w-full items-center justify-between gap-2 text-sm text-theme-supporting sm:w-auto sm:justify-start">
