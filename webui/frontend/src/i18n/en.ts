@@ -1669,6 +1669,8 @@ export default {
     next: 'Next',
     back: 'Previous',
     finish: 'Finish',
+    completed_hint: 'You can change these settings anytime in the dashboard.',
+    get_started: 'Get started',
     model_setup: 'Model Setup',
     edit_provider: 'Edit provider',
     chat_model: 'Chat model',

@@ -18,18 +18,21 @@
           >
             <IconLightning class="text-theme-high" :class="started ? 'h-5 w-5' : 'h-8 w-8'" />
           </div>
-          <div class="min-w-0" :class="started ? 'text-left' : 'text-center'">
+          <div class="min-w-0" :class="started ? 'text-left' : 'text-center'" aria-live="polite">
             <h1 class="onboarding-title w-fit font-bold text-theme-high" :class="started ? 'text-lg leading-tight sm:text-xl sm:leading-tight' : 'mx-auto text-3xl'">
               {{ t('onboarding.title') }}
             </h1>
             <p class="onboarding-subtitle w-fit text-theme-supporting" :class="started ? 'mt-0.5 text-xs' : 'mx-auto mt-2 text-base'">
-              {{ t('onboarding.subtitle') }}
+              {{ completed ? t('onboarding.completed_hint') : t('onboarding.subtitle') }}
             </p>
           </div>
           <span v-if="started" class="onboarding-count ml-auto shrink-0 rounded-full bg-status-info-soft px-3 py-1 text-xs font-semibold tabular-nums text-status-info" aria-live="polite">
             {{ step + 1 }} / {{ stepLabels.length }}
           </span>
-          <UiButton v-else class="onboarding-start mt-2 w-28 sm:w-32" @click="setSetupStarted(true)">{{ t('onboarding.start') }}</UiButton>
+          <UiButton v-else-if="completed" class="onboarding-start mt-2 min-w-32" @click="router.replace(chatMethod === 'webchat' ? '/webchat' : '/overview')">
+            {{ t('onboarding.get_started') }}
+          </UiButton>
+          <UiButton v-else class="onboarding-start mt-2 w-28 sm:w-32" @click="setPhase('setup')">{{ t('onboarding.start') }}</UiButton>
         </header>
 
         <ol v-if="started" class="onboarding-progress mb-6 flex gap-2 sm:gap-3" :aria-label="t('onboarding.progress')">
@@ -69,7 +72,7 @@
             </div>
           </div>
           <div class="flex justify-between gap-3">
-            <UiButton type="button" variant="secondary" class="w-28 sm:w-32" @click="setSetupStarted(false)">
+            <UiButton type="button" variant="secondary" class="w-28 sm:w-32" @click="setPhase('welcome')">
               {{ t('onboarding.back') }}
             </UiButton>
             <UiButton type="submit" class="w-28 sm:w-32">{{ t('onboarding.next') }}</UiButton>
@@ -79,7 +82,7 @@
         <KeepAlive>
           <OnboardingModel v-if="step === 1" @back="step--" @next="step++" />
         </KeepAlive>
-        <div v-if="step >= 2" class="min-h-0 space-y-6 overflow-y-auto">
+        <div v-if="started && step >= 2" class="min-h-0 space-y-6 overflow-y-auto">
           <div v-if="step === 2" class="space-y-4">
             <fieldset>
               <legend class="sr-only">{{ t('onboarding.chat_method') }}</legend>
@@ -133,7 +136,7 @@
 
 <script setup lang="ts">
 import axios from 'axios'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { markOnboardingCompleted } from '@/router'
 import { useI18n } from 'vue-i18n'
@@ -155,7 +158,10 @@ const languageOptions = [{ value: 'zh', label: t('onboarding.chinese') }, { valu
 const timezone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone || '')
 const loading = ref(false)
 const errorMessage = ref('')
-const started = ref(false)
+type Phase = 'welcome' | 'setup' | 'completed'
+const phase = ref<Phase>('welcome')
+const started = computed(() => phase.value === 'setup')
+const completed = computed(() => phase.value === 'completed')
 const step = ref(0)
 const chatOptions = [
   { value: 'webchat', titleKey: 'onboarding.webchat', descriptionKey: 'onboarding.webchat_hint' },
@@ -164,13 +170,13 @@ const chatOptions = [
 const chatMethod = ref<typeof chatOptions[number]['value']>('webchat')
 const stepLabels = ['onboarding.basic_settings', 'onboarding.model_setup', 'onboarding.chat_method', 'onboarding.persona']
 
-function setSetupStarted(value: boolean) {
+function setPhase(value: Phase) {
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    started.value = value
+    phase.value = value
     return
   }
   document.startViewTransition(async () => {
-    started.value = value
+    phase.value = value
     await nextTick()
   })
 }
@@ -182,7 +188,7 @@ async function handleSubmit() {
   try {
     await completeOnboarding({ lang: language.value, timezone: timezone.value || null })
     markOnboardingCompleted()
-    await router.push(chatMethod.value === 'webchat' ? '/webchat' : '/overview')
+    setPhase('completed')
   } catch (error: unknown) {
     const detail = axios.isAxiosError(error) ? error.response?.data?.detail : null
     errorMessage.value = typeof detail === 'string' && detail.trim() ? detail : t('onboarding.save_error')
