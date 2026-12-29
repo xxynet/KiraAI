@@ -890,32 +890,15 @@
           </p>
           <p v-else class="text-sm text-theme-faint">{{ $t('plugin.no_description') }}</p>
 
-          <details class="text-sm text-theme-subtle">
-            <summary class="w-fit cursor-pointer text-theme-subtle-hover">{{ $t('plugin.more_info') }}</summary>
-            <dl class="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-              <div class="flex flex-wrap gap-x-2">
-                <dt>{{ $t('plugin.plugin_id') }}</dt>
-                <dd class="font-mono text-theme-high">{{ selectedPlugin.id }}</dd>
-              </div>
-              <div v-if="'category' in selectedPlugin && selectedPlugin.category" class="flex flex-wrap gap-x-2">
-                <dt>{{ $t('plugin.category') }}</dt>
-                <dd class="text-theme-high">{{ storeCategoryName(selectedPlugin) }}</dd>
-              </div>
-              <div v-if="'core_version' in selectedPlugin && selectedPlugin.core_version" class="flex flex-wrap gap-x-2">
-                <dt>{{ $t('plugin.core_version') }}</dt>
-                <dd class="text-theme-high">{{ selectedPlugin.core_version }}</dd>
-              </div>
-              <div v-if="selectedPlugin.tags?.length" class="flex w-full gap-2">
-                <dt class="shrink-0">{{ $t('plugin.tags') }}</dt>
-                <dd class="flex flex-wrap gap-1.5">
-                  <span v-for="tag in selectedPlugin.tags" :key="tag" class="rounded-full bg-action-soft px-2 py-0.5 text-xs font-medium text-action">{{ tag }}</span>
-                </dd>
-              </div>
-            </dl>
-          </details>
-
-          <div class="flex grow flex-col">
-            <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-4 border-b border-divider" @keydown="onPluginDetailsTabKeydown">
+          <div v-if="pluginDetailsOpening" class="flex grow flex-col">
+            <div aria-hidden="true" class="flex h-10 items-center gap-6 border-b border-divider px-3 motion-safe:animate-pulse sm:gap-10">
+              <div class="h-4 w-14 rounded bg-gray-200 dark:bg-gray-700" />
+              <div v-for="index in 2" :key="index" class="h-4 w-9 rounded bg-gray-200 dark:bg-gray-700" />
+            </div>
+            <MarkdownPreview class="py-4" :readme="null" loading :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
+          </div>
+          <div v-else class="flex grow flex-col">
+            <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-divider sm:gap-4" @keydown="onPluginDetailsTabKeydown">
               <button
                 v-for="tab in pluginDetailsTabs"
                 :id="`plugin-details-tab-${tab}`"
@@ -927,16 +910,47 @@
                 :tabindex="pluginDetailsTab === tab ? 0 : -1"
                 class="px-3 py-2 text-sm font-medium border-b-2 transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
                 :class="pluginDetailsTab === tab ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
-                @click="pluginDetailsTab = tab"
+                @click="requestedPluginTab = tab"
               >
-                {{ $t(tab === 'comments' ? 'pluginComments.title' : tab === 'readme' ? 'plugin.readme_title' : 'plugin.components_title') }}
+                {{ $t(pluginDetailsTabLabels[tab]) }}
               </button>
             </div>
-            <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="flex grow flex-col py-4">
-              <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme?.trim()" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
-              <PluginDetailState v-else :icon="IconFileText">
-                <p>{{ $t(selectedInstalledPlugin ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
-              </PluginDetailState>
+            <div v-if="pluginDetailsTabs.includes('readme')" v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="flex grow flex-col py-4">
+              <MarkdownPreview :readme="pluginReadme" :loading="false" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
+            </div>
+            <div v-show="pluginDetailsTab === 'details'" id="plugin-details-panel-details" role="tabpanel" aria-labelledby="plugin-details-tab-details" tabindex="0" class="flex grow flex-col py-4">
+              <dl class="flex flex-wrap gap-3 text-sm text-theme-subtle">
+                <div class="min-w-0 flex-[1_1_13rem] rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <IconPuzzle class="h-4 w-4 text-action" aria-hidden="true" />
+                    {{ $t('plugin.plugin_id') }}
+                  </dt>
+                  <dd class="select-all break-all font-mono font-medium text-theme-high">{{ selectedPlugin.id }}</dd>
+                </div>
+                <div v-if="'category' in selectedPlugin && selectedPlugin.category" class="min-w-0 flex-[1_1_13rem] rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <IconBox class="h-4 w-4 text-action" aria-hidden="true" />
+                    {{ $t('plugin.category') }}
+                  </dt>
+                  <dd class="break-words font-semibold text-theme-high">{{ storeCategoryName(selectedPlugin) }}</dd>
+                </div>
+                <div v-if="'core_version' in selectedPlugin && selectedPlugin.core_version" class="min-w-0 flex-[1_1_13rem] rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <IconCpu class="h-4 w-4 text-action" aria-hidden="true" />
+                    {{ $t('plugin.core_version') }}
+                  </dt>
+                  <dd class="break-words font-semibold text-theme-high">{{ selectedPlugin.core_version }}</dd>
+                </div>
+                <div v-if="selectedPlugin.tags?.length" class="w-full min-w-0 rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <span class="w-4 text-center font-mono text-sm leading-4 text-action" aria-hidden="true">#</span>
+                    {{ $t('plugin.tags') }}
+                  </dt>
+                  <dd class="flex flex-wrap gap-2">
+                    <span v-for="tag in selectedPlugin.tags" :key="tag" class="max-w-full break-words rounded-full bg-action-soft px-3 py-1 text-xs font-medium text-action">{{ tag }}</span>
+                  </dd>
+                </div>
+              </dl>
             </div>
             <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="flex grow flex-col py-4">
               <PluginComments :key="selectedPlugin.id" :plugin-id="selectedPlugin.id" />
@@ -949,7 +963,7 @@
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
                 <button type="button" class="text-action hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
               </PluginDetailState>
-              <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
+              <PluginComponents v-else :components="pluginComponents ?? []" :plugin-id="selectedPlugin.id" />
             </div>
           </div>
         </div>
@@ -1161,7 +1175,7 @@ import { useLocalized } from '@/composables/useLocalized'
 import { notify } from '@/composables/useNotification'
 import { useTheme } from '@/composables/useTheme'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
-import { IconFileText, IconWarning } from '@/components/icons'
+import { IconCpu, IconWarning } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
@@ -1273,22 +1287,33 @@ let taskPollTimer: ReturnType<typeof setTimeout> | null = null
 let taskPollFailures = 0
 let taskQueueRevision = 0
 let taskQueueMounted = true
-type PluginDetailsTab = 'readme' | 'components' | 'comments'
-const pluginDetailsTab = ref<PluginDetailsTab>('readme')
-const pluginComponents = ref<PluginComponent[]>([])
+const pluginDetailsTabLabels = {
+  readme: 'plugin.readme_title',
+  details: 'plugin.details_tab',
+  components: 'plugin.components_title',
+  comments: 'pluginComments.title',
+} as const
+type PluginDetailsTab = keyof typeof pluginDetailsTabLabels
+const requestedPluginTab = ref<PluginDetailsTab>('readme')
+const pluginComponents = ref<PluginComponent[] | null>(null)
 const pluginComponentsLoading = ref(false)
 const pluginComponentsError = ref(false)
 const selectedInstalledPlugin = computed(() => plugins.value.find(item => item.id === selectedPlugin.value?.id))
-const pluginDetailsTabs = computed<PluginDetailsTab[]>(() =>
-  selectedInstalledPlugin.value ? ['readme', 'components', 'comments'] : ['readme', 'comments'],
-)
-watch(pluginDetailsTabs, tabs => {
-  if (!tabs.includes(pluginDetailsTab.value)) pluginDetailsTab.value = 'readme'
-})
 const pluginDetailsVisible = ref(false)
 const selectedPlugin = ref<PluginItem | PluginStoreItem | null>(null)
 const pluginReadme = ref<string | null>(null)
-const pluginReadmeLoading = ref(false)
+const pluginDetailsOpening = ref(false)
+const pluginDetailsTabs = computed<PluginDetailsTab[]>(() => {
+  const tabs: PluginDetailsTab[] = []
+  if (pluginReadme.value?.trim()) tabs.push('readme')
+  tabs.push('details')
+  if (selectedInstalledPlugin.value) tabs.push('components')
+  if (!selectedInstalledPlugin.value?.builtin) tabs.push('comments')
+  return tabs
+})
+const pluginDetailsTab = computed(() =>
+  pluginDetailsTabs.value.includes(requestedPluginTab.value) ? requestedPluginTab.value : 'details',
+)
 const pluginReadmeRef = ref('HEAD')
 let pluginDetailsRequest = 0
 const detailsStoreItem = computed(() => {
@@ -1423,9 +1448,14 @@ function openConfirm(title: string, message: string, buttonText: string, action:
 }
 
 function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: PluginDetailsTab = 'readme') {
-  pluginDetailsTab.value = tab
+  requestedPluginTab.value = tab
   pluginIconFailed.value = false
   selectedPlugin.value = plugin
+  pluginComponents.value = null
+  pluginComponentsError.value = false
+  pluginComponentsLoading.value = false
+  pluginDetailsOpening.value = true
+  pluginReadme.value = null
   pluginDetailsVisible.value = true
   void loadPluginDetailsContent()
 }
@@ -1434,31 +1464,28 @@ async function loadPluginDetailsContent() {
   const plugin = selectedPlugin.value
   if (!plugin) return
   const request = ++pluginDetailsRequest
-  pluginComponents.value = []
-  pluginComponentsError.value = false
-  pluginComponentsLoading.value = false
-  pluginReadme.value = null
   const installedPlugin = selectedInstalledPlugin.value
   const readmeRef = installedPlugin ? 'HEAD' : getStoreReadmeRef('commit_sha' in plugin ? plugin.commit_sha : null)
-  pluginReadmeRef.value = readmeRef
 
   const componentsRequest = installedPlugin && loadPluginComponents(installedPlugin.id, request)
-  pluginReadmeLoading.value = true
   try {
     const readme = installedPlugin
       ? (await getPluginReadme(installedPlugin.id)).data.readme
       : await fetchStoreReadme(pluginDetailsRepo.value, readmeRef)
-    if (request === pluginDetailsRequest) pluginReadme.value = readme
+    if (request === pluginDetailsRequest) {
+      pluginReadmeRef.value = readmeRef
+      pluginReadme.value = readme
+    }
   } catch {
-    // README is optional and must not prevent opening plugin details.
+    if (request === pluginDetailsRequest) pluginReadme.value = null
   } finally {
-    if (request === pluginDetailsRequest) pluginReadmeLoading.value = false
+    if (request === pluginDetailsRequest) pluginDetailsOpening.value = false
   }
   await componentsRequest
 }
 
 async function loadPluginComponents(pluginId: string, request: number) {
-  pluginComponentsLoading.value = true
+  pluginComponentsLoading.value = pluginComponents.value === null || pluginComponentsError.value
   pluginComponentsError.value = false
   try {
     const res = await getPluginComponents(pluginId)
@@ -1482,7 +1509,7 @@ function onPluginDetailsTabKeydown(event: KeyboardEvent) {
     default: return
   }
   event.preventDefault()
-  pluginDetailsTab.value = tabs[nextIndex]!
+  requestedPluginTab.value = tabs[nextIndex]!
   document.getElementById(`plugin-details-tab-${pluginDetailsTab.value}`)?.focus()
 }
 
@@ -1714,7 +1741,8 @@ async function refreshPluginTasks() {
       await loadPlugins()
       const selected = selectedPlugin.value
       if (taskQueueMounted && pluginDetailsVisible.value && selected && selectedInstalledPlugin.value
-        && finishedTasks.some(task => task.operation === 'update' && task.status === 'completed' && task.plugin_id === selected.id)) {
+        && finishedTasks.some(task => task.status === 'completed'
+          && (task.plugin_id ?? storeTaskItem(task)?.id) === selected.id)) {
         void loadPluginDetailsContent()
       }
       for (const task of response.data.filter(task => task.status === 'completed')) {
