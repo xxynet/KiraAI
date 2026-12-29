@@ -890,7 +890,7 @@
           </p>
           <p v-else class="text-sm text-theme-faint">{{ $t('plugin.no_description') }}</p>
 
-          <div v-if="pluginReadmeLoading" class="flex grow flex-col">
+          <div v-if="pluginDetailsOpening" class="flex grow flex-col">
             <div aria-hidden="true" class="flex h-10 items-center gap-6 border-b border-divider px-3 motion-safe:animate-pulse sm:gap-10">
               <div class="h-4 w-14 rounded bg-gray-200 dark:bg-gray-700" />
               <div v-for="index in 2" :key="index" class="h-4 w-9 rounded bg-gray-200 dark:bg-gray-700" />
@@ -963,7 +963,7 @@
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
                 <button type="button" class="text-action hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
               </PluginDetailState>
-              <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
+              <PluginComponents v-else :components="pluginComponents ?? []" :plugin-id="selectedPlugin.id" />
             </div>
           </div>
         </div>
@@ -1295,14 +1295,14 @@ const pluginDetailsTabLabels = {
 } as const
 type PluginDetailsTab = keyof typeof pluginDetailsTabLabels
 const requestedPluginTab = ref<PluginDetailsTab>('readme')
-const pluginComponents = ref<PluginComponent[]>([])
+const pluginComponents = ref<PluginComponent[] | null>(null)
 const pluginComponentsLoading = ref(false)
 const pluginComponentsError = ref(false)
 const selectedInstalledPlugin = computed(() => plugins.value.find(item => item.id === selectedPlugin.value?.id))
 const pluginDetailsVisible = ref(false)
 const selectedPlugin = ref<PluginItem | PluginStoreItem | null>(null)
 const pluginReadme = ref<string | null>(null)
-const pluginReadmeLoading = ref(false)
+const pluginDetailsOpening = ref(false)
 const pluginDetailsTabs = computed<PluginDetailsTab[]>(() => {
   const tabs: PluginDetailsTab[] = []
   if (pluginReadme.value?.trim()) tabs.push('readme')
@@ -1451,6 +1451,11 @@ function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: PluginDeta
   requestedPluginTab.value = tab
   pluginIconFailed.value = false
   selectedPlugin.value = plugin
+  pluginComponents.value = null
+  pluginComponentsError.value = false
+  pluginComponentsLoading.value = false
+  pluginDetailsOpening.value = true
+  pluginReadme.value = null
   pluginDetailsVisible.value = true
   void loadPluginDetailsContent()
 }
@@ -1459,31 +1464,28 @@ async function loadPluginDetailsContent() {
   const plugin = selectedPlugin.value
   if (!plugin) return
   const request = ++pluginDetailsRequest
-  pluginComponents.value = []
-  pluginComponentsError.value = false
-  pluginComponentsLoading.value = false
-  pluginReadmeLoading.value = true
-  pluginReadme.value = null
   const installedPlugin = selectedInstalledPlugin.value
   const readmeRef = installedPlugin ? 'HEAD' : getStoreReadmeRef('commit_sha' in plugin ? plugin.commit_sha : null)
-  pluginReadmeRef.value = readmeRef
 
   const componentsRequest = installedPlugin && loadPluginComponents(installedPlugin.id, request)
   try {
     const readme = installedPlugin
       ? (await getPluginReadme(installedPlugin.id)).data.readme
       : await fetchStoreReadme(pluginDetailsRepo.value, readmeRef)
-    if (request === pluginDetailsRequest) pluginReadme.value = readme
+    if (request === pluginDetailsRequest) {
+      pluginReadmeRef.value = readmeRef
+      pluginReadme.value = readme
+    }
   } catch {
     // README is optional and must not prevent opening plugin details.
   } finally {
-    if (request === pluginDetailsRequest) pluginReadmeLoading.value = false
+    if (request === pluginDetailsRequest) pluginDetailsOpening.value = false
   }
   await componentsRequest
 }
 
 async function loadPluginComponents(pluginId: string, request: number) {
-  pluginComponentsLoading.value = true
+  pluginComponentsLoading.value = pluginComponents.value === null || pluginComponentsError.value
   pluginComponentsError.value = false
   try {
     const res = await getPluginComponents(pluginId)
@@ -1739,7 +1741,8 @@ async function refreshPluginTasks() {
       await loadPlugins()
       const selected = selectedPlugin.value
       if (taskQueueMounted && pluginDetailsVisible.value && selected && selectedInstalledPlugin.value
-        && finishedTasks.some(task => task.operation === 'update' && task.status === 'completed' && task.plugin_id === selected.id)) {
+        && finishedTasks.some(task => task.status === 'completed'
+          && (task.plugin_id ?? storeTaskItem(task)?.id) === selected.id)) {
         void loadPluginDetailsContent()
       }
       for (const task of response.data.filter(task => task.status === 'completed')) {
