@@ -539,10 +539,8 @@ class AuthRoutes(Routes):
             self._login_failures.pop(next(iter(self._login_failures)))
 
     async def token_login(self, payload: TokenLoginRequest, request: Request):
-        current_token = request.app.state.access_token
         client_key = self._login_client_key(request)
         now = monotonic()
-        tokens_match = _tokens_match(payload.access_token, current_token)
         failures = self._recent_login_failures(client_key, now)
         global_failures = self._recent_global_failures(now)
         blocked_since = None
@@ -554,9 +552,7 @@ class AuthRoutes(Routes):
                 if blocked_since is None
                 else max(blocked_since, global_failures[0])
             )
-        # Only wrong attempts are throttled: a valid token must still get in while
-        # an attack is running, otherwise the limiter itself locks the owner out.
-        if blocked_since is not None and not tokens_match:
+        if blocked_since is not None:
             retry_after = max(
                 1, ceil(blocked_since + LOGIN_FAILURE_WINDOW_SECONDS - now)
             )
@@ -565,7 +561,8 @@ class AuthRoutes(Routes):
                 detail="Too many failed login attempts",
                 headers={"Retry-After": str(retry_after)},
             )
-        if not tokens_match:
+        current_token = request.app.state.access_token
+        if not _tokens_match(payload.access_token, current_token):
             self._record_login_failure(client_key, now)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

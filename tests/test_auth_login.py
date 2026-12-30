@@ -1,5 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -51,6 +52,12 @@ async def test_login_failures_are_rate_limited_per_client(clock):
     assert limited.status_code == 429
     assert limited.headers["Retry-After"] == "60"
 
+    with patch.object(auth_routes, "_tokens_match") as compare:
+        blocked = await fail_login(routes, request, "secret-token")
+        assert blocked.status_code == 429
+        assert blocked.headers == limited.headers
+        compare.assert_not_called()
+
     # Another client still gets ordinary 401s.
     assert (await fail_login(routes, make_request(app, host="198.51.100.7"))).status_code == 401
 
@@ -75,8 +82,12 @@ async def test_login_failures_are_rate_limited_across_many_clients(clock):
     assert limited.status_code == 429
     assert limited.headers["Retry-After"] == "60"
 
-    # The owner can still sign in while the global budget is exhausted.
     request = make_request(app, host="203.0.113.99")
+    blocked = await fail_login(routes, request, "secret-token")
+    assert blocked.status_code == 429
+    assert blocked.headers == limited.headers
+
+    clock["now"] += auth_routes.LOGIN_FAILURE_WINDOW_SECONDS
     response = await routes.token_login(TokenLoginRequest(access_token="secret-token"), request)
     assert "kira_token=" in response.headers["set-cookie"]
 
