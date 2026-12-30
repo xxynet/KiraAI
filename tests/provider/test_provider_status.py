@@ -267,6 +267,13 @@ def test_status_api_persists_toggle_and_preserves_models_and_config(api, manager
     assert manager.get_model_client('provider', model_id, 'llm') is not None
 
 
+def test_filter_provider_types_by_model_type(api, manager, monkeypatch):
+    monkeypatch.setitem(ProviderManager._registry, 'other', SimpleNamespace(models={}))
+    assert api.get('/api/provider-types').json() == ['stub', 'other']
+    response = api.get('/api/provider-types?details=true&model_type=llm')
+    assert [item['id'] for item in response.json()] == ['stub']
+
+
 def test_provider_responses_include_configured_models(api, manager):
     providers = api.get('/api/providers')
     provider = api.get('/api/providers/provider')
@@ -835,6 +842,7 @@ async def test_client_initialization_failure_can_retry(manager, monkeypatch):
         ("modelscope", "ModelScopeEmbeddingClient", ModelType.EMBEDDING),
         ("aliyun_bailian", "BailianRerankClient", ModelType.RERANK),
         ("aliyun_bailian", "BailianCosyVoiceTTSClient", ModelType.TTS),
+        ("aliyun_bailian", "BailianDecisionClient", ModelType.DECISION),
         ("typesafe", "TypeSafeDecisionClient", ModelType.DECISION),
     ],
 )

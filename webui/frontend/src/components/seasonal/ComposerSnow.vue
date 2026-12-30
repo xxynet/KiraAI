@@ -1,4 +1,5 @@
 <template>
+  <div v-if="snow" class="frost" aria-hidden="true"></div>
   <div v-if="snow" class="composer-snow" aria-hidden="true">
     <WinterSnow v-if="!covered" contained />
     <svg class="drift" viewBox="0 0 600 6" preserveAspectRatio="none">
@@ -19,10 +20,42 @@ import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import WinterSnow from './WinterSnow.vue'
 
 defineProps<{ covered: boolean }>()
-const { snow } = useSeasonalTouches()
+const { composerSnow: snow } = useSeasonalTouches()
 </script>
 
 <style scoped>
+.frost {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.frost::before,
+.frost::after {
+  content: '';
+  position: absolute;
+  width: min(42%, 220px);
+  aspect-ratio: 2;
+  background: url('./frost.svg') no-repeat center / contain;
+  opacity: 0.78;
+}
+
+.frost::before {
+  top: 0;
+  right: 0;
+}
+
+.frost::after {
+  bottom: 0;
+  left: 0;
+  width: min(31%, 126px);
+  opacity: 0.92;
+  transform: rotate(180deg);
+}
+
 .composer-snow {
   position: absolute;
   inset: auto 0 calc(100% + 3px);

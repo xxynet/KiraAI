@@ -5,13 +5,23 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from io import BytesIO
-from typing import Literal
+from typing import Literal, cast
 from urllib.parse import unquote_to_bytes
 
 from core.auth import OAuthLoginHandler
 from core.chat.message_elements import Image, Record, Video
 
-from .decision_model import ChoiceResponse, DecisionContent, NoulResponse, ScoreResponse
+from .decision_model import (
+    ChoiceQuestion,
+    ChoiceResponse,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
+    DecisionContent,
+    NoulQuestion,
+    NoulResponse,
+    ScoreQuestion,
+    ScoreResponse,
+)
 from .llm_model import LLMRequest, LLMResponse, LLMStreamChunk, RerankResult
 from .model_info import ModelInfo, ModelType, RemoteModelInfo
 
@@ -274,6 +284,10 @@ class DecisionModelClient(BaseModelClient):
         await self.noul("ping", "Is the state ping?")
 
     @abstractmethod
+    async def batch(self, request: DecisionBatchRequest) -> DecisionBatchResponse:
+        """Answer named questions in one request, preserving input order."""
+        raise NotImplementedError
+
     async def noul(
         self,
         state: DecisionContent,
@@ -282,9 +296,12 @@ class DecisionModelClient(BaseModelClient):
         criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
     ) -> NoulResponse:
         """Return the probability that a yes/no question is true."""
-        raise NotImplementedError
+        question = NoulQuestion(instructions=instructions, criteria=criteria)
+        response = await self.batch(
+            DecisionBatchRequest(state=state, questions={"decision": question})
+        )
+        return cast(NoulResponse, response.answers["decision"])
 
-    @abstractmethod
     async def choice(
         self,
         state: DecisionContent,
@@ -293,9 +310,12 @@ class DecisionModelClient(BaseModelClient):
         criteria: dict[str, DecisionContent | None],
     ) -> ChoiceResponse:
         """Select one option from named criteria."""
-        raise NotImplementedError
+        question = ChoiceQuestion(instructions=instructions, criteria=criteria)
+        response = await self.batch(
+            DecisionBatchRequest(state=state, questions={"decision": question})
+        )
+        return cast(ChoiceResponse, response.answers["decision"])
 
-    @abstractmethod
     async def score(
         self,
         state: DecisionContent,
@@ -304,7 +324,11 @@ class DecisionModelClient(BaseModelClient):
         criteria: list[DecisionContent],
     ) -> ScoreResponse:
         """Rate the state against ordered descriptive levels."""
-        raise NotImplementedError
+        question = ScoreQuestion(instructions=instructions, criteria=criteria)
+        response = await self.batch(
+            DecisionBatchRequest(state=state, questions={"decision": question})
+        )
+        return cast(ScoreResponse, response.answers["decision"])
 
 
 class BaseProvider(ABC):

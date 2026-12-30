@@ -7,6 +7,7 @@ from core.provider.model_sources.openai_compatible import parse_model_limits
 from .cosyvoice_catalog import COSYVOICE_CATALOG, supports_cosyvoice_region
 from .model_clients import (
     BailianCosyVoiceTTSClient,
+    BailianDecisionClient,
     BailianEmbeddingClient,
     BailianImageClient,
     BailianLLMClient,
@@ -61,6 +62,8 @@ def _infer_type(model_id: str) -> str:
         return "embedding"
     if "rerank" in mid:
         return "rerank"
+    if "decision" in mid:
+        return "decision"
     if (
         mid.startswith(("wanx", "flux"))
         or "t2i" in mid
@@ -102,7 +105,7 @@ def _annotate(
 # LLMs). These are NOT a failure fallback: they are only merged AFTER a successful
 # remote listing, and never override a same-id entry already returned by remote.
 #
-# Sources: Aliyun Model Studio official model docs (TTS / STT / image / embedding).
+# Sources: Aliyun Model Studio official model docs (TTS / STT / image / embedding / decision).
 _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
     (COSYVOICE_CATALOG, "tts"),
     (
@@ -220,6 +223,16 @@ _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
         ],
         "rerank",
     ),
+    (
+        [
+            {
+                "id": "decision-model",
+                "name": "Decision Model",
+                "description": "Structured yes/no, choice and score decisions (workspace-scoped endpoint)",
+            },
+        ],
+        "decision",
+    ),
 ]
 
 
@@ -258,11 +271,12 @@ class BailianProvider(BaseProvider):
     - STT: Paraformer / Fun-ASR realtime recognition (local files)
     - Image: Wanxiang async image generation / editing
     - Rerank: text ranking
+    - Decision: workspace-scoped systemone endpoint
 
     Listing policy:
     1. Always fetch OpenAI-compatible GET /models (required; failure raises)
     2. Merge official DashScope-native multimodal models that /models never
-       returns (CosyVoice, Paraformer, Wanxiang, embeddings, rerank)
+       returns (CosyVoice, Paraformer, Wanxiang, embeddings, rerank, decision)
     3. Never use a static list when remote fetch fails
     """
 
@@ -273,6 +287,7 @@ class BailianProvider(BaseProvider):
         ModelType.IMAGE: BailianImageClient,
         ModelType.EMBEDDING: BailianEmbeddingClient,
         ModelType.RERANK: BailianRerankClient,
+        ModelType.DECISION: BailianDecisionClient,
     }
 
     def __init__(self, provider_id, provider_name, provider_config):

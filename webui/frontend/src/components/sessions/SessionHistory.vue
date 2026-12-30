@@ -18,22 +18,22 @@
           :aria-selected="activeTab === tab"
           :aria-controls="panelId(tab)"
           :tabindex="activeTab === tab ? 0 : -1"
-          class="px-1 py-2 text-sm font-medium border-b-2 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
-          :class="activeTab === tab ? 'border-blue-600 text-status-info dark:border-blue-400' : 'border-transparent text-theme-subtle text-theme-subtle-hover'"
+          class="px-1 py-2 text-sm font-medium border-b-2 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
+          :class="activeTab === tab ? 'border-[var(--accent-600)] text-action dark:border-[var(--accent-400)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover'"
           @click="activeTab = tab"
           @keydown="navigateTabs($event, tab)"
         >{{ $t(tab === 'history' ? 'sessions.history.title' : 'sessions.session_data') }}</button>
       </div>
-      <button type="button" class="shrink-0 text-sm text-status-info disabled:opacity-50" :disabled="activeTab === 'history' ? loading : contextLoading" @click="activeTab === 'history' ? loadMessages(true) : loadContext()">{{ $t('common.refresh') }}</button>
+      <button type="button" class="shrink-0 text-sm text-action disabled:opacity-50" :disabled="activeTab === 'history' ? loading : contextLoading" @click="activeTab === 'history' ? loadMessages(true) : loadContext()">{{ $t('common.refresh') }}</button>
     </div>
     <div v-show="activeTab === 'history'" :id="panelId('history')" role="tabpanel" :aria-labelledby="tabId('history')" tabindex="0" ref="messageList" class="px-6 pb-6 min-h-0 overflow-y-auto space-y-4 [overflow-anchor:none]" :aria-busy="loading">
       <SessionHistorySkeleton v-if="loading" :count="messages.length ? 1 : 4" />
       <div v-else-if="error || nextCursor" class="text-center text-sm">
         <div v-if="error" class="text-status-danger" role="alert">
           <p>{{ $t('sessions.history.load_failed') }}</p>
-          <button type="button" class="mt-2 text-status-info" @click="loadMessages(messages.length === 0)">{{ $t('sessions.history.retry') }}</button>
+          <button type="button" class="mt-2 text-action" @click="loadMessages(messages.length === 0)">{{ $t('sessions.history.retry') }}</button>
         </div>
-        <button v-else-if="nextCursor" type="button" class="w-full rounded-lg border border-divider py-2 text-status-info" @click="loadMessages(false)">{{ $t('sessions.history.load_more') }}</button>
+        <button v-else-if="nextCursor" type="button" class="w-full rounded-lg border border-divider py-2 text-action" @click="loadMessages(false)">{{ $t('sessions.history.load_more') }}</button>
       </div>
       <p v-if="!loading && !error && !messages.length" class="py-10 text-center text-theme-subtle">{{ $t('sessions.history.empty') }}</p>
       <article v-for="message in messages" :key="message.id" class="flex" :class="message.direction === 'outgoing' ? 'justify-end' : 'justify-start'">
@@ -88,7 +88,7 @@
       <SessionHistorySkeleton v-if="contextLoading" />
       <div v-else-if="contextError" class="text-center text-sm text-status-danger" role="alert">
         <p>{{ $t('sessions.context.load_failed') }}</p>
-        <button type="button" class="mt-2 text-status-info" @click="loadContext()">{{ $t('sessions.history.retry') }}</button>
+        <button type="button" class="mt-2 text-action" @click="loadContext()">{{ $t('sessions.history.retry') }}</button>
       </div>
       <p v-else-if="!contextMessages.length" class="py-10 text-center text-theme-subtle">{{ $t('sessions.context.empty') }}</p>
       <article v-for="(message, index) in contextMessages" :key="index" class="flex" :class="message.role === 'assistant' ? 'justify-end' : 'justify-start'">

@@ -1,5 +1,5 @@
 <template>
-  <div aria-hidden="true" class="snow" :class="{ compact, contained }">
+  <div aria-hidden="true" class="snow" :class="{ compact, contained, still }">
     <svg
       v-for="flake in flakes"
       :key="flake.left"
@@ -17,19 +17,26 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useSeasonalAppearance } from '@/composables/useSeasonalTouches'
+
+const { density, still } = useSeasonalAppearance()
 const props = defineProps<{ compact?: boolean; contained?: boolean }>()
 
 // Stagger the initial positions so the first frame also works as a still image.
-const flakes = Array.from({ length: props.compact ? 8 : props.contained ? 18 : 36 }, (_, i) => {
-  const duration = (props.contained ? 4 : props.compact ? 7 : 16) + (i * 7) % (props.contained ? 5 : 11)
-  const left = props.contained ? 2 + i * 5.5 + (i * 7 % 3) : (i * 37 + 3) % 99
-  return {
-    left: `${left}%`,
-    width: `${(props.compact ? 6 : 9) + (i * 3) % 7}px`,
-    opacity: 0.24 + (i % 4) * 0.1,
-    animationDuration: `${duration}s`,
-    animationDelay: `${-duration * ((i * 0.618 + 0.15) % 1)}s`,
-  }
+const flakes = computed(() => {
+  const count = Math.round((props.compact ? 8 : props.contained ? 18 : 36) * density.value)
+  return Array.from({ length: count }, (_, i) => {
+    const duration = (props.contained ? 4 : props.compact ? 7 : 16) + (i * 7) % (props.contained ? 5 : 11)
+    const left = props.contained ? 2 + i * 96 / count + i % 3 : (i * 37 + 3) % 99
+    return {
+      left: `${left}%`,
+      width: `${(props.compact ? 6 : 9) + (i * 3) % 7}px`,
+      opacity: 0.24 + (i % 4) * 0.1,
+      animationDuration: `${duration}s`,
+      animationDelay: `${-duration * ((i * 0.618 + 0.15) % 1)}s`,
+    }
+  })
 })
 </script>
 
@@ -75,6 +82,8 @@ const flakes = Array.from({ length: props.compact ? 8 : props.contained ? 18 : 3
   50% { transform: translate(9px, calc(50cqh + 10px)) rotate(70deg); }
   to { transform: translate(-6px, calc(100cqh + 20px)) rotate(145deg); }
 }
+
+.still svg { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
   .snow svg { animation-play-state: paused; }

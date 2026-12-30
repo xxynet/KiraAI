@@ -1,4 +1,4 @@
-VERSION = "v3.5.4"
+VERSION = "v3.5.6"
 
 DEFAULT_CONFIG = {
     "bot_config": {

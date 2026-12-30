@@ -5,7 +5,7 @@
       :key="key"
       type="button"
       :aria-label="label"
-      class="flex h-6 w-6 items-center justify-center rounded-md text-theme-subtle hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-700 focus-visible:ring-2 focus-visible:ring-blue-500"
+      class="flex h-6 w-6 items-center justify-center rounded-md text-theme-subtle hover:bg-gray-100 hover:text-theme-high dark:hover:bg-gray-700 focus-visible:ring-2 focus-visible:ring-[var(--accent-500)]"
       @mouseenter="show($event, label)"
       @mouseleave="hide"
       @focus="show($event, label)"

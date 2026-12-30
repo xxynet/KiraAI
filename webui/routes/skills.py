@@ -125,12 +125,19 @@ class SkillsRoutes(Routes):
 
     @staticmethod
     def _folder_size(path) -> int:
-        return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+        return sum(
+            item.stat().st_size
+            for item in path.rglob("*")
+            if item.is_file() and item.resolve() == item.absolute()
+        )
 
     def _skill_path(self, skill) -> Path:
         skill_path = skill.path.resolve()
         skills_dir = self.lifecycle.skills_manager.skills_dir.resolve()
-        if skill_path.parent != skills_dir:
+        if skill.readonly:
+            if skill_path != skill.path:
+                raise HTTPException(status_code=400, detail="Invalid plugin skill path")
+        elif skill_path.parent != skills_dir:
             raise HTTPException(status_code=400, detail="Invalid skill path")
         if not skill_path.is_dir():
             raise HTTPException(status_code=404, detail="Skill directory not found")
@@ -274,6 +281,10 @@ class SkillsRoutes(Routes):
         try:
             async with self._content_lock:
                 skill = self._get_skill(skill_name)
+                if skill.readonly:
+                    raise HTTPException(
+                        status_code=403, detail="Plugin skills are read-only"
+                    )
 
                 def save_content():
                     content_path = self._file_path(skill, path)
@@ -385,7 +396,7 @@ class SkillsRoutes(Routes):
     def _create_skill_archive(skill_path, archive_path) -> None:
         with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as zip_file:
             for file_path in skill_path.rglob("*"):
-                if file_path.is_file():
+                if file_path.is_file() and file_path.resolve() == file_path.absolute():
                     zip_file.write(file_path, file_path.relative_to(skill_path.parent))
 
     async def list_skills(self):
@@ -407,6 +418,7 @@ class SkillsRoutes(Routes):
                 items.append(
                     SkillItem(
                         id=str(skill.name),
+                        plugin_id=skill.plugin_id,
                         name=str(skill.name),
                         description=str(skill.description),
                         enabled=bool(skill.enabled),
@@ -445,12 +457,13 @@ class SkillsRoutes(Routes):
         archive_path = None
         try:
             skill = self._get_skill(skill_name)
+            skill_path = await asyncio.to_thread(self._skill_path, skill)
             archive_fd, archive_path = tempfile.mkstemp(
                 prefix="kira-skill-", suffix=".zip"
             )
             os.close(archive_fd)
             await asyncio.to_thread(
-                self._create_skill_archive, skill.path, archive_path
+                self._create_skill_archive, skill_path, archive_path
             )
 
             def cleanup_archive() -> None:
@@ -488,6 +501,10 @@ class SkillsRoutes(Routes):
             raise HTTPException(status_code=503, detail="Skills manager not available")
         try:
             async with self._content_lock:
+                if self._get_skill(skill_name).readonly:
+                    raise HTTPException(
+                        status_code=403, detail="Plugin skills are read-only"
+                    )
                 deleted = await asyncio.to_thread(
                     self.lifecycle.skills_manager.delete_skill, skill_name
                 )

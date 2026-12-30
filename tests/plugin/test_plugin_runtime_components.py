@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from core.agent.func_tool_manager import FuncToolManager
+from core.agent.skills_mgr import SkillInfo
 from core.plugin import EventHandler, PageMenu, PluginPage, registry
 from core.plugin.components import PluginComponents
 from core.plugin.handlers import EventType, Priority, event_handler_reg
@@ -34,6 +35,149 @@ def runtime(tmp_path, monkeypatch):
     manager.set_web_app(FastAPI())
     with TestClient(manager._web_app) as client:
         yield ctx, manager, client, tmp_path
+
+
+@pytest.fixture
+def skill_runtime(runtime, monkeypatch):
+    from core.agent import skills_mgr
+
+    ctx, manager, _, root = runtime
+    data = root / "data"
+    (data / "skills").mkdir(parents=True)
+    monkeypatch.setattr(skills_mgr, "get_data_path", lambda: data)
+    monkeypatch.setattr(skills_mgr, "get_config_path", lambda: data)
+    ctx.skills_mgr = skills_mgr.SkillsManager()
+
+    def make_skill(path, name):
+        folder = root / path
+        folder.mkdir(parents=True, exist_ok=True)
+        md = folder / "SKILL.md"
+        md.write_text(
+            f"---\nname: {name}\ndescription: Use {name}\n---\n", encoding="utf-8"
+        )
+        return md
+
+    return ctx, manager, make_skill
+
+
+@pytest.mark.asyncio
+async def test_plugin_skill_batch_is_explicit_and_isolates_failures(skill_runtime):
+    ctx, manager, make = skill_runtime
+    make("data/skills/local", "local")
+    make("bundle/a", "first")
+    make("bundle/b", "broken").write_text("bad", encoding="utf-8")
+    make("bundle/c", "local")
+    make("bundle/d", "first")
+    make("bundle/e", "last")
+    make("bundle/ignored/nested", "nested")
+    ctx.skills_mgr.refresh_skills()
+    assert [s.name for s in ctx.skills_mgr.skills_info] == ["local"]
+    registered = await ctx.register_skill("bundle")
+    assert [s.name for s in registered] == ["first", "last"]
+    assert all(isinstance(s, SkillInfo) for s in registered)
+    assert registered == ctx.skills_mgr.skills_info[1:]
+    components = registry._plugin_components["runtime"]
+    assert components.skills[0] is ctx.skills_mgr.skills_info[1]
+    assert components.skills[0] is not registered[0]
+    registered[0].name = "changed"
+    registered[0].plugin_id = None
+    registered[1].enabled = False
+    assert ctx.skills_mgr.skills_info[1].name == "first"
+    assert ctx.skills_mgr.skills_info[1].plugin_id == "runtime"
+    assert ctx.skills_mgr.skills_info[2].enabled
+    assert await ctx.register_skill("bundle") == []
+    assert await ctx.register_skill("bundle/b") == []
+    assert not await ctx.unregister_skill("local")
+    assert not await manager.unregister_plugin_skill("other", "first")
+    ctx.skills_mgr.set_skill_enabled("last", False)
+    assert not components.skills[1].enabled
+    ctx.skills_mgr.refresh_skills()
+    assert [(s.name, s.enabled) for s in ctx.skills_mgr.skills_info] == [
+        ("local", True),
+        ("first", True),
+        ("last", False),
+    ]
+    assert await ctx.unregister_skill("last")
+    assert [skill.name for skill in components.skills] == ["first"]
+    (last,) = await ctx.register_skill("bundle/e")
+    assert last.name == "last" and not last.enabled
+    assert not ctx.skills_mgr.skills_info[-1].enabled
+    await manager._cleanup_plugin_runtime_components("runtime")
+    assert not components.skills
+    assert [s.name for s in ctx.skills_mgr.skills_info] == ["local"]
+    with pytest.raises(ValueError):
+        await ctx.register_skill("../")
+    with pytest.raises(ValueError):
+        await ctx.register_skill("missing")
+
+
+@pytest.mark.asyncio
+async def test_plugin_skill_conflict_keeps_owner_until_unload(skill_runtime):
+    ctx, manager, make = skill_runtime
+    make("single", "shared")
+    second = make("other/bundle/a", "shared")
+    make("other/bundle/b", "unique")
+    registry._plugin_module_paths["other"] = second.parents[2]
+    manager.plugin_instances["other"] = SimpleNamespace()
+
+    await ctx.register_skill("single")
+    registered = await manager.register_plugin_skill("other", "bundle")
+    assert [s.name for s in registered] == ["unique"]
+    assert not await manager.unregister_plugin_skill("other", "shared")
+    assert ctx.skills_mgr.skills_info[0].plugin_id == "runtime"
+
+    await manager._cleanup_plugin_runtime_components("runtime")
+    (claimed,) = await manager.register_plugin_skill("other", "bundle/a")
+    assert (claimed.name, claimed.plugin_id) == ("shared", "other")
+    await manager._cleanup_plugin_runtime_components("other")
+    assert not ctx.skills_mgr.skills_info
+
+
+@pytest.mark.asyncio
+async def test_refresh_only_reloads_local_skills(skill_runtime):
+    ctx, _, make = skill_runtime
+    make("single", "demo")
+    await ctx.register_skill("single")
+    manager = ctx.skills_mgr
+    (plugin_skill,) = manager.skills_info
+    make("data/skills/local", "local")
+    make("data/skills/conflict", "demo")
+    manager.skills_config.write_text(
+        '{"local": false, "demo": false}', encoding="utf-8"
+    )
+
+    manager.refresh_skills()
+
+    local, retained = manager.skills_info
+    assert local.name == "local" and not local.enabled
+    assert retained is plugin_skill and retained.enabled
+
+
+@pytest.mark.asyncio
+async def test_plugin_skill_read_access_tracks_scope_and_lifecycle(skill_runtime):
+    from core.plugin.builtin_plugins.agent.main import AgentPlugin
+
+    ctx, _, make = skill_runtime
+    md = make("single", "demo")
+    make("single/sub", "nested")
+    sibling = make("sibling", "private")
+    (demo,) = await ctx.register_skill("single")
+    assert demo.name == "demo"
+    agent = AgentPlugin(ctx, {"tools": {"enabled_tools": []}})
+    await agent.initialize()
+    event = SimpleNamespace(sid="test:dm:1")
+    ctx.skills_mgr.set_skill_scope("demo", "allow", [event.sid])
+    assert "Use demo" in await agent.read_file(event, str(md))
+    assert "Permission denied" in await agent.read_file(event, str(sibling))
+    assert "Permission denied" in await agent.read_file(
+        SimpleNamespace(sid="blocked"), str(md)
+    )
+    assert "Permission denied" in await agent.write_file(event, str(md), "changed")
+    ctx.skills_mgr.set_skill_enabled("demo", False)
+    assert "Permission denied" in await agent.read_file(event, str(md))
+    ctx.skills_mgr.set_skill_enabled("demo", True)
+    assert await ctx.unregister_skill("demo")
+    assert "Permission denied" in await agent.read_file(event, str(md))
 
 
 def test_tools_publish_execute_withdraw_and_preserve_request_snapshot(runtime):

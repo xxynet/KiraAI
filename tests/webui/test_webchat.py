@@ -424,6 +424,68 @@ async def test_proactive_delivery_snapshots_loaded_and_updated_profile(store):
 
 
 @pytest.mark.anyio
+async def test_greeting_reminder_only_reaches_current_main_request(store, monkeypatch):
+    from importlib import import_module
+
+    from core.agent.tool import ToolSet
+    from core.chat.message_utils import KiraMessageBatchEvent
+    from core.plugin.handlers import event_handler_reg
+    from core.prompt_manager import Prompt
+    from core.provider import LLMRequest
+    from core.tag import TagSet
+    from core.workflow.src.im.stages.assemble import AssembleRequestStage
+
+    adapter = make_adapter(store)
+    service = WebChatService(adapter, Sessions())
+    await service.save_profile(PROFILE)
+    app = FastAPI()
+    WebChatRoutes(app, SimpleNamespace(webchat=service)).register()
+    app.dependency_overrides[require_auth] = lambda: "admin"
+    payload = {"request_id": str(uuid.uuid4()), "text": "新年快乐！", "effect": "spring_fireworks"}
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        path = "/api/webchat/messages"
+        invalid = await client.post(path, json={**payload, "effect": "custom prompt"})
+        assert invalid.status_code == 422
+        for _ in range(2):
+            assert (await client.post(path, json=payload)).json()["status"] == "sent"
+    await service.submit(str(uuid.uuid4()), "下一条")
+    first = adapter.ctx.event_queue.get_nowait()
+    second = adapter.ctx.event_queue.get_nowait()
+    assert adapter.ctx.event_queue.empty()
+    assert first.message.extra == {"webchat_effect": "spring_fireworks"}
+    assert second.message.extra is None
+    saved = await store.get_message(payload["request_id"])
+    assert saved["chain"] == [{"type": "text", "text": payload["text"]}]
+
+    batch = KiraMessageBatchEvent(
+        supported_elements=["text"], timestamp=first.timestamp, session=first.session,
+        adapter=first.adapter, messages=[first.message, second.message],
+    )
+    for message in batch.messages:
+        message.message_str = message.chain[0].text
+    plugin_type = import_module("core.plugin.builtin_plugins.kira-ai.main").DefaultPlugin
+    plugin = plugin_type(SimpleNamespace(get_timezone=lambda: None), {})
+    handler = SimpleNamespace(exec_handler=plugin.on_llm_req)
+    monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: [handler])
+    request = LLMRequest(tool_set=ToolSet(), user_prompt=[
+        Prompt(m.message_str, name="message", source="system") for m in batch.messages
+    ])
+    services = SimpleNamespace(
+        config=SimpleNamespace(get_config=lambda key, default: default), message_history=None,
+    )
+    ctx = SimpleNamespace(
+        services=services, event=batch, sid=batch.sid, request=request, tag_set=TagSet(),
+        image_mode="vlm_description", incoming_record_ids={}, new_messages=[],
+    )
+    assert await AssembleRequestStage().run(ctx)
+    content = request.messages[-1].content
+    assert content.index("新年快乐！") < content.index("<system_reminder>") < content.index("下一条")
+    assert content.count("此时页面上正绽放着绚丽的烟花。") == 1
+    assert "新年快乐！" in ctx.new_messages[0].content
+    assert "system_reminder" not in ctx.new_messages[0].content
+
+
+@pytest.mark.anyio
 async def test_service_publishes_once_without_reply_lock_or_model_gate(store):
     adapter = make_adapter(store)
     service = WebChatService(adapter, Sessions())
@@ -597,7 +659,7 @@ async def test_upload_archives_media_and_publishes_once_through_normal_adapter(s
     WebChatRoutes(app, SimpleNamespace(webchat=service)).register()
     request_id = str(uuid.uuid4())
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT1sAAAAASUVORK5CYII=")
-    data = {"request_id": request_id, "text": "See attachments", "kinds": ["image", "file"]}
+    data = {"request_id": request_id, "text": "过年好", "kinds": ["image", "file"], "effect": "spring_fireworks"}
     uploads = [("files", ("photo.png", png, "image/png")), ("files", ("../hello.txt", b"hello", "text/plain"))]
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         assert (await client.post("/api/webchat/messages/upload", data=data, files=uploads)).status_code == 401
@@ -618,6 +680,7 @@ async def test_upload_archives_media_and_publishes_once_through_normal_adapter(s
     event = adapter.ctx.event_queue.get_nowait()
     assert not event._is_forced and event.process_strategy == "discard"
     assert [type(element) for element in event.message.chain] == [Text, Image, File]
+    assert event.message.extra == {"webchat_effect": "spring_fireworks"}
     assert event.message.chain[2].name == "hello.txt"
     for element, content in [(event.message.chain[1], png), (event.message.chain[2], b"hello")]:
         assert element.file_type == "data_url"
@@ -903,6 +966,7 @@ async def test_uploaded_file_is_readable_through_normal_pipeline_after_history_d
 
     plugin = AgentPlugin(SimpleNamespace(
         register_tool=Mock(),
+        skills_mgr=SimpleNamespace(skills_info=[]),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()
@@ -1079,6 +1143,7 @@ async def test_webchat_default_file_tools_keep_path_restrictions(tmp_path, monke
     adapter = make_adapter(None)
     plugin = agent_main.AgentPlugin(SimpleNamespace(
         register_tool=Mock(),
+        skills_mgr=SimpleNamespace(skills_info=[]),
         adapter_mgr=SimpleNamespace(get_adapter=lambda name: adapter),
     ), {})
     await plugin.initialize()

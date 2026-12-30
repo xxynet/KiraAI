@@ -21,7 +21,7 @@
             @click="caps[key] = caps[key]?.includes(mode) ? caps[key]?.filter(item => item !== mode) : [...(caps[key] ?? []), mode]"
           >{{ t('provider.capabilities.' + mode) }}</button>
           <button
-            type="button" class="text-xs px-1 text-status-info disabled:cursor-not-allowed disabled:text-theme-subtle"
+            type="button" class="text-xs px-1 text-action disabled:cursor-not-allowed disabled:text-theme-subtle"
             :disabled="restoreDisabled || !!restoring" :aria-busy="restoring === key"
             @click="emit('restore', key)"
           >

@@ -1,5 +1,5 @@
 <template>
-  <svg aria-hidden="true" class="pointer-events-none" viewBox="0 0 48 36" fill="none">
+  <svg aria-hidden="true" class="pointer-events-none" :style="{ scale: 0.7 + density * 0.3 }" viewBox="0 0 48 36" fill="none">
     <g stroke-linejoin="round" stroke-width="1.2">
       <path d="M10 27C12 15 18 3 27 3c8 0 12 7 15 16l-6 1-5-6 5 13Z" fill="#e63946" stroke="#a71d32" />
       <path d="M28 9q4 9 0 16h8l-5-11Z" fill="#b91c36" />
@@ -11,3 +11,9 @@
     </g>
   </svg>
 </template>
+
+<script setup lang="ts">
+import { useSeasonalAppearance } from '@/composables/useSeasonalTouches'
+
+const { density } = useSeasonalAppearance()
+</script>

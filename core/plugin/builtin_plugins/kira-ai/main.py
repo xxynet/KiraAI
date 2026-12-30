@@ -148,16 +148,32 @@ class DefaultPlugin(BasePlugin):
         self, event: KiraMessageBatchEvent, req: LLMRequest, *_
     ) -> None:
         message_index = 0
-        for _i, p in enumerate(req.user_prompt):
+        reminders = []
+        for index, p in enumerate(req.user_prompt):
             if p.name == "message" and p.source == "system":
                 if message_index >= len(event.messages):
                     break
-                formatted_message = self._format_user_message(
-                    event.messages[message_index]
-                )
-                p.content = formatted_message
+                message = event.messages[message_index]
+                p.content = self._format_user_message(message)
                 p.render_template = False
+                if (message.extra or {}).get("webchat_effect") == "spring_fireworks":
+                    reminders.append(index + 1)
                 message_index += 1
+
+        # Insert backwards to keep each reminder next to its triggering message.
+        for index in reversed(reminders):
+            req.user_prompt.insert(
+                index,
+                Prompt(
+                    "<system_reminder>\n"
+                    "用户发送的新春祝福触发了聊天页面的烟花特效，\n"
+                    "此时页面上正绽放着绚丽的烟花。\n"
+                    "</system_reminder>",
+                    name="webchat_effect",
+                    source="system",
+                    persist=False,
+                ),
+            )
 
     @on.llm_response()
     async def on_llm_resp(self, _, resp: LLMResponse) -> None:

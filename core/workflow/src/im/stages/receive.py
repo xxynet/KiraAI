@@ -6,7 +6,7 @@ from core.plugin.handlers import EventType, event_handler_reg
 from core.workflow.base_stage import BaseStage
 
 from ..batching import publish_buffered_messages
-from ..context import IMEventContext
+from ..context import IMBatchContext, IMEventContext
 
 logger = get_logger("message", "cyan")
 
@@ -39,6 +39,21 @@ class ReceiveStage(BaseStage[IMEventContext]):
 
         # Print event
         logger.info(event.get_log_info())
+        return True
+
+
+class ReceiveBatchStage(BaseStage[IMBatchContext]):
+    """Allow plugins to intercept incoming batches before they wait for a turn."""
+
+    async def run(self, ctx: IMBatchContext) -> bool:
+        event = ctx.event
+        for handler in event_handler_reg.get_handlers(
+            event_type=EventType.ON_IM_BATCH_RECEIVED
+        ):
+            await handler.exec_handler(event)
+            if event.is_stopped:
+                logger.info(f"[ON_IM_BATCH_RECEIVED] Event {event.event_id} stopped")
+                return False
         return True
 
 

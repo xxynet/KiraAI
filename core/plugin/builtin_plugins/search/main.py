@@ -4,11 +4,13 @@ import re
 from typing import Literal
 
 from tavily import TavilyClient
+from tavily.errors import ForbiddenError, InvalidAPIKeyError, UsageLimitExceededError
 
 from core.plugin import BasePlugin, logger, register
 
 from .anysearch import AnySearchClient
 from .utils import (
+    ApiKeyPool,
     format_anysearch_domains,
     format_extracted_page,
     format_search_results,
@@ -25,22 +27,27 @@ class SearchPlugin(BasePlugin):
 
     def __init__(self, ctx, cfg: dict) -> None:
         super().__init__(ctx, cfg)
-        self._tavily_key = None
+        self._tavily_keys = ApiKeyPool(None)
         self._provider = "hybrid"
         self._any_client = None
         self._max_results = 5
         self._hybrid_weight = 0.4
-        self.tavily_available = True
+        self.tavily_available = False
         self.anysearch_available = True
 
     async def initialize(self) -> None:
         src = self.plugin_cfg.get("section_source", {}) or {}
         common = self.plugin_cfg.get("section_common", {}) or {}
-        self._tavily_key = src.get("tavily_key")
+        cooldown = common.get(
+            "key_cooldown_minutes", ApiKeyPool.DEFAULT_COOLDOWN_MINUTES
+        )
+        if type(cooldown) is not int or cooldown < 1:
+            cooldown = ApiKeyPool.DEFAULT_COOLDOWN_MINUTES
+        self._tavily_keys = ApiKeyPool(src.get("tavily_key"), cooldown)
+        self.tavily_available = bool(self._tavily_keys)
         self._provider = str(src.get("search_provider") or "hybrid").strip().lower()
         if self._provider not in ("tavily", "anysearch", "hybrid"):
             self._provider = "hybrid"
-        anysearch_key = str(src.get("anysearch_key") or "").strip()
         base = str(src.get("anysearch_base_url") or "").strip().rstrip("/")
         anysearch_base = base or "https://api.anysearch.com"
         try:
@@ -56,12 +63,12 @@ class SearchPlugin(BasePlugin):
         except Exception:
             self._hybrid_weight = 0.4
 
-        if not self._tavily_key:
+        if not self.tavily_available:
             logger.warning("Tavily API key not found. Tavily source unavailable")
-            self.tavily_available = False
         self._any_client = AnySearchClient(
             base_url=anysearch_base,
-            api_key=anysearch_key,
+            api_key=src.get("anysearch_key"),
+            key_cooldown_minutes=cooldown,
             timeout=self._tool_timeout(),
             auto_key_path=self.ctx.get_plugin_data_dir() / "anysearch_auto_key.txt",
         )
@@ -111,6 +118,26 @@ class SearchPlugin(BasePlugin):
 
     # ---------- Tavily 内部逻辑 ----------
 
+    async def _tavily_request(
+        self, operation: Literal["search", "extract"], **kwargs
+    ) -> dict:
+        last_error = None
+        for key in self._tavily_keys.available():
+            try:
+                client = TavilyClient(key)
+                method = client.search if operation == "search" else client.extract
+                return await asyncio.to_thread(method, **kwargs)
+            except Exception as exc:
+                if isinstance(
+                    exc, (InvalidAPIKeyError, ForbiddenError, UsageLimitExceededError)
+                ):
+                    self._tavily_keys.cooldown(key)
+                logger.warning("Tavily %s attempt failed: %r", operation, exc)
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("Tavily 所有密钥均在冷却中，请稍后重试")
+
     async def _tavily_search(
         self, query: str, topic: str = "general", search_depth: str = "basic"
     ) -> dict:
@@ -118,9 +145,8 @@ class SearchPlugin(BasePlugin):
         if not self.tavily_available:
             return {"results": [], "error": "Tavily 不可用（未配置 Key）"}
         try:
-            client = TavilyClient(self._tavily_key)
-            res = await asyncio.to_thread(
-                client.search,
+            res = await self._tavily_request(
+                "search",
                 query=query,
                 topic=topic,
                 search_depth=search_depth,
@@ -128,7 +154,6 @@ class SearchPlugin(BasePlugin):
             )
             return {"results": res.get("results") or [], "error": None}
         except Exception as e:
-            logger.warning("Tavily search failed: %s", e)
             return {"results": [], "error": f"Tavily 搜索失败：{e}"}
 
     async def _any_search(
@@ -355,35 +380,21 @@ class SearchPlugin(BasePlugin):
         extract_depth: Literal["basic", "advanced"] = "basic",
     ) -> str:
         mode = self._resolve_mode()
-        if mode == "tavily":
-            # 强制单源：不可用或失败直接报错，不回退 AnySearch
-            if not self.tavily_available:
-                return "提取失败：Tavily 不可用（未配置 Key），当前为 tavily 单源模式"
+        if mode == "tavily" and not self.tavily_available:
+            return "提取失败：Tavily 不可用（未配置 Key），当前为 tavily 单源模式"
+        if mode in ("tavily", "hybrid") and self.tavily_available:
             try:
-                client = TavilyClient(self._tavily_key)
-                res = await asyncio.to_thread(
-                    client.extract, urls=url, query=query, extract_depth=extract_depth
+                res = await self._tavily_request(
+                    "extract", urls=url, query=query, extract_depth=extract_depth
                 )
                 results = res.get("results") or []
                 if results:
                     return "\n\n".join(format_extracted_page(page) for page in results)
-                return f"未能从 {url} 提取到正文（可能是不支持的格式或页面为空）"
+                if mode == "tavily":
+                    return f"未能从 {url} 提取到正文（可能是不支持的格式或页面为空）"
             except Exception as e:
-                logger.warning("Tavily extract failed: %r", e)
-                return f"Tavily 提取失败：{e}"
-
-        # hybrid 模式优先 Tavily，失败回落 AnySearch；anysearch 单源直接走 AnySearch
-        if mode == "hybrid" and self.tavily_available:
-            try:
-                client = TavilyClient(self._tavily_key)
-                res = await asyncio.to_thread(
-                    client.extract, urls=url, query=query, extract_depth=extract_depth
-                )
-                results = res.get("results") or []
-                if results:
-                    return "\n\n".join(format_extracted_page(page) for page in results)
-            except Exception as e:
-                logger.warning("Tavily extract failed: %r", e)
+                if mode == "tavily":
+                    return f"Tavily 提取失败：{e}"
 
         if not self._any_client:
             return "提取失败：AnySearch 客户端未初始化"

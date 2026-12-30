@@ -53,7 +53,7 @@
     <template v-else>
       <div ref="messageList" @scroll="onMessageScroll" role="log" :aria-label="t('webchat.messages')" dir="ltr" class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div ref="messageContent" dir="ltr" class="mx-auto w-full max-w-[1280px] space-y-4 px-6 py-5">
-          <button v-if="hasOlder" type="button" :disabled="loadingOlder" class="w-full rounded-lg border border-divider py-2 text-sm text-status-info disabled:opacity-50" @click="loadOlder">{{ t(loadingOlder ? 'webchat.loading' : 'sessions.history.load_more') }}</button>
+          <button v-if="hasOlder" type="button" :disabled="loadingOlder" class="w-full rounded-lg border border-divider py-2 text-sm text-action disabled:opacity-50" @click="loadOlder">{{ t(loadingOlder ? 'webchat.loading' : 'sessions.history.load_more') }}</button>
           <p v-if="historyLoaded && !messages.length" class="py-10 text-center text-theme-subtle">{{ t('webchat.empty') }}</p>
           <article v-for="message in messages" :key="message.id" class="flex" :class="message.direction === 'incoming' ? 'justify-end' : 'justify-start'">
             <div class="min-w-0 max-w-[85%] flex flex-col gap-2" :class="message.direction === 'incoming' ? 'items-end' : 'items-start'">
@@ -73,7 +73,7 @@
         </div>
       </div>
       <form class="relative mx-auto mt-auto w-full max-w-[1280px] shrink-0 px-7 pb-5 pt-3" @submit.prevent="send">
-        <div v-if="replyTarget" class="mb-3 flex items-center gap-3 rounded-lg border-l-2 border-blue-500 bg-gray-50 px-3 py-2 dark:bg-gray-800" role="status">
+        <div v-if="replyTarget" class="mb-3 flex items-center gap-3 rounded-lg border-l-2 border-[var(--accent-500)] bg-gray-50 px-3 py-2 dark:bg-gray-800" role="status">
           <div class="min-w-0 flex-1 text-sm text-theme-body">
             <p class="font-medium">{{ t('webchat.replying_to', { name: replyTarget.sender_name }) }}</p>
             <p class="truncate text-theme-subtle">{{ messageText(replyTarget.chain, t) }}</p>
@@ -145,6 +145,7 @@ import { messageText } from '@/components/webchat/messageText'
 import MessageChain from '@/components/sessions/MessageChain.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import ComposerSnow from '@/components/seasonal/ComposerSnow.vue'
+import type { WebChatEffect } from '@/api/webchat'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { deleteWebChatMessage, deleteWebChatMessages, getWebChat, getWebChatMessages, saveWebChatProfile, saveWebChatConfig, sendWebChatMessage } from '@/api/webchat'
 import type { WebChatMessage, WebChatProfile, WebChatAttachment, WebChatConfig } from '@/api/webchat'
@@ -229,7 +230,14 @@ const imagePicker = ref<HTMLInputElement | null>(null)
 const filePicker = ref<HTMLInputElement | null>(null)
 const maxAttachments = 10
 const maxAttachmentBytes = 20 * 1024 * 1024
-let pending: { id: string; text: string; attachments: DraftAttachment[]; replyTo?: string } | null = null
+let pending: { id: string; text: string; attachments: DraftAttachment[]; replyTo?: string; effect?: WebChatEffect } | null = null
+const props = defineProps<{ showCelebration: boolean }>()
+const emit = defineEmits<{ greeting: [start: number] }>()
+let lastGreeting = -Infinity
+function canCelebrate() {
+  return chatActive && props.showCelebration && Date.now() - lastGreeting >= 5000
+    && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 let chatScroll: { top: number; follow: boolean } | null = null
 
 function formatTime(timestamp: number) {
@@ -288,6 +296,11 @@ function removeAttachment(id: string) {
   attachments.value = attachments.value.filter(item => item.id !== id)
 }
 function clearSubmission(submission: NonNullable<typeof pending>) {
+  // The POST response and polling can acknowledge the same request.
+  if (pending?.id === submission.id && submission.effect && canCelebrate()) {
+    lastGreeting = Date.now()
+    emit('greeting', lastGreeting)
+  }
   if (replyTarget.value?.id === submission.replyTo) replyTarget.value = null
   if (draft.value.trim() === submission.text) {
     draft.value = ''
@@ -516,8 +529,14 @@ async function send() {
   }
   const submission = pending
   try {
-    await sendWebChatMessage(submission.id, text, submission.attachments, submission.replyTo)
+    submission.effect = /新年快乐|春节快乐|过年好/.test(text) && canCelebrate() ? 'spring_fireworks' : undefined
+    const { data } = await sendWebChatMessage(submission.id, text, submission.attachments, submission.replyTo, submission.effect)
     if (controller.signal.aborted) return
+    if (data.status !== 'sent') {
+      pending = null
+      error.value = t('webchat.error')
+      return
+    }
     clearSubmission(submission)
     await refresh()
   } catch (cause) { showError(cause) }

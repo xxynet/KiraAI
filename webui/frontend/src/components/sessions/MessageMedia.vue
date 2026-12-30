@@ -9,7 +9,7 @@
       :download="url ? downloadName : undefined"
       :title="url ? $t('sessions.history.download') : undefined"
       :aria-busy="loading"
-      class="flex min-h-20 items-start justify-between gap-4 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+      class="flex min-h-20 items-start justify-between gap-4 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
     >
       <div class="flex min-h-20 min-w-0 flex-1 flex-col justify-between gap-5">
         <p class="line-clamp-2 break-all text-base font-medium text-theme-strong" :title="element.name">{{ element.name || $t('sessions.history.file') }}</p>
@@ -31,7 +31,7 @@
         :aria-label="$t('sessions.history.download')"
         :title="$t('sessions.history.download')"
         :class="{ invisible: !url }"
-        class="chat-media-link flex h-6 w-6 shrink-0 items-center justify-center rounded hover:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+        class="chat-media-link flex h-6 w-6 shrink-0 items-center justify-center rounded hover:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
       >
         <IconDownload aria-hidden="true" class="h-4 w-4" />
       </a>
@@ -46,12 +46,17 @@
         <button type="button" class="chat-media-link" @click="loadMedia">{{ $t('sessions.history.retry') }}</button>
         <p role="alert" class="text-xs text-status-danger">{{ $t('sessions.history.media_failed') }}</p>
       </div>
-      <p v-else-if="loading" role="status" class="text-xs text-theme-subtle">{{ $t('sessions.history.loading') }}</p>
+      <UiLoadingPlaceholder v-else-if="loading" :label="$t('sessions.history.loading')" class="block h-36 w-36 max-w-full" />
       <img v-else-if="url" :src="url" :alt="$t('sessions.history.sticker')" class="max-w-full rounded object-contain" :class="frameless ? 'max-h-40' : 'max-h-full'" @error="failed = true" />
     </div>
     <p v-else-if="element.file_type !== 'archive'" class="text-xs text-theme-subtle">{{ $t('sessions.history.media_unavailable') }}</p>
     <template v-else>
-      <p v-if="loading" role="status" class="text-xs text-theme-subtle">{{ $t('sessions.history.loading') }}</p>
+      <UiLoadingPlaceholder
+        v-if="loading"
+        :label="$t('sessions.history.loading')"
+        class="block max-w-full"
+        :class="element.type === 'file' ? 'sr-only' : element.type === 'record' ? 'h-10 w-48' : 'h-36 w-56'"
+      />
       <button v-else-if="failed" type="button" class="chat-media-link" @click="loadMedia">
         {{ $t('sessions.history.retry') }}
       </button>
@@ -67,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import ChatFile from '../webchat/ChatFile.vue'
 import ChatVoice from '../webchat/ChatVoice.vue'
 import { computed, shallowRef, ref, onMounted, onBeforeUnmount } from 'vue'

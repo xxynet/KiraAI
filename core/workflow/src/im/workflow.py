@@ -9,7 +9,7 @@ from .stages.assemble import AssembleRequestStage
 from .stages.execute import ExecuteAgentStage
 from .stages.finalize import FinalizeStage
 from .stages.prepare import PrepareBatchStage
-from .stages.receive import ReceiveStage, RouteStage
+from .stages.receive import ReceiveBatchStage, ReceiveStage, RouteStage
 from .stages.request import BuildRequestStage
 
 
@@ -27,6 +27,7 @@ class DefaultIMWorkflow(IMWorkflow):
             ReceiveStage(),
             RouteStage(),
         )
+        self.receive_batch_stage = ReceiveBatchStage()
         self.batch_stages: tuple[BaseStage[IMBatchContext], ...] = (
             PrepareBatchStage(),
             BuildRequestStage(),
@@ -51,6 +52,8 @@ class DefaultIMWorkflow(IMWorkflow):
 
     async def handle_batch_event(self, event: KiraMessageBatchEvent):
         ctx = IMBatchContext(self.ctx, event)
+        if not await self.receive_batch_stage.run(ctx):
+            return
         lock = self._get_session_lock(ctx.sid)
         # Keep the history snapshot, model execution and memory save in one turn.
         async with lock, session_media_scope():

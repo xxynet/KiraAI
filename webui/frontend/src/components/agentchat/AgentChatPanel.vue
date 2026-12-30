@@ -101,16 +101,25 @@
           </dd>
         </dl>
         <details class="mt-3 text-theme-subtle" @toggle="scrollToLatest">
-          <summary class="cursor-pointer break-words">{{ t('agent_chat.model') }} · {{ presetModelLabel }}</summary>
+          <summary class="cursor-pointer break-words">
+            {{ t('agent_chat.model') }} ·
+            <UiLoadingPlaceholder v-if="loadingPresets && conversation.presetId && !preset" :label="t('agent_chat.loading_presets')" class="inline-block h-4 w-24 align-middle" />
+            <template v-else>{{ presetModelLabel }}</template>
+          </summary>
           <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-3">
-            <div><dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt><dd class="mt-1 text-theme-body">{{ loadingPresets ? t('agent_chat.loading_presets') : preset?.name || t('agent_chat.unavailable_preset') }}</dd></div>
+            <div>
+              <dt class="text-theme-subtle">{{ t('agent_chat.preset') }}</dt>
+              <dd class="mt-1 text-theme-body">
+                <UiLoadingPlaceholder v-if="loadingPresets && !preset" :label="t('agent_chat.loading_presets')" class="block h-5 w-24" />
+                <template v-else>{{ preset?.name || t('agent_chat.unavailable_preset') }}</template>
+              </dd>
+            </div>
             <div><dt class="text-theme-subtle">{{ t('agent_chat.tools') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? t(`agent_chat.tools_${preset.tool_mode}`) : t('agent_chat.tools_pending') }}</dd></div>
             <div><dt class="text-theme-subtle">{{ t('agent_chat.max_steps') }}</dt><dd class="mt-1 text-theme-body">{{ preset ? (preset.max_steps === -1 ? t('agent_chat.unlimited') : preset.max_steps) : t('agent_chat.default_value') }}</dd></div>
           </dl>
           <p v-if="preset?.description" class="mt-2 whitespace-pre-wrap text-sm text-theme-subtle">{{ preset.description }}</p>
           <p class="mt-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.preset_hint') }}</p>
-          <p v-if="loadingPresets" class="mt-2 text-sm text-theme-subtle">{{ t('agent_chat.loading_presets') }}</p>
-          <p v-else-if="presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
+          <p v-if="!loadingPresets && presetError" role="alert" class="mt-2 text-sm text-status-danger">{{ t('agent_chat.preset_error') }} <button type="button" class="underline" @click="$emit('retry-presets')">{{ t('common.refresh') }}</button></p>
         </details>
       </section>
       <div class="ui-textarea composer-input relative rounded-3xl px-3 pb-3 pt-4">
@@ -142,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { computed, nextTick, onMounted, ref, watch, type DirectiveBinding } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Close, Delete, InfoFilled, Setting, Top } from '@element-plus/icons-vue'
@@ -190,7 +200,7 @@ const presetModelLabel = computed(() => {
     return preset.value.model_name || t(preset.value.model ? 'agent_chat.unavailable_model' : 'agent_chat.default_model')
   }
   if (!conversation.value?.presetId) return t('agent_chat.default_model')
-  return t(props.loadingPresets ? 'agent_chat.loading_presets' : 'agent_chat.unavailable_model')
+  return t('agent_chat.unavailable_model')
 })
 const contextUsage = computed(() => conversation.value?.contextUsage)
 const contextPercent = computed(() => {

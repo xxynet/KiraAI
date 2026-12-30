@@ -6,7 +6,7 @@
         <h3 class="text-lg font-semibold text-theme-strong">
           {{ $t('pages.provider.title') }}
         </h3>
-        <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center" @click="openCreateDialog">
+        <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center" @click="createModal?.open()">
           <IconPlus class="w-5 h-5" />
           <span class="ml-1">{{ $t('provider.add_short') }}</span>
         </button>
@@ -54,7 +54,7 @@
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
           <p class="text-theme-subtle">{{ $t('provider.select_provider') }}</p>
           <button
-            class="mt-4 text-sm text-status-info hover:underline"
+            class="mt-4 text-sm text-action hover:underline"
             @click="goToModelConfig"
           >
             {{ $t('provider.go_to_model_config') }}
@@ -84,16 +84,24 @@
           />
           <div v-if="providerSchema && Object.keys(providerSchema.provider_config || providerSchema).length > 0">
             <ConfigForm
+              :key="selectedId"
               ref="configFormRef"
               v-model="providerConfigValues"
               :schema="providerSchema"
             />
           </div>
           <div v-else-if="schemaError" class="text-red-500 dark:text-red-400 py-2">{{ $t('provider.schema_error') }}</div>
-          <div v-else-if="schemaLoading" class="text-center text-theme-subtle py-4">{{ $t('provider.schema_loading') }}</div>
+          <UiLoadingPlaceholder v-else-if="schemaLoading" :key="selectedId" :label="$t('provider.schema_loading')" class="block">
+            <span class="block space-y-4 motion-safe:animate-pulse">
+              <span v-for="row in 2" :key="row" class="block space-y-2">
+                <span class="block h-5 w-24 rounded bg-gray-200 dark:bg-gray-700" />
+                <span class="block h-10 rounded-lg bg-gray-200 dark:bg-gray-700" />
+              </span>
+            </span>
+          </UiLoadingPlaceholder>
           <div v-else-if="providerSchema?.login_method !== 'oauth'" class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
           <div class="flex justify-end space-x-3 pt-2">
-            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="editingLogin || saving || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
+            <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="editingLogin || saving || schemaLoading || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
               {{ $t('provider.save') }}
             </button>
             <button
@@ -129,7 +137,7 @@
                 <span class="font-medium text-theme-body">{{ $t(`provider.model_group_${modelType}`) }}</span>
               </div>
               <div class="flex items-center gap-1">
-                <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors" @click.stop="openAddModelDialog(modelType)">
+                <button class="p-1 text-action hover:text-[var(--accent-800)] dark:hover:text-action transition-colors" @click.stop="openAddModelDialog(modelType)">
                   <IconPlus class="w-5 h-5" />
                 </button>
                 <button class="p-1 text-status-success hover:text-green-800 dark:hover:text-status-success transition-colors disabled:opacity-50" :disabled="selectedProvider.status !== 'active'" :title="$t('provider.fetch_remote_models')" @click.stop="openFetchRemoteModels(modelType)">
@@ -161,7 +169,7 @@
                       <IconSpinner v-if="healthCheckingKey === `${modelType}:${String(modelId)}`" class="w-5 h-5 animate-spin" />
                       <IconPulse v-else class="w-5 h-5" />
                     </button>
-                    <button class="p-1 text-status-info hover:text-blue-800 dark:hover:text-status-info transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
+                    <button class="p-1 text-action hover:text-[var(--accent-800)] dark:hover:text-action transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="editModel(modelType, String(modelId), modelConfig)">
                       <IconSliders class="w-5 h-5" />
                     </button>
                     <button class="p-1 text-status-danger hover:text-red-800 dark:hover:text-status-danger transition-colors disabled:opacity-50" :disabled="!providerSchema" @click="removeModel(modelType, String(modelId))">
@@ -188,47 +196,7 @@
       </div>
     </div>
 
-    <!-- Create Provider Dialog -->
-    <Modal v-model="createDialogVisible" :content-class="createForm.type ? 'max-w-md' : 'max-w-3xl'" :title="$t('provider.add')">
-      <TypeCardPicker
-        v-if="!createForm.type"
-        v-model="providerSearch"
-        :types="providerTypes"
-        :loading="loadingTypes"
-        :pending="createDialogVisible ? pendingCreateType : ''"
-        :placeholder="$t('provider.search_type')"
-        :empty-text="$t('provider.no_matching_types')"
-        @select="onCreateTypeChange"
-      >
-        <template #fallback><IconCpu class="w-6 h-6 text-theme-subtle" /></template>
-      </TypeCardPicker>
-      <div v-else class="px-6 py-4 flex-1 overflow-y-auto">
-        <button type="button" class="flex items-center gap-2 mb-4 text-sm text-theme-body hover:text-[var(--color-accent)]" :disabled="creating || creatingLogin" @click="onCreateTypeChange('')">
-          <IconChevronDown class="w-4 h-4 rotate-90" />
-          {{ $t('provider.change_type') }}
-          <span class="font-semibold">{{ localize(selectedCreateType, 'display_name', createForm.type) }}</span>
-        </button>
-        <div class="mb-4">
-          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('provider.name') }}</label>
-          <UiInput :model-value="createForm.name" @update:modelValue="onCreateNameInput" type="text" class="w-full rounded-lg px-3 py-2" :placeholder="$t('provider.name_placeholder') || 'Enter provider name...'" />
-        </div>
-        <div v-if="createSchema">
-          <ProviderOAuthLogin
-            v-if="createDialogVisible && createSchema.login_method === 'oauth'"
-            :key="createForm.type"
-            v-model="createForm.config"
-            v-model:busy="creatingLogin"
-            :provider-type="createForm.type"
-            :login-ui="createSchema.login_ui"
-          />
-          <ConfigForm ref="createConfigFormRef" v-model="createForm.config" :schema="createSchema" />
-        </div>
-      </div>
-      <template v-if="createForm.type" #footer>
-        <UiButton variant="secondary" @click="createDialogVisible = false">{{ $t('provider.cancel') }}</UiButton>
-        <UiButton :disabled="creatingLogin || creating || !createSchema || loginRequired" :dim-when-disabled="false" @click="handleCreate">{{ $t('provider.save') }}</UiButton>
-      </template>
-    </Modal>
+    <ProviderCreateModal ref="createModal" :providers="providers" @created="loadProviders" />
 
     <!-- Add/Edit Model Dialog -->
     <Modal
@@ -300,7 +268,7 @@
       <div class="px-6 py-4 flex-1 overflow-hidden flex flex-col">
         <!-- Loading -->
         <div v-if="remoteModelsLoading" class="flex justify-center items-center py-12">
-          <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
+          <IconSpinner class="animate-spin h-8 w-8 text-action" />
           <span class="ml-3 text-theme-supporting">{{ $t('provider.fetch_remote_loading') }}</span>
         </div>
         <!-- Empty -->
@@ -374,16 +342,17 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
 import { useTheme } from '@/composables/useTheme'
 import { notify } from '@/composables/useNotification'
-import { getAvailableName } from '@/utils/availableName'
+import ProviderCreateModal from '@/components/ProviderCreateModal.vue'
 import {
-  getProviders, getProviderTypes, getProviderSchema,
-  createProvider, updateProvider, updateProviderStatus, deleteProvider,
+  getProviders, getProviderSchema,
+  updateProvider, updateProviderStatus, deleteProvider,
   addModel, updateModel, getModels, deleteModel,
   fetchRemoteModels, lookupModelMetadata, syncModels, healthCheck,
 } from '@/api/provider'
@@ -391,13 +360,12 @@ import ProviderOAuthLogin from '@/components/ProviderOAuthLogin.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
-import TypeCardPicker from '@/components/common/TypeCardPicker.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
 import ModelSettings from '@/components/ModelSettings.vue'
 import ModelCapabilityIcons from '@/components/ModelCapabilityIcons.vue'
-import type { ModelMetadata, ConfiguredModel, ProviderModels, ProviderResponse, ProviderType, RemoteModelInfo } from '@/types'
+import type { ModelMetadata, ConfiguredModel, ProviderModels, ProviderResponse, RemoteModelInfo } from '@/types'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -409,7 +377,7 @@ function goToModelConfig() {
 }
 
 const configFormRef = ref<InstanceType<typeof ConfigForm>>()
-const createConfigFormRef = ref<InstanceType<typeof ConfigForm>>()
+const createModal = ref<InstanceType<typeof ProviderCreateModal>>()
 const modelConfigFormRef = ref<InstanceType<typeof ConfigForm>>()
 const confirmModalRef = ref<InstanceType<typeof ConfirmModal>>()
 const healthCheckModalRef = ref<InstanceType<typeof ConfirmModal>>()
@@ -436,8 +404,6 @@ function onConfirmAction() {
 const providers = ref<ProviderResponse[]>([])
 const selectedId = ref<string | null>(null)
 const editingLogin = ref(false)
-const creatingLogin = ref(false)
-const providerTypes = ref<ProviderType[]>([])
 const providerSchema = ref<any>(null)
 const providerConfigValues = ref<Record<string, any>>({})
 const providerModels = ref<ProviderModels>({})
@@ -448,21 +414,8 @@ const togglingIds = ref(new Set<string>())
 const schemaLoading = ref(false)
 const schemaError = ref(false)
 let selectProviderRequestId = 0
-let createTypeChangeId = 0
-
-// Create provider
-const createDialogVisible = ref(false)
-const createForm = ref({ name: '', nameEdited: false, type: '', config: {} as Record<string, any> })
-const createSchema = ref<any>(null)
-const pendingCreateType = ref('')
-const providerSearch = ref('')
-const loadingTypes = ref(false)
-const selectedCreateType = computed(() => providerTypes.value.find(type => type.id === createForm.value.type))
-const loginRequired = computed(() => {
-  const field = createSchema.value?.login_ui?.required_field
-  return !!field && !createForm.value.config[field]
-})
-const creating = ref(false)
+const schemaCache = new Map<string, Record<string, any>>()
+const pendingSchemas = new Map<string, Promise<Record<string, any>>>()
 
 // Add model
 const modelDialogVisible = ref(false)
@@ -582,143 +535,59 @@ async function toggleProviderStatus(provider: ProviderResponse, enabled: boolean
   }
 }
 
+function loadProviderSchema(type: string) {
+  const pending = pendingSchemas.get(type)
+  if (pending) return pending
+
+  const request = getProviderSchema(type).then(({ data }) => {
+    schemaCache.set(type, data)
+    return data
+  }).finally(() => pendingSchemas.delete(type))
+  pendingSchemas.set(type, request)
+  return request
+}
+
 async function selectProvider(id: string) {
-  selectedId.value = id
-  providerSchema.value = null
-  providerConfigValues.value = {}
-  providerModels.value = {}
-  activeModelGroups.value = []
-  providerName.value = ''
-  schemaLoading.value = true
-  schemaError.value = false
-  const currentRequestId = ++selectProviderRequestId
   const provider = providers.value.find(p => p.id === id)
-  if (!provider) {
-    schemaLoading.value = false
-    return
+  if (!provider || (selectedId.value === id && !schemaError.value)) return
+
+  const currentRequestId = ++selectProviderRequestId
+  const isCurrent = () => selectProviderRequestId === currentRequestId && selectedId.value === id
+  if (selectedId.value !== id) {
+    selectedId.value = id
+    providerConfigValues.value = deepClone(provider.config || {})
+    providerName.value = provider.name || ''
+    providerModels.value = {}
+    activeModelGroups.value = []
   }
 
-  // Seed from existing provider data immediately so saveProviderConfig()
-  // has valid values even if the schema request fails.
-  providerConfigValues.value = deepClone(provider.config || {})
-  providerName.value = provider.name || ''
+  providerSchema.value = schemaCache.get(provider.type) ?? null
+  schemaLoading.value = !providerSchema.value
+  schemaError.value = false
 
-  try {
-    const schemaRes = await getProviderSchema(provider.type)
-    if (selectProviderRequestId === currentRequestId) {
-      providerSchema.value = schemaRes.data
-    }
-  } catch (e: any) {
-    console.error('Error loading provider schema:', e)
-    if (selectProviderRequestId === currentRequestId) {
-      providerSchema.value = null
-      schemaError.value = true
-    }
-  } finally {
-    if (selectProviderRequestId === currentRequestId) {
-      schemaLoading.value = false
-    }
-  }
+  const modelsRequest = getModels(id).then(({ data }) => {
+    if (isCurrent()) providerModels.value = deepClone(data || {})
+  }).catch((error) => {
+    console.error('Error loading provider models:', error)
+    if (isCurrent()) providerModels.value = {}
+  })
 
-  try {
-    const modelsRes = await getModels(id)
-    if (selectProviderRequestId === currentRequestId) {
-      providerModels.value = deepClone(modelsRes.data || {})
-    }
-  } catch {
-    if (selectProviderRequestId === currentRequestId) {
-      providerModels.value = {}
-    }
-  }
-}
-
-function openCreateDialog() {
-  pendingCreateType.value = ''
-  providerSearch.value = ''
-  ++createTypeChangeId
-  createForm.value = { name: '', nameEdited: false, type: '', config: {} }
-  createSchema.value = null
-  createDialogVisible.value = true
-  if (!providerTypes.value.length && !loadingTypes.value) {
-    loadingTypes.value = true
-    getProviderTypes(true).then(res => { providerTypes.value = res.data }).catch(() => {
-      notify(t('provider.load_types_failed'), 'error')
-    }).finally(() => { loadingTypes.value = false })
-  }
-}
-
-function onCreateNameInput(value: string | number) {
-  createForm.value.name = String(value)
-  createForm.value.nameEdited = !!createForm.value.name.trim()
-}
-
-async function onCreateTypeChange(type: string) {
-  if (type && pendingCreateType.value === type) return
-  const requestId = ++createTypeChangeId
-  pendingCreateType.value = type
-  if (type) {
+  if (schemaLoading.value) {
     try {
-      const { data } = await getProviderSchema(type)
-      if (requestId !== createTypeChangeId || !createDialogVisible.value) return
-      if (!data) {
-        notify(t('provider.schema_error'), 'error')
-        return
-      }
-      createSchema.value = data
-    } catch {
-      if (requestId === createTypeChangeId && createDialogVisible.value) {
-        notify(t('provider.schema_error'), 'error')
-      }
-      return
+      const schema = await loadProviderSchema(provider.type)
+      if (isCurrent()) providerSchema.value = schema
+    } catch (error) {
+      console.error('Error loading provider schema:', error)
+      if (isCurrent()) schemaError.value = true
     } finally {
-      if (requestId === createTypeChangeId) pendingCreateType.value = ''
+      if (isCurrent()) schemaLoading.value = false
     }
-  } else {
-    createSchema.value = null
   }
-
-  const form = createForm.value
-  form.type = type
-  form.config = {}
-  if (!form.nameEdited) {
-    const providerType = providerTypes.value.find(item => item.id === type)
-    const baseName = localize(providerType, 'display_name', type).trim() || type
-    form.name = type ? getAvailableName(baseName, providers.value.map(provider => provider.name)) : ''
-  }
-}
-
-async function handleCreate() {
-  const name = createForm.value.name.trim()
-  const type = createForm.value.type.trim()
-  if (!name || !type || !createSchema.value || loginRequired.value) {
-    notify(t('provider.fill_required_fields'), 'warning')
-    return
-  }
-  const validateRes = createConfigFormRef.value?.validate()
-  if (validateRes && !validateRes.valid) {
-    notify(validateRes.message || t('configform.invalid_json'), 'error')
-    return
-  }
-  creating.value = true
-  try {
-    await createProvider({
-      name,
-      type,
-      status: 'active',
-      config: createForm.value.config,
-    })
-    createDialogVisible.value = false
-    notify(t('provider.create_success'), 'success')
-    await loadProviders()
-  } catch (error: any) {
-    notify(t('provider.create_failed') + (error?.message ? ': ' + error.message : ''), 'error')
-  } finally {
-    creating.value = false
-  }
+  await modelsRequest
 }
 
 async function saveProviderConfig() {
-  if (!selectedId.value || togglingIds.value.has(selectedId.value)) return
+  if (schemaLoading.value || !selectedId.value || togglingIds.value.has(selectedId.value)) return
   const provider = selectedProvider.value
   if (!provider) return
   if (schemaError.value) {

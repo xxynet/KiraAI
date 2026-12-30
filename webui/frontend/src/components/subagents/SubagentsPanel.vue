@@ -37,7 +37,7 @@
       </div>
     </div>
     <div v-else-if="loading" role="status" class="flex justify-center items-center gap-2 py-12 text-sm text-theme-subtle">
-      <IconSpinner class="animate-spin h-6 w-6 text-status-info" />
+      <IconSpinner class="animate-spin h-6 w-6 text-action" />
       {{ $t('plugin.status_loading') }}
     </div>
     <div v-else-if="!presets.length" class="flex justify-center items-center py-12">
@@ -65,12 +65,15 @@
         @keydown.space.self.prevent="openEditor(preset)"
       >
         <div class="flex items-start justify-between gap-3 mb-3">
-          <div class="min-w-0">
+          <div class="min-w-0 flex flex-col">
             <h4 class="text-base font-semibold text-theme-high truncate" :title="preset.name">{{ preset.name }}</h4>
-            <p class="mt-1 text-xs text-theme-subtle break-all">{{ preset.plugin_id ? $t('plugin.subagents.plugin_source', { plugin: preset.plugin_id }) : $t('plugin.subagents.user_source') }}</p>
+            <CardTag
+              class="self-start mt-1"
+              :label="preset.plugin_id ? $t('plugin.from_plugin', { plugin: preset.plugin_id }) : $t('plugin.subagents.user_source')"
+            />
             <p class="mt-1 text-xs text-theme-subtle">{{ $t(preset.max_steps === -1 ? 'plugin.subagents.summary_unlimited' : 'plugin.subagents.summary', { steps: preset.max_steps, mode: $t('plugin.subagents.mode_' + preset.tool_mode) }) }}</p>
           </div>
-<ToggleSwitch
+          <ToggleSwitch
             class="ml-2"
             :model-value="preset.enabled"
             :disabled="operationsBusy || !!preset.plugin_id"
@@ -151,7 +154,7 @@
             />
             <div v-if="modelsError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ modelsError }}</p>
-              <button type="button" class="mt-1 text-status-info hover:underline" :disabled="saving || modelsLoading" @click="loadModelOptions">{{ $t('common.refresh') }}</button>
+              <button type="button" class="mt-1 text-action hover:underline" :disabled="saving || modelsLoading" @click="loadModelOptions">{{ $t('common.refresh') }}</button>
             </div>
           </div>
           <div>
@@ -170,7 +173,7 @@
             <p class="mt-1 text-xs text-theme-subtle">{{ $t('plugin.subagents.persona_hint') }}</p>
             <div v-if="personasError" role="alert" class="mt-1 text-xs text-status-danger">
               <p class="whitespace-pre-wrap break-words">{{ personasError }}</p>
-              <button type="button" class="mt-1 text-status-info hover:underline" :disabled="saving || personasLoading" @click="loadPersonaOptions">{{ $t('common.refresh') }}</button>
+              <button type="button" class="mt-1 text-action hover:underline" :disabled="saving || personasLoading" @click="loadPersonaOptions">{{ $t('common.refresh') }}</button>
             </div>
           </div>
           <div v-if="form.instruction_source !== 'persona'">
@@ -258,6 +261,7 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
+import CardTag from '@/components/common/CardTag.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import SubagentToolPicker from './SubagentToolPicker.vue'
 

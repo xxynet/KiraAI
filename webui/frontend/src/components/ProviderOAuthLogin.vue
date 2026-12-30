@@ -5,14 +5,14 @@
     @start="start()"
   >
     <template v-if="hint" #hint>
-      <LinkifiedText :text="hint" link-class="text-status-info" />
+      <LinkifiedText :text="hint" link-class="text-action" />
     </template>
     <p v-if="account && !busy" class="mt-3 break-all text-sm text-theme-body">
       {{ localize(loginUi, 'account', '{account}').replace('{account}', () => account) }}
     </p>
     <Modal v-if="welcome" v-model="welcome" content-class="max-w-md" :title="localize(loginUi, 'welcome')">
       <p class="px-6 py-4 text-sm leading-6 text-theme-body">
-        <LinkifiedText :text="hint" link-class="text-status-info" />
+        <LinkifiedText :text="hint" link-class="text-action" />
       </p>
       <template #footer>
         <UiButton @click="welcome = false">{{ localize(loginUi, 'dismiss', t('provider.cancel')) }}</UiButton>

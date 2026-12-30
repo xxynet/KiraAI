@@ -16,6 +16,10 @@
         @click="activeTab = tab.key"
       >
         {{ tab.label }}
+        <span
+          v-if="tab.key === 'custom' && customDirty"
+          class="inline-block h-2 w-2 rounded-full bg-[var(--accent-500)] align-middle"
+        ><span class="sr-only">{{ $t('settings.custom_unsaved') }}</span></span>
       </button>
     </div>
 
@@ -36,7 +40,7 @@
         </div>
 
         <div v-if="storageLoading" class="flex items-center justify-center py-12">
-          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-[var(--accent-600)]"></div>
         </div>
 
         <template v-else-if="storageInfo">
@@ -199,7 +203,7 @@
             :aria-valuemin="0"
             :aria-valuemax="100"
           >
-            <div class="h-full bg-blue-600 rounded-full transition-all" :style="{ width: backupProgress.percent + '%' }"></div>
+            <div class="h-full bg-[var(--accent-600)] rounded-full transition-all" :style="{ width: backupProgress.percent + '%' }"></div>
           </div>
         </div>
 
@@ -229,7 +233,7 @@
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 text-xs font-medium text-status-info hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                  class="px-2.5 py-1 text-xs font-medium text-action hover:bg-action-subtle rounded transition-colors"
                   @click="handleDownloadBackup(backup.filename)"
                 >
                   {{ $t('settings.backup_download') }}
@@ -252,117 +256,177 @@
     </div>
 
     <!-- System Tab -->
-    <div v-show="activeTab === 'system'" class="space-y-6">
-      <div>
-        <h4 class="text-base font-semibold text-theme-strong mb-4">{{ $t('settings.system_title') }}</h4>
-        <p class="text-sm text-theme-subtle mb-4">{{ $t('settings.system_restart_desc') }}</p>
-        <button
-          type="button"
-          class="px-4 py-2 text-sm font-medium bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+    <div v-show="activeTab === 'system'" class="space-y-4">
+      <section aria-labelledby="access-title" class="flex flex-wrap items-center gap-4 rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4 sm:p-5">
+        <div class="flex min-w-0 flex-auto items-start gap-3 sm:flex-1">
+          <span class="rounded-lg bg-action-subtle p-2.5 text-action">
+            <IconKey class="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h4 id="access-title" class="font-semibold text-theme-strong">{{ $t('settings.system_access') }}</h4>
+              <span
+                v-if="typeof authEnabled === 'boolean'"
+                class="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium leading-none"
+                :class="authEnabled ? 'bg-[var(--color-success-soft)] text-green-800 dark:text-green-300' : 'bg-[var(--color-warning-soft)] text-amber-800 dark:text-amber-300'"
+              >
+                {{ $t(authEnabled ? 'settings.system_auth_on' : 'settings.system_auth_off') }}
+              </span>
+            </div>
+            <p role="status" class="mt-1 text-sm text-theme-subtle">
+              {{ $t(authDescription) }}
+            </p>
+          </div>
+        </div>
+        <UiButton v-if="authEnabled === true" class="w-full text-sm font-medium sm:w-auto" @click="openChangeTokenModal()">
+          {{ $t('settings.token_submit') }}
+        </UiButton>
+        <UiButton v-else-if="authEnabled === 'error'" variant="secondary" class="w-full text-sm sm:w-auto" @click="loadAuthConfig">
+          {{ $t('header.retry') }}
+        </UiButton>
+      </section>
+
+      <section aria-labelledby="maintenance-title" class="flex flex-wrap items-center gap-4 rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4 sm:p-5">
+        <div class="flex min-w-0 flex-auto items-start gap-3 sm:flex-1">
+          <span class="rounded-lg bg-red-50 p-2.5 text-status-danger dark:bg-red-900/20">
+            <IconServer class="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div>
+            <h4 id="maintenance-title" class="font-semibold text-theme-strong">{{ $t('settings.system_title') }}</h4>
+            <p class="mt-1 text-sm text-theme-subtle">{{ $t('settings.system_restart_desc') }}</p>
+          </div>
+        </div>
+        <UiButton
+          variant="danger"
+          class="inline-flex w-full items-center justify-center gap-2 text-sm font-medium sm:w-auto"
           :disabled="restarting"
           @click="restartConfirmRef?.open()"
         >
+          <IconRefresh class="h-4 w-4" :class="{ 'animate-spin': restarting }" aria-hidden="true" />
           {{ restarting ? $t('header.restarting') : $t('settings.system_restart') }}
-        </button>
-      </div>
-
-      <!-- Change Access Token -->
-      <div v-if="authEnabled">
-        <h4 class="text-base font-semibold text-theme-strong mb-4">{{ $t('settings.token_title') }}</h4>
-        <p class="text-sm text-theme-subtle mb-4">{{ $t('settings.token_desc') }}</p>
-        <button
-          type="button"
-          class="px-4 py-2 text-sm font-medium bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors"
-          @click="openChangeTokenModal()"
-        >
-          {{ $t('settings.token_submit') }}
-        </button>
-      </div>
+        </UiButton>
+      </section>
     </div>
 
     <!-- Customization Tab -->
     <div v-show="activeTab === 'custom'" class="space-y-6">
-      <div class="flex items-center justify-between gap-4">
-        <div>
-          <label for="sidebar-collapsed-icons" class="block text-sm font-medium text-theme-body">
-            {{ $t('settings.sidebar_collapsed_icons') }}
-          </label>
-          <p id="sidebar-collapsed-icons-description" class="text-xs text-theme-subtle mt-1">
-            {{ $t('settings.sidebar_collapsed_icons_desc') }}
-          </p>
+      <div
+        class="sticky top-20 z-20 flex items-center justify-between gap-3 rounded-xl border bg-[var(--color-surface)] p-3 shadow-sm transition-colors"
+        :class="customDirty ? 'border-[var(--accent-500)]' : 'border-divider'"
+      >
+        <div role="status" class="flex items-center gap-2 text-sm">
+          <IconWarning v-if="customDirty" class="h-5 w-5 shrink-0 text-status-warning" aria-hidden="true" />
+          <IconInfo v-else class="h-5 w-5 shrink-0 text-action" aria-hidden="true" />
+          <span :class="customDirty ? 'font-medium text-theme-strong' : 'text-theme-subtle'">
+            {{ $t(customDirty ? 'settings.custom_unsaved' : 'settings.custom_save_hint') }}
+          </span>
         </div>
-        <ToggleSwitch
-          id="sidebar-collapsed-icons"
-          v-model="sidebarCollapsedIcons"
-          show-state
-          :aria-label="$t('settings.sidebar_collapsed_icons')"
-          aria-describedby="sidebar-collapsed-icons-description"
-        />
+        <UiButton
+          class="shrink-0 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-500)]"
+          :disabled="saving || !customDirty"
+          @click="handleSave"
+        >
+          {{ $t('settings.save') }}
+        </UiButton>
       </div>
 
-      <fieldset>
-        <legend class="text-sm font-medium text-theme-body mb-2">
-          {{ $t('settings.sidebar_group_style') }}
-        </legend>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label
-            v-for="option in sidebarGroupStyleOptions"
-            :key="option.value"
-            class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
-            :class="sidebarGroupStyle === option.value
-              ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-              : 'border-control hover:border-blue-400 dark:hover:border-control'"
-          >
-            <input
-              v-model="sidebarGroupStyle"
-              type="radio"
-              name="sidebar-group-style"
-              :value="option.value"
-              class="w-4 h-4 mt-0.5 shrink-0 accent-blue-600"
-            />
-            <span>
-              <span class="block text-sm font-medium text-theme-body">{{ option.label }}</span>
-              <span class="block text-xs text-theme-subtle mt-1">{{ option.description }}</span>
-            </span>
+      <section class="space-y-5 rounded-lg border border-control p-4">
+        <div>
+          <label for="custom-webui-title" class="block text-sm font-medium text-theme-body mb-2">
+            {{ $t('settings.custom_webui_title') }}
           </label>
+          <UiInput
+            id="custom-webui-title"
+            v-model="customWebUITitle"
+            type="text"
+            class="w-full px-3 py-2 text-sm rounded-lg"
+            :placeholder="$t('settings.custom_webui_title_placeholder')"
+          />
         </div>
-      </fieldset>
 
-      <fieldset class="space-y-4">
-        <legend class="text-sm font-medium text-theme-body">{{ $t('settings.seasonal_touches') }}</legend>
-        <div v-for="effect in seasonalEffects" :key="effect" class="flex items-center justify-between gap-4">
+        <div class="flex items-center justify-between gap-4">
           <div>
-            <label :for="effect" class="block text-sm font-medium text-theme-body">
-              {{ $t(`settings.${effect}`) }}
+            <label for="sidebar-collapsed-icons" class="block text-sm font-medium text-theme-body">
+              {{ $t('settings.sidebar_collapsed_icons') }}
             </label>
-            <p :id="`${effect}-description`" class="text-xs text-theme-subtle mt-1">
-              {{ $t(`settings.${effect}_desc`) }}
+            <p id="sidebar-collapsed-icons-description" class="text-xs text-theme-subtle mt-1">
+              {{ $t('settings.sidebar_collapsed_icons_desc') }}
             </p>
           </div>
           <ToggleSwitch
-            :id="effect"
-            v-model="seasonal[effect]"
+            id="sidebar-collapsed-icons"
+            v-model="sidebarCollapsedIcons"
             show-state
-            :aria-label="$t(`settings.${effect}`)"
-            :aria-describedby="`${effect}-description`"
+            :aria-label="$t('settings.sidebar_collapsed_icons')"
+            aria-describedby="sidebar-collapsed-icons-description"
           />
         </div>
-      </fieldset>
 
-      <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
+        <fieldset>
+          <legend class="text-sm font-medium text-theme-body mb-2">
+            {{ $t('settings.sidebar_group_style') }}
+          </legend>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label
+              v-for="option in sidebarGroupStyleOptions"
+              :key="option.value"
+              class="flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors"
+              :class="sidebarGroupStyle === option.value
+                ? 'border-[var(--accent-500)] bg-action-subtle'
+                : 'border-control hover:border-[var(--accent-400)] dark:hover:border-control'"
+            >
+              <input
+                v-model="sidebarGroupStyle"
+                type="radio"
+                name="sidebar-group-style"
+                :value="option.value"
+                class="ui-radio mt-0.5"
+              />
+              <span>
+                <span class="block text-sm font-medium text-theme-body">{{ option.label }}</span>
+                <span class="block text-xs text-theme-subtle mt-1">{{ option.description }}</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+      </section>
 
-      <div>
-        <label for="custom-webui-title" class="block text-sm font-medium text-theme-body mb-2">
-          {{ $t('settings.custom_webui_title') }}
-        </label>
-        <UiInput
-          id="custom-webui-title"
-          v-model="customWebUITitle"
-          type="text"
-          class="w-full px-3 py-2 text-sm rounded-lg"
-          :placeholder="$t('settings.custom_webui_title_placeholder')"
-        />
-      </div>
+      <section aria-labelledby="seasonal-title" class="rounded-lg border border-control p-4 text-sm text-theme-body">
+        <div class="flex items-center justify-between gap-4">
+          <span id="seasonal-title" class="font-medium">{{ $t('settings.seasonal_touches') }}</span>
+          <div class="flex shrink-0 items-center gap-2">
+            <span class="text-xs text-theme-subtle">{{ $t(seasonal.seasonal_touches ? 'common.on' : 'common.off') }}</span>
+            <ToggleSwitch id="seasonal_touches" v-model="seasonal.seasonal_touches" aria-labelledby="seasonal-title" />
+          </div>
+        </div>
+        <div v-if="seasonal.seasonal_touches" class="mt-4 space-y-4 border-t border-control pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="seasonal-intensity">{{ $t('settings.seasonal_intensity') }}</span>
+            <CustomSelect
+              v-model="seasonal.seasonal_intensity"
+              class="w-36"
+              aria-labelledby="seasonal-intensity"
+              :options="intensityOptions"
+            />
+          </div>
+          <div
+            v-for="effect in seasonalEffects"
+            :key="effect"
+            class="flex items-center justify-between gap-4"
+            :class="{ 'border-t border-control pt-4': effect === 'winter_snow' }"
+          >
+            <span :id="`${effect}-label`">{{ $t(`settings.${effect}`) }}</span>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-xs text-theme-subtle">{{ $t(seasonal[effect] ? 'common.on' : 'common.off') }}</span>
+              <ToggleSwitch :id="effect" v-model="seasonal[effect]" :aria-labelledby="`${effect}-label`" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="space-y-5 rounded-lg border border-control p-4">
+        <SidebarLayoutEditor v-model="sidebarLayout" v-model:hidden-items="sidebarHiddenItems" />
+      </section>
 
       <CollapsibleSection
         v-model:collapsed="customCodeCollapsed"
@@ -396,78 +460,86 @@
           </div>
         </div>
       </CollapsibleSection>
-
-      <div class="flex justify-end">
-        <button
-          type="button"
-          class="px-6 py-2 bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          :disabled="saving"
-          @click="handleSave"
-        >
-          {{ saving ? '...' : $t('settings.save') }}
-        </button>
-      </div>
     </div>
 
     <!-- About Tab -->
-    <div v-show="activeTab === 'about'" class="space-y-6">
-      <div class="flex flex-col items-center py-8">
-        <div class="w-20 h-20 rounded-2xl overflow-hidden mb-4 shadow-lg">
-          <img src="/icon.png" alt="KiraAI" class="w-full h-full object-cover" />
+    <div v-show="activeTab === 'about'" class="mx-auto max-w-3xl space-y-4 text-sm">
+      <section class="glass-card overflow-hidden rounded-2xl">
+        <div class="flex flex-col items-center gap-5 bg-gradient-to-br from-rose-400/10 via-transparent to-amber-400/10 p-6 text-center sm:flex-row sm:p-8 sm:text-left">
+          <img src="/icon.png" alt="" class="h-20 w-20 shrink-0 rounded-2xl object-cover shadow-lg" />
+          <div class="min-w-0">
+            <h2 class="text-2xl font-bold tracking-tight text-theme-strong">KiraAI</h2>
+            <p class="mt-1 text-theme-supporting">{{ $t('settings.about_tagline') }}</p>
+            <div class="mt-3 flex flex-wrap justify-center gap-2 text-xs font-medium sm:justify-start">
+              <span class="inline-flex items-center break-all rounded-full bg-action-highlight px-2.5 py-1 text-[var(--color-action-highlight-text)]">
+                <span class="sr-only">{{ $t('settings.about_version') }}</span> {{ projectVersion }}
+              </span>
+              <span class="rounded-full border border-control px-2.5 py-1 text-theme-supporting">
+                <span class="sr-only">{{ $t('settings.about_license') }}</span> AGPL-3.0
+              </span>
+            </div>
+          </div>
         </div>
-        <h2 class="text-2xl font-bold text-theme-strong">KiraAI</h2>
-        <p class="text-sm text-theme-subtle mt-1">{{ $t('settings.about_tagline') }}</p>
-      </div>
+        <div class="flex flex-col gap-4 border-t border-divider px-6 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div>
+            <h3 class="font-semibold text-theme-strong">{{ $t('settings.about_star_title') }}</h3>
+            <p class="mt-1 leading-relaxed text-theme-subtle">{{ $t('settings.about_star_hint') }}</p>
+          </div>
+          <a
+            :href="projectRepo"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-control bg-[var(--color-surface-raised)] px-4 py-2.5 font-bold text-[#e3ac39] dark:text-[#f4c860] transition-colors hover:border-current hover:bg-[var(--color-surface-raised-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 active:bg-amber-500/10"
+          >
+            <StarFilled class="h-5 w-5" aria-hidden="true" />
+            {{ $t('settings.about_star_action') }}
+            <IconExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+      </section>
 
-      <div class="max-w-md mx-auto space-y-4">
-        <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 space-y-3">
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('settings.about_version') }}</span>
-            <span class="text-sm font-medium text-theme-strong">{{ projectVersion }}</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('settings.about_license') }}</span>
-            <span class="text-sm font-medium text-theme-strong">AGPL-3.0</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('settings.about_repo') }}</span>
-            <a
-              href="https://github.com/KiraAI-Dev/KiraAI"
-              target="_blank"
-              class="text-sm font-medium text-status-info hover:underline"
-            >
-              GitHub
-            </a>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">{{ $t('header.docs') }}</span>
-            <a
-              :href="$t('header.docs_url')"
-              target="_blank"
-              class="text-sm font-medium text-status-info hover:underline"
-            >
-              {{ $t('header.docs_url') }}
-            </a>
-          </div>
-        </div>
-
-        <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 space-y-3">
-          <h4 class="text-sm font-semibold text-theme-body">{{ $t('settings.about_community') }}</h4>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">QQ {{ $t('settings.about_group') }}</span>
-            <span class="text-sm font-medium text-theme-strong">874381335</span>
-          </div>
-          <div class="flex justify-between items-center">
-            <span class="text-sm text-theme-subtle">Discord</span>
-            <a
-              href="https://discord.gg/mRNmVmFHn3"
-              target="_blank"
-              class="text-sm font-medium text-status-info hover:underline"
-            >
-              KiraAI
-            </a>
-          </div>
-        </div>
+      <div class="grid gap-4 md:grid-cols-2">
+        <section class="glass-card rounded-xl p-4">
+          <h3 class="mb-2 px-2 font-semibold text-theme-strong">{{ $t('settings.about_resources') }}</h3>
+          <a
+            v-for="link in projectLinks"
+            :key="link.href"
+            :href="link.href"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex items-center gap-3 rounded-lg px-2 py-3 text-theme-body transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+          >
+            <component :is="link.icon" class="h-5 w-5 shrink-0 text-action" aria-hidden="true" />
+            {{ link.label }}
+            <IconExternalLink class="ml-auto h-4 w-4 shrink-0 text-theme-subtle" aria-hidden="true" />
+          </a>
+        </section>
+        <section class="glass-card rounded-xl p-4">
+          <h3 class="mb-2 px-2 font-semibold text-theme-strong">{{ $t('settings.about_community') }}</h3>
+          <button
+            type="button"
+            class="flex w-full flex-wrap items-center gap-2 rounded-lg px-2 py-3 text-theme-body transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+            :title="$t('settings.about_copy_group')"
+            :aria-label="$t('settings.about_copy_group') + ' ' + qqGroup"
+            @click="copyGroupNumber"
+          >
+            <IconChat class="mr-1 h-5 w-5 text-action" aria-hidden="true" />
+            {{ $t('settings.about_group') }}
+            <span class="ml-auto select-all tabular-nums text-theme-supporting">{{ qqGroup }}</span>
+            <IconCheck v-if="groupCopied" class="h-4 w-4 text-status-success" aria-hidden="true" />
+            <IconCopy v-else class="h-4 w-4 text-theme-subtle" aria-hidden="true" />
+          </button>
+          <a
+            href="https://discord.gg/mRNmVmFHn3"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex items-center gap-3 rounded-lg px-2 py-3 text-theme-body transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+          >
+            <IconChat class="h-5 w-5 text-action" aria-hidden="true" />
+            Discord
+            <IconExternalLink class="ml-auto h-4 w-4 text-theme-subtle" aria-hidden="true" />
+          </a>
+        </section>
       </div>
     </div>
 
@@ -489,7 +561,7 @@
             <label v-for="days in archiveRetentionOptions" :key="days" class="relative cursor-pointer">
               <input v-model="archiveRetentionDays" type="radio" name="storage-archive-retention"
                 :value="days" :disabled="archivePreviewLoading" class="peer sr-only" @change="refreshArchivePreview" />
-              <span class="block rounded-lg px-4 py-2 text-center text-base ring-1 ring-inset ring-transparent transition-colors peer-checked:bg-white peer-checked:shadow-sm peer-checked:ring-gray-300 dark:peer-checked:bg-gray-700 dark:peer-checked:ring-gray-500 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-blue-500 peer-disabled:cursor-wait peer-disabled:opacity-50"
+              <span class="block rounded-lg px-4 py-2 text-center text-base ring-1 ring-inset ring-transparent transition-colors peer-checked:bg-white peer-checked:shadow-sm peer-checked:ring-gray-300 dark:peer-checked:bg-gray-700 dark:peer-checked:ring-gray-500 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent-500)] peer-disabled:cursor-wait peer-disabled:opacity-50"
                 :class="archiveRetentionDays === days ? 'text-theme-strong' : 'text-theme-subtle'">
                 {{ $t('settings.storage_archive_days', { days }) }}
               </span>
@@ -501,7 +573,7 @@
         </p>
         <div v-else-if="archivePreviewFailed" class="flex items-center gap-3 text-sm">
           <span class="text-status-danger">{{ $t('settings.storage_load_failed') }}</span>
-          <button type="button" class="text-status-info" @click="refreshArchivePreview">{{ $t('settings.storage_refresh') }}</button>
+          <button type="button" class="text-action" @click="refreshArchivePreview">{{ $t('settings.storage_refresh') }}</button>
         </div>
         <p v-else class="text-sm text-theme-supporting" aria-live="polite">
           {{ $t('settings.storage_cleanable', { size: formatBytes(selectedStorageCategory.cleanable_bytes), count: selectedStorageCategory.cleanable_count }) }}
@@ -584,9 +656,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
+import { StarFilled } from '@element-plus/icons-vue'
+import { IconBook, IconChat, IconCheck, IconCopy, IconExternalLink, IconGithub, IconInfo, IconKey, IconRefresh, IconServer, IconWarning } from '@/components/icons'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useAppStore } from '@/stores/app'
+import { seasonalIntensities, useAppStore } from '@/stores/app'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useSidebarStore } from '@/stores/sidebar'
 import { normalizeSidebarLayout, type SidebarLayoutEntry } from '@/navigation/sidebarLayout'
 import { notify } from '@/composables/useNotification'
@@ -600,6 +676,7 @@ import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
+import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { applyWebUITitle, CUSTOM_WEBUI_TITLE_KEY } from '@/utils/customWebUI'
 import {
@@ -628,9 +705,55 @@ const appStore = useAppStore()
 const sidebarStore = useSidebarStore()
 const saving = ref(false)
 const activeTab = ref('storage')
-const authEnabled = ref(true)
+const authEnabled = ref<boolean | 'loading' | 'error'>('loading')
+const authDescription = computed(() => {
+  if (authEnabled.value === 'loading') return 'settings.system_auth_loading'
+  if (authEnabled.value === 'error') return 'settings.system_auth_error'
+  return authEnabled.value ? 'settings.token_desc' : 'settings.system_auth_disabled_desc'
+})
+
+async function loadAuthConfig() {
+  authEnabled.value = 'loading'
+  try {
+    const { data } = await getAuthConfig()
+    authEnabled.value = data.auth_enabled
+  } catch (error) {
+    console.error('Failed to load authentication settings:', error)
+    authEnabled.value = 'error'
+  }
+}
+
 
 const projectVersion = ref('dev')
+const projectRepo = 'https://github.com/KiraAI-Dev/KiraAI'
+const qqGroup = '874381335'
+const projectLinks = computed(() => [
+  { icon: IconGithub, label: t('settings.about_repo'), href: projectRepo },
+  { icon: IconBook, label: t('header.docs'), href: t('header.docs_url') },
+])
+
+const groupCopied = ref(false)
+let groupCopyTimer: ReturnType<typeof setTimeout> | undefined
+
+async function copyGroupNumber() {
+  clearTimeout(groupCopyTimer)
+  groupCopied.value = false
+  try {
+    const copied = await copyTextToClipboard(qqGroup)
+    if (disposed) return
+    if (!copied) {
+      notify(t('settings.about_copy_failed'), 'error')
+      return
+    }
+    groupCopied.value = true
+    clearTimeout(groupCopyTimer)
+    groupCopyTimer = setTimeout(() => { groupCopied.value = false }, 1500)
+    notify(t('settings.about_group_copied'), 'success')
+  } catch (error) {
+    notify(`${t('settings.about_copy_failed')} ${error}`, 'error')
+  }
+}
+
 
 const tabs = computed(() => [
   { key: 'storage', label: t('settings.tab_storage') },
@@ -645,13 +768,29 @@ const customCodeCollapsed = ref(true)
 const customWebUITitle = ref('')
 const sidebarGroupStyle = ref(appStore.sidebarGroupStyle)
 const sidebarCollapsedIcons = ref(appStore.sidebarCollapsedIcons)
-const seasonalEffects = ['christmas_decorations', 'winter_snow'] as const
-const seasonal = ref({
-  christmas_decorations: appStore.christmasDecorations,
-  winter_snow: appStore.winterSnow,
-})
+const seasonal = ref({ ...appStore.seasonal })
+const seasonalEffects = [
+  'seasonal_motion', 'seasonal_composer', 'seasonal_theme',
+  'winter_snow', 'christmas_decorations', 'new_year_decorations', 'spring_festival_decorations',
+] as const
+const intensityOptions = computed(() => seasonalIntensities.map(value => ({
+  value, label: t(`settings.seasonal_${value}`),
+})))
 const sidebarLayout = ref<SidebarLayoutEntry[] | null>(normalizeSidebarLayout(sidebarStore.layout))
 const sidebarHiddenItems = ref([...sidebarStore.hiddenItems])
+const customSnapshot = computed(() => JSON.stringify({
+  title: customWebUITitle.value,
+  css: customCSS.value,
+  js: customJS.value,
+  groupStyle: sidebarGroupStyle.value,
+  collapsedIcons: sidebarCollapsedIcons.value,
+  seasonal: seasonal.value,
+  layout: sidebarLayout.value,
+  hiddenItems: [...sidebarHiddenItems.value].sort(),
+}))
+const savedCustomSnapshot = ref('')
+const customDirty = computed(() => savedCustomSnapshot.value !== customSnapshot.value)
+
 const sidebarGroupStyleOptions = computed(() => [
   { value: 'section', label: t('settings.sidebar_group_style_section'), description: t('settings.sidebar_group_style_section_desc') },
   { value: 'nested', label: t('settings.sidebar_group_style_nested'), description: t('settings.sidebar_group_style_nested_desc') },
@@ -987,13 +1126,13 @@ onMounted(() => {
   customCSS.value = localStorage.getItem('custom_css') || ''
   customJS.value = localStorage.getItem('custom_js') || ''
 
+  savedCustomSnapshot.value = customSnapshot.value
+
   apiClient.get('/version').then(({ data }) => {
     if (data?.version) projectVersion.value = data.version
   }).catch(() => {})
 
-  getAuthConfig().then(({ data }) => {
-    authEnabled.value = data.auth_enabled
-  }).catch(() => {})
+  loadAuthConfig()
 
   fetchStorageInfo()
   fetchBackupList()
@@ -1002,6 +1141,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  clearTimeout(groupCopyTimer)
   clearTimeout(backupPollTimer)
   backupPollController.abort()
 })
@@ -1036,12 +1176,13 @@ async function handleSave() {
     localStorage.setItem('custom_js', customJS.value)
     appStore.setSidebarGroupStyle(sidebarGroupStyle.value)
     appStore.setSidebarCollapsedIcons(sidebarCollapsedIcons.value)
-    appStore.setSeasonalTouches(seasonal.value.christmas_decorations, seasonal.value.winter_snow)
+    appStore.setSeasonalTouches(seasonal.value)
     sidebarStore.setLayout(sidebarLayout.value)
     sidebarStore.setHiddenItems(sidebarHiddenItems.value)
     applyWebUITitle(customWebUITitle.value)
     applyCustomCSS()
     applyCustomJS()
+    savedCustomSnapshot.value = customSnapshot.value
 
     notify(t('settings.saved'), 'success')
   } catch (error) {

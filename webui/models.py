@@ -357,6 +357,9 @@ class PluginComponent(BaseModel):
         "provider",
         "adapter",
         "adapter_capability",
+        "skill",
+        "subagent",
+        "webui_theme",
     ]
     name: str
     description: str | dict[str, str] = ""
@@ -513,6 +516,7 @@ class McpServerCreateRequest(BaseModel):
 class SkillItem(BaseModel):
     id: str
     name: str
+    plugin_id: str | None = None
     description: str = ""
     enabled: bool = True
     path: str = ""

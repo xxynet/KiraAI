@@ -6,7 +6,6 @@ import re
 import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from typing import Literal
 
 from openai import (
     APIConnectionError,
@@ -21,6 +20,8 @@ from core.chat.message_elements import Image
 from core.logging_manager import get_logger
 from core.provider import (
     ChoiceResponse,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
     DecisionContent,
     DecisionModelClient,
     DecisionUsage,
@@ -34,7 +35,12 @@ from core.provider import (
     ProviderAPIError,
     ScoreResponse,
 )
-from core.provider.decision_model import validate_decision_content
+from core.provider.decision_model import (
+    ChoiceQuestion,
+    DecisionQuestion,
+    NoulQuestion,
+    validate_decision_content,
+)
 from core.provider.openai_compatible import (
     OpenAICompatibleLLMClient,
     OpenAILLMClientBase,
@@ -517,85 +523,52 @@ class OpenAIDecisionClient(DecisionModelClient):
             return content
         return json.dumps(content, ensure_ascii=False, allow_nan=False)
 
-    async def noul(
-        self,
-        state: DecisionContent,
-        instructions: DecisionContent | None = None,
-        *,
-        criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
-    ) -> NoulResponse:
-        validate_decision_content(state)
-        if criteria is not None and not isinstance(criteria, dict):
-            raise ValueError("Noul criteria must be a dictionary")
-        parts = [self._decision_text(instructions)] if instructions is not None else []
-        for key, description in (criteria or {}).items():
-            if key not in ("true", "false"):
-                raise ValueError("Noul criteria must use only 'true' and 'false' keys")
-            if description is not None:
-                parts.append(f"{key}: {self._decision_text(description)}")
-        prompt = "\n".join(parts).strip()
-        if not prompt:
-            raise ValueError("Noul requires instructions or a true/false criterion")
-        return await self._request(state, {"type": "predicate", "instructions": prompt})
-
-    async def choice(
-        self,
-        state: DecisionContent,
-        instructions: DecisionContent | None = None,
-        *,
-        criteria: dict[str, DecisionContent | None],
-    ) -> ChoiceResponse:
-        validate_decision_content(state)
-        if not isinstance(criteria, dict) or not 2 <= len(criteria) <= 255:
-            raise ValueError("Choice requires between 2 and 255 options")
-        choices = []
-        for value, description in criteria.items():
-            if not isinstance(value, str):
-                raise ValueError("Choice keys must be strings")
-            option = {"value": value}
-            if description is not None:
-                option["description"] = self._decision_text(description)
-            choices.append(option)
-        return await self._request(
-            state,
-            {
+    def _prepare_question(self, question: DecisionQuestion):
+        instructions = question.instructions
+        prompt = self._decision_text(instructions) if instructions is not None else None
+        if isinstance(question, NoulQuestion):
+            parts = [prompt] if prompt is not None else []
+            for key, description in (question.criteria or {}).items():
+                if description is not None:
+                    parts.append(f"{key}: {self._decision_text(description)}")
+            prompt = "\n".join(parts).strip()
+            if not prompt:
+                raise ValueError("Noul requires instructions or a true/false criterion")
+            return {"type": "predicate", "instructions": prompt}, None
+        if isinstance(question, ChoiceQuestion):
+            if len(question.criteria) < 2:
+                raise ValueError("Choice requires between 2 and 255 options")
+            choices = []
+            for value, description in question.criteria.items():
+                option = {"value": value}
+                if description is not None:
+                    option["description"] = self._decision_text(description)
+                choices.append(option)
+            return {
                 "type": "choice",
-                "instructions": self._decision_text(instructions)
-                if instructions is not None
+                "instructions": prompt
+                if prompt is not None
                 else "Select the best matching choice.",
                 "choices": choices,
-            },
-        )
+            }, None
+        legend = {str(i): level for i, level in enumerate(question.criteria)}
+        levels = [
+            {"label": label, "description": self._decision_text(level)}
+            for label, level in legend.items()
+        ]
+        return {
+            "type": "score",
+            "instructions": prompt
+            if prompt is not None
+            else "Rate the input against the ordered levels.",
+            "levels": levels,
+        }, legend
 
-    async def score(
-        self,
-        state: DecisionContent,
-        instructions: DecisionContent | None = None,
-        *,
-        criteria: list[DecisionContent],
-    ) -> ScoreResponse:
-        validate_decision_content(state)
-        if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
-            raise ValueError("Score requires between 2 and 10 levels")
-        legend = {}
-        levels = []
-        for index, level in enumerate(criteria):
-            label = str(index)
-            legend[label] = level
-            levels.append({"label": label, "description": self._decision_text(level)})
-        return await self._request(
-            state,
-            {
-                "type": "score",
-                "instructions": self._decision_text(instructions)
-                if instructions is not None
-                else "Rate the input against the ordered levels.",
-                "levels": levels,
-            },
-            legend=legend,
-        )
-
-    async def _request(self, state: DecisionContent, question: dict, *, legend=None):
+    async def batch(self, request: DecisionBatchRequest) -> DecisionBatchResponse:
+        prepared = {
+            name: self._prepare_question(q) for name, q in request.questions.items()
+        }
+        state = request.state
         evidence = (
             state
             if isinstance(state, str)
@@ -603,24 +576,42 @@ class OpenAIDecisionClient(DecisionModelClient):
         )
         try:
             response = await self.client.decisions.create(
-                model=self.model.model_name, input=evidence, questions=[question]
+                model=self.model.model_name,
+                input=evidence,
+                questions=[item[0] for item in prepared.values()],
             )
         except (APIError, json.JSONDecodeError) as exc:
             raise ProviderAPIError(f"OpenAI Decisions API error: {exc}") from exc
 
         try:
-            (answer,) = response.answers
+            if len(response.answers) != len(prepared):
+                raise ValueError("Mismatched questions")
+            usage = DecisionUsage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+            )
+            answers = {
+                name: self._parse_answer(
+                    response.model, usage, answer, question, legend
+                )
+                for (name, (question, legend)), answer in zip(
+                    prepared.items(), response.answers, strict=True
+                )
+            }
+            return DecisionBatchResponse(
+                model=response.model, usage=usage, answers=answers
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ProviderAPIError(f"Invalid OpenAI decision response: {exc}") from exc
+
+    @staticmethod
+    def _parse_answer(model, usage, answer, question, legend):
+        try:
             if answer.type == "refusal":
                 raise ProviderAPIError("OpenAI refused the decision question")
             if answer.type != question["type"]:
                 raise ValueError("Unexpected decision answer type")
-            metadata = {
-                "model": response.model,
-                "usage": DecisionUsage(
-                    input_tokens=response.usage.input_tokens,
-                    output_tokens=response.usage.output_tokens,
-                ),
-            }
+            metadata = {"model": model, "usage": usage}
             if answer.type == "predicate":
                 return NoulResponse(type="noul", noul=answer.probability, **metadata)
 

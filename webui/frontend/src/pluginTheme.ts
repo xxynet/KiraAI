@@ -25,7 +25,7 @@ function isValidThemeValue(value: string): boolean {
 
 /** Apply server-owned overrides without changing the built-in theme tokens. */
 export function applyPluginTheme(style: HTMLStyleElement, theme: PluginWebUITheme) {
-  const rules = (['light', 'dark'] as const).map(mode => {
+  const variants = (['light', 'dark'] as const).map(mode => {
     const declarations = Object.entries(theme[mode]).map(([name, value]) => {
       if (!/^--[a-z][a-z0-9-]*$/.test(name) || typeof value !== 'string' ||
           !isValidThemeValue(value)) {
@@ -36,5 +36,6 @@ export function applyPluginTheme(style: HTMLStyleElement, theme: PluginWebUIThem
     const selector = mode === 'dark' ? ':root:root.dark' : ':root:root:not(.dark)'
     return `${selector}{${declarations}}`
   }).join('\n')
+  const rules = '@layer pluginTheme{' + variants + '}'
   if (style.textContent !== rules) style.textContent = rules
 }

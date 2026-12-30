@@ -11,7 +11,7 @@
         :disabled="disabled" aria-haspopup="dialog" :aria-expanded="open"
         :aria-label="multiple ? title : title + ' · ' + summary" :title="summary" @click="show"
       >
-        <IconSearch class="h-4 w-4 text-theme-subtle" />
+        <IconChevronDown class="custom-select-arrow" width="20" height="20" aria-hidden="true" />
       </button>
     </div>
     <Modal v-model="open" :title="title" content-class="max-w-xl">
@@ -21,7 +21,7 @@
             :placeholder="t('picker.search')" :aria-label="t('picker.search')"
             @keydown.down.prevent="focusFirstResult()"
             @keydown.enter.prevent="onEnter" />
-          <button v-if="multiple && allowCustom" type="button" class="text-sm text-status-info disabled:opacity-50"
+          <button v-if="multiple && allowCustom" type="button" class="text-sm text-action disabled:opacity-50"
             :disabled="!query.trim() || selected.has(query.trim())" @click="addCustom">{{ t('picker.add') }}</button>
         </div>
         <label v-if="multiple" class="mb-2 flex cursor-pointer items-center gap-2 self-start px-6 text-sm text-theme-body">
@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconCheck, IconSearch } from '@/components/icons'
+import { IconCheck, IconChevronDown } from '@/components/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import CollapsibleSection from './CollapsibleSection.vue'

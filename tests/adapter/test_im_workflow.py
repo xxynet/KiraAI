@@ -233,7 +233,7 @@ async def test_main_model_receives_filtered_tools_from_available_presets(process
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("stop_at", [
-    None, EventType.ON_IM_BATCH_MESSAGE, EventType.ON_LLM_REQUEST,
+    None, EventType.ON_IM_BATCH_RECEIVED, EventType.ON_IM_BATCH_MESSAGE, EventType.ON_LLM_REQUEST,
     EventType.AFTER_XML_PARSE, EventType.ON_MESSAGE_SENT, EventType.ON_STEP_RESULT, EventType.ON_FINAL_RESULT,
 ])
 async def test_plugin_stop_preserves_stage_boundaries_and_finalization(processor, monkeypatch, stop_at):
@@ -254,11 +254,11 @@ async def test_plugin_stop_preserves_stage_boundaries_and_finalization(processor
     await instance.im_workflow.handle_batch_event(batch())
 
     order = [
-        EventType.ON_IM_BATCH_MESSAGE, EventType.ON_LLM_REQUEST,
+        EventType.ON_IM_BATCH_RECEIVED, EventType.ON_IM_BATCH_MESSAGE, EventType.ON_LLM_REQUEST,
         EventType.ON_LLM_RESPONSE, EventType.AFTER_XML_PARSE,
         EventType.ON_MESSAGE_SENT, EventType.ON_STEP_RESULT, EventType.ON_FINAL_RESULT,
     ]
-    if stop_at in (EventType.ON_IM_BATCH_MESSAGE, EventType.ON_LLM_REQUEST):
+    if stop_at in (EventType.ON_IM_BATCH_RECEIVED, EventType.ON_IM_BATCH_MESSAGE, EventType.ON_LLM_REQUEST):
         assert observed == order[:order.index(stop_at) + 1]
         model.chat.assert_not_awaited()
         instance.im_workflow.ctx.session_manager.update_memory.assert_not_called()
@@ -266,7 +266,7 @@ async def test_plugin_stop_preserves_stage_boundaries_and_finalization(processor
     else:
         expected = order
         if stop_at == EventType.AFTER_XML_PARSE:
-            expected = order[:4] + [EventType.ON_FINAL_RESULT]
+            expected = order[:order.index(stop_at) + 1] + [EventType.ON_FINAL_RESULT]
             instance.message_delivery.send_message_chain.assert_not_awaited()
         else:
             instance.message_delivery.send_message_chain.assert_awaited_once()
@@ -1642,6 +1642,30 @@ async def test_plugin_context_steers_running_im_turn_by_session_or_id(processor,
     assert [message.content for message in memory[2:-1]] == instructions
     assert not plugin_context.steer_main_agent(event.sid, "after completion")
     assert not plugin_context.steer_main_agent("sess_test", "after completion")
+
+
+@pytest.mark.anyio
+async def test_batch_received_can_stop_before_waiting_for_session_lock(processor, monkeypatch):
+    instance, model = processor
+    workflow = instance.im_workflow
+    event = batch()
+    intercept = AsyncMock(side_effect=lambda incoming: incoming.stop())
+    later = AsyncMock()
+
+    def handlers(event_type):
+        if event_type == EventType.ON_IM_BATCH_RECEIVED:
+            return [SimpleNamespace(exec_handler=intercept), SimpleNamespace(exec_handler=later)]
+        return []
+
+    monkeypatch.setattr(event_handler_reg, "get_handlers", handlers)
+    async with workflow._get_session_lock(event.sid):
+        await asyncio.wait_for(workflow.handle_batch_event(event), timeout=5)
+
+    intercept.assert_awaited_once_with(event)
+    later.assert_not_awaited()
+    workflow.ctx.message_history.record_incoming_safely.assert_not_awaited()
+    model.chat.assert_not_awaited()
+    workflow.ctx.session_manager.update_memory.assert_not_awaited()
 
 
 @pytest.mark.anyio

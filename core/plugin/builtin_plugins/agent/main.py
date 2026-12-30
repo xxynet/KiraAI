@@ -558,12 +558,28 @@ class AgentPlugin(BasePlugin):
         except (OSError, RuntimeError, ValueError):
             return False
 
+    def _can_read_plugin_skill(self, session_id: str, path: str) -> bool:
+        skills = self.ctx.skills_mgr
+        try:
+            target = self._resolve_path(path).resolve()
+            return any(
+                s.plugin_id is not None
+                and s.enabled
+                and target.is_relative_to(s.path)
+                and skills.is_skill_allowed(s.name, session_id)
+                for s in skills.skills_info
+            )
+        except (OSError, RuntimeError, ValueError):
+            return False
+
     def _is_file_path_allowed(
         self, sid: str, path: str, allowed_prefixes: tuple, *, write: bool = False
     ) -> bool:
         shared = is_shared_file_session_allowed(sid, self._file_access)
         if not shared and self._is_path_allowed(path, ("data/files",)):
             return False
+        if not write and self._can_read_plugin_skill(sid, path):
+            return True
         return self._is_path_allowed(path, allowed_prefixes) or (
             shared
             and is_extra_path_allowed(
