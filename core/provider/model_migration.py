@@ -12,8 +12,8 @@ from core.config import ConfigError
 from core.config.config_field import ConfigType, SectionField
 
 from .model_identity import (
-    DEFAULT_MODEL_TYPES,
     MODEL_CONFIG_VERSION,
+    normalize_default_models,
     resolve_model_reference,
     validate_model_names,
 )
@@ -81,13 +81,7 @@ def migrate_model_config(config: dict) -> bool:
     for provider in providers.values():
         if isinstance(provider, dict):
             changed = migrate_provider_models(provider) or changed
-    for key, kind in DEFAULT_MODEL_TYPES.items():
-        if key in models:
-            normalized = resolve_model_reference(providers, models[key], kind)
-            if normalized != models[key]:
-                models[key] = normalized
-                changed = True
-    return changed
+    return normalize_default_models(providers, models) or changed
 
 
 def migrate_model_select_fields(config: dict, fields, providers: dict) -> bool:

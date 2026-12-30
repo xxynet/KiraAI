@@ -29,17 +29,15 @@ class ImageCacheMixin:
             )
 
     async def get_image_desc_cache(self, md5: str) -> dict | None:
-        stmt = select(ImageDescCache).where(ImageDescCache.md5 == md5)
+        # Plugins read this public result via both subscription and dict.get().
+        stmt = select(
+            ImageDescCache.md5,
+            ImageDescCache.description,
+            ImageDescCache.count,
+            ImageDescCache.last_seen,
+        ).where(ImageDescCache.md5 == md5)
         row = await self.db.fetch_one(stmt)
-        if row is None:
-            return None
-        item = row["ImageDescCache"]
-        return {
-            "md5": item.md5,
-            "description": item.description,
-            "count": item.count,
-            "last_seen": item.last_seen,
-        }
+        return dict(row) if row is not None else None
 
     async def update_image_desc_cache(
         self,

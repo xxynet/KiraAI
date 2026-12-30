@@ -7,6 +7,7 @@ import zipfile
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ from webui.routes.auth import require_auth
 def backup_routes(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "get_data_path", lambda: tmp_path)
     monkeypatch.setattr(settings.SettingsRoutes, "_maintenance_lock", asyncio.Lock())
-    return settings.SettingsRoutes(FastAPI()), tmp_path
+    return settings.SettingsRoutes(FastAPI(), SimpleNamespace(db_service=None)), tmp_path
 
 
 @pytest.fixture
@@ -379,7 +380,7 @@ async def test_background_backup_returns_immediately_and_reuses_active_task(back
         assert await routes.list_backups() == []
         archive_path, = (data_path / "backups").glob("*.zip")
         assert archive_path.with_suffix(".zip.part").exists()
-        reloaded_routes = settings.SettingsRoutes(FastAPI())
+        reloaded_routes = settings.SettingsRoutes(FastAPI(), SimpleNamespace(db_service=None))
         assert await reloaded_routes.list_backups() == []
         for endpoint in (
             routes.download_backup, routes.delete_backup, routes.restore_from_backup,
@@ -672,7 +673,7 @@ async def test_marked_backup_is_hidden_and_blocked_after_routes_reload(backup_ro
     marker_path = archive_path.with_suffix(".zip.part")
     marker_path.touch()
     original_archive = archive_path.read_bytes()
-    routes = settings.SettingsRoutes(FastAPI())
+    routes = settings.SettingsRoutes(FastAPI(), SimpleNamespace(db_service=None))
     routes.app.dependency_overrides[require_auth] = lambda: True
     routes.register()
 

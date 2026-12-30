@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, TypeVar, overload
 
 from core.adapter import BaseAdapter, BaseCapability
+from core.agent.skills_mgr import SkillInfo
 from core.tag import BaseTag
 from core.utils.tool_utils import BaseTool
 
@@ -381,6 +382,22 @@ class RegistrationMixin:
         if not plugin_id:
             raise RuntimeError("Plugin context is not associated with a loaded plugin")
         return await self.plugin_mgr.unregister_plugin_subagent(plugin_id, preset_id)
+
+    async def register_skill(self, relative_path: str) -> list[SkillInfo]:
+        """Register a skill or its immediate child skills and return copies of successful entries.
+
+        Paths are relative to the plugin root. A direct SKILL.md takes precedence.
+        Invalid or duplicate skills are logged and skipped independently.
+        """
+        return await self.plugin_mgr.register_plugin_skill(
+            self._component_plugin_id(), relative_path
+        )
+
+    async def unregister_skill(self, name: str) -> bool:
+        """Withdraw one skill owned by the calling plugin without deleting files."""
+        return await self.plugin_mgr.unregister_plugin_skill(
+            self._component_plugin_id(), name
+        )
 
     async def register_provider(self, relative_path: str) -> str:
         """Register a Provider directory for the calling plugin."""

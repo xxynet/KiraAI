@@ -6,25 +6,29 @@ import pytest
 from openai import Timeout
 
 from core.chat.message_elements import Image
+from core.provider import ModelInfo, ModelType
 from core.provider.src.openai.model_clients import OpenAIImageClient
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n"
 PNG_BASE64 = base64.b64encode(PNG_BYTES).decode()
 
 
-def _client():
-    return object.__new__(OpenAIImageClient)
+def _client(model_config=None):
+    return OpenAIImageClient(ModelInfo(
+        model_type=ModelType.IMAGE,
+        model_id="internal-image-id",
+        model_name="gpt-image-1",
+        provider_id="test",
+        provider_name="Test",
+        provider_config={"base_url": "https://example.com/v1", "api_key": "test-api-key"},
+        model_config=model_config or {},
+    ))
 
 
 def _configured_client(images_api):
-    client = _client()
-    client.model = SimpleNamespace(
-        model_id="internal-image-id", model_name="gpt-image-1",
-        model_config={"endpoint": "v1/image", "size": "1024x1024"},
-    )
+    client = _client({"endpoint": "v1/image", "size": "1024x1024"})
     sdk_client = MagicMock(images=images_api)
-    sdk_client.__aenter__.return_value = sdk_client
-    client._build_client = lambda: sdk_client
+    client.client = sdk_client
     return client
 
 
@@ -36,14 +40,7 @@ def _configured_client(images_api):
 async def test_build_client_preserves_sdk_timeout_and_connection_limit(
     model_config, expected_timeout
 ):
-    client = _client()
-    client.model = SimpleNamespace(
-        provider_config={
-            "base_url": "https://example.com/v1",
-            "api_key": "test-api-key",
-        },
-        model_config=model_config,
-    )
+    client = _client(model_config)
 
     async with client._build_client() as sdk_client:
         expected = {

@@ -6,13 +6,26 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import ts from 'typescript'
 
-const { descriptor } = parse(readFileSync(new URL('../src/views/AdapterView.vue', import.meta.url), 'utf8'))
-const script = compileScript(descriptor, { id: 'adapter-error-test' }).content
-const compiled = ts.transpileModule(script, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText
+function compile(path) {
+  const { descriptor } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+  const script = compileScript(descriptor, { id: 'adapter-error-test' }).content
+  return ts.transpileModule(script, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText
+}
+const view = compile('../src/views/AdapterView.vue')
+const modal = compile('../src/components/AdapterFormModal.vue')
+const onboarding = compile('../src/components/OnboardingAdapter.vue')
+const adapterList = ts.transpile(readFileSync(new URL('../src/composables/useAdapterList.ts', import.meta.url), 'utf8'), {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+})
 
-function setup() {
+const names = {}
+runInNewContext(ts.transpile(readFileSync(new URL('../src/utils/availableName.ts', import.meta.url), 'utf8'), {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+}), { exports: names })
+
+function setup(compiled = view, api = {}, adapters = []) {
   const pending = []
   const timers = new Map()
   const notifications = []
@@ -23,7 +36,12 @@ function setup() {
     console: { error() {} },
     setTimeout(callback) { const id = timers.size + 1; timers.set(id, callback); return id },
     clearTimeout(id) { timers.delete(id) },
-    require(id) {
+    require: function resolveModule(id) {
+      if (id === '@/composables/useAdapterList') {
+        const list = {}
+        runInNewContext(adapterList, { exports: list, require: resolveModule, Error })
+        return list
+      }
       if (id === 'vue') return {
         ...Vue, onMounted(fn) { mounted = fn }, onBeforeUnmount(fn) { unmounted = fn }, watch() {},
       }
@@ -31,17 +49,44 @@ function setup() {
       if (id === '@/composables/useLocalized') return { useLocalized: () => ({ localize: () => '' }) }
       if (id === '@/composables/useTheme') return { useTheme: () => ({ isDark: Vue.ref(false) }) }
       if (id === '@/composables/useNotification') return { notify: (...args) => notifications.push(args) }
-      if (id === '@/api/adapter') return { getAdapters: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) }
-      if (id === '@/utils/availableName' || id === '@/components/icons') return {}
+      if (id === '@/api/adapter') return { ...api, getAdapters: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) }
+      if (id === '@/utils/availableName') return names
+      if (id === '@/components/icons') return {}
       if (id.endsWith('.vue')) return { default: {} }
       throw new Error(`Unexpected dependency: ${id}`)
     },
   })
-  const state = exports.default.setup({}, { expose() {} })
-  return { state, pending, timers, notifications, mount: () => mounted(), unmount: () => unmounted() }
+  const events = []
+  const state = exports.default.setup({ adapters }, { expose() {}, emit: event => events.push(event) })
+  return { state, pending, timers, notifications, events, mount: () => mounted(), unmount: () => unmounted() }
 }
 
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+
+test('onboarding switches preserve configuration, prevent duplicate writes and retain state on failure', async () => {
+  const calls = []
+  const { state, notifications } = setup(onboarding, {
+    updateAdapter: async (id, payload) => {
+      calls.push({ id, ...payload })
+      if (calls.length === 3) throw new Error('offline')
+      return { data: { id, ...payload } }
+    },
+  })
+  const adapter = { id: 'one', name: 'Chat', platform: 'qq', config: { port: 42 }, description: 'Home', status: 'inactive' }
+  state.adapters.value = [adapter]
+  const first = state.toggleStatus(adapter, true)
+  assert.ok(state.updating.has(adapter.id))
+  await state.toggleStatus(adapter, true)
+  await first
+  assert.deepEqual(calls, [{ ...adapter, status: 'active' }])
+  assert.equal(state.adapters.value[0].status, 'active')
+  await state.toggleStatus(state.adapters.value[0], false)
+  assert.equal(state.adapters.value[0].status, 'inactive')
+  await state.toggleStatus(state.adapters.value[0], true)
+  assert.equal(state.adapters.value[0].status, 'inactive')
+  assert.equal(state.updating.size, 0)
+  assert.deepEqual(notifications.at(-1), ['adapter.status_update_failed: offline', 'error'])
+})
 
 test('refresh discovers runtime failures, waits for requests and stops on unmount', async () => {
   const ctx = setup()
@@ -89,4 +134,102 @@ test('polling failures preserve visible errors without repeated notifications', 
   assert.equal(ctx.notifications.length, 0)
   assert.equal(ctx.timers.size, 1)
   ctx.unmount()
+})
+
+test('platform selection waits for schema, ignores duplicate and stale requests, and clears QR on return', async () => {
+  const requests = []
+  const cancelled = []
+  const { state } = setup(modal, {
+    getAdapterPlatforms: async details => ({ data: details ? [{ id: 'chat:qr', login_method: 'qrcode' }] : [] }),
+    getAdapterSchema: id => new Promise(resolve => requests.push({ id, resolve })),
+    cancelAdapterQRCodeLogin: async id => cancelled.push(id),
+  }, [{ name: 'chat-qr' }])
+  state.openCreateDialog()
+  state.platformSearch.value = 'chat'
+  const first = state.onPlatformChange('chat')
+  await state.onPlatformChange('chat')
+  assert.equal(requests.length, 1)
+  assert.equal(state.choosingPlatform.value, true)
+  const latest = state.onPlatformChange('chat:qr')
+  requests[0].resolve({ data: { id: 'chat' } })
+  await first
+  assert.equal(state.pendingPlatform.value, 'chat:qr')
+  assert.equal(state.choosingPlatform.value, true)
+  requests[1].resolve({ data: { id: 'chat:qr' } })
+  await latest
+  assert.equal(state.choosingPlatform.value, false)
+  assert.equal(state.form.value.name, 'chat-qr-2')
+  assert.equal(state.supportsQRCodeLogin.value, true)
+  state.qrLoginSessionId.value = 'session'
+  state.form.value.config.key = 'old'
+  await state.onPlatformChange('')
+  assert.deepEqual(cancelled, ['session'])
+  assert.equal(state.form.value.config.key, undefined)
+  assert.equal(state.choosingPlatform.value, true)
+  assert.equal(state.platformSearch.value, 'chat')
+})
+
+test('failed platform selection keeps search and allows retry, while editing preserves settings', async () => {
+  let failed = true
+  const { state, notifications } = setup(modal, {
+    getAdapterPlatforms: async () => ({ data: [{ id: 'chat' }] }),
+    getAdapterSchema: async () => {
+      if (failed) throw new Error('offline')
+      return { data: { fields: [] } }
+    },
+  })
+  state.openCreateDialog()
+  state.platformSearch.value = 'chat'
+  await state.onPlatformChange('chat')
+  assert.equal(state.choosingPlatform.value, true)
+  assert.equal(state.pendingPlatform.value, '')
+  assert.equal(state.platformSearch.value, 'chat')
+  assert.equal(notifications[0][0], 'adapter.schema_load_failed')
+  failed = false
+  await state.onPlatformChange('chat')
+  assert.equal(state.form.value.platform, 'chat')
+  state.form.value.name = 'Personal'
+  state.nameEdited.value = true
+  await state.onPlatformChange('')
+  await state.onPlatformChange('chat')
+  assert.equal(state.form.value.name, 'Personal')
+  await state.openEditDialog({ id: 'one', name: 'Existing', platform: 'chat', config: { key: 'saved' } })
+  await flush()
+  assert.equal(state.choosingPlatform.value, false)
+  assert.equal(state.form.value.name, 'Existing')
+  assert.equal(state.form.value.config.key, 'saved')
+  assert.ok(state.adapterSchema.value)
+})
+
+test('onboarding loads adapters without polling and the shared form signals a successful save', async () => {
+  const ctx = setup(onboarding)
+  const initial = ctx.mount()
+  ctx.pending.shift().resolve({ data: [] })
+  await initial
+  assert.equal(ctx.timers.size, 0)
+  const created = []
+  const { state, events } = setup(modal, {
+    getAdapterPlatforms: async () => ({ data: [{ id: 'chat' }] }),
+    getAdapterSchema: async () => ({ data: { fields: [] } }),
+    createAdapter: async payload => created.push(payload),
+  })
+  state.openCreateDialog()
+  await state.onPlatformChange('chat')
+  state.configFormRef.value = { validate: () => ({ valid: true }) }
+  await state.handleSave()
+  assert.equal(created[0].platform, 'chat')
+  assert.equal(state.dialogVisible.value, false)
+  assert.deepEqual(events, ['saved'])
+})
+
+test('onboarding keeps startup error details and reports a failure even when enabled', async () => {
+  const error = { message: 'Startup failed', traceback: 'stack' }
+  const adapter = { id: 'one', status: 'inactive' }
+  const { state, notifications } = setup(onboarding, {
+    updateAdapter: async () => ({ data: { ...adapter, status: 'active', error } }),
+  })
+  state.adapters.value = [adapter]
+  await state.toggleStatus(adapter, true)
+  assert.deepEqual(state.adapters.value[0].error, error)
+  assert.deepEqual(notifications, [[error.message, 'error']])
 })

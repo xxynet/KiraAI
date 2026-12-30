@@ -1,10 +1,12 @@
 from copy import deepcopy
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class OpenAIMessage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     role: Literal["system", "user", "assistant", "tool"]
     content: str | list | dict | None = None
 
@@ -39,6 +41,13 @@ class OpenAIMessage(BaseModel):
             d["tool_call_id"] = self.tool_call_id
         if self.name:
             d["name"] = self.name
+        d.update(
+            {
+                key: value
+                for key, value in (self.model_extra or {}).items()
+                if key != "_extra"
+            }
+        )
         return d
 
     def __getitem__(self, key: str) -> Any:

@@ -45,6 +45,11 @@ class BiliBiliIMCapability(IMCapability["BiliBiliAdapter"]):
             emojis=load_emoji_mapping(Path(__file__).with_name("emoji.json")),
         )
 
+    @property
+    def bot(self) -> User | None:
+        uid = self.adapter.bot_uid
+        return User(uid, self.adapter._self_name) if uid else None
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(
             self._supported_elements, emojis=self._metadata.emojis
@@ -71,15 +76,12 @@ class BiliBiliIMCapability(IMCapability["BiliBiliAdapter"]):
     # ===== Image download with cookie =====
     async def _download_image_as_base64_url(self, url: str) -> str:
         """Download an image from BiliBili with cookie auth and return as base64 data URL."""
-        cookies = {}
-        if self.adapter.credential.sessdata:
-            cookies["SESSDATA"] = self.adapter.credential.sessdata
-        if self.adapter.credential.bili_jct:
-            cookies["bili_jct"] = self.adapter.credential.bili_jct
-        if self.adapter.credential.buvid3:
-            cookies["buvid3"] = self.adapter.credential.buvid3
-        if self.adapter.credential.dedeuserid:
-            cookies["DedeUserID"] = self.adapter.credential.dedeuserid
+        credentials = self.adapter.credential.get_cookies()
+        cookies = {
+            key: credentials[key]
+            for key in ("SESSDATA", "bili_jct", "buvid3", "DedeUserID")
+            if credentials.get(key)
+        }
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
                 resp = await client.get(
@@ -189,7 +191,7 @@ class BiliBiliIMCapability(IMCapability["BiliBiliAdapter"]):
                     is_mentioned=True,
                     message_id=str(event.msg_key),
                     self_id=self.adapter.bot_uid,
-                    bot=User(self.adapter.bot_uid, self.adapter._self_name),
+                    bot=self.bot,
                     chain=message_chain,
                 ),
                 timestamp=ts,

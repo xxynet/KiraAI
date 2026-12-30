@@ -1,7 +1,6 @@
 """Session manager integration with transactional database persistence."""
 
 import asyncio
-import json
 
 import pytest
 from sqlalchemy import text
@@ -14,16 +13,14 @@ SID = "adapter:dm:user"
 CONFIG = {"bot_config": {"bot": {"max_memory_length": 100}}}
 
 
-def manager_for(session_db, tmp_path):
-    manager = SessionManager(session_db, CONFIG, RecordingEventBus())
-    manager.chat_memory_path = str(tmp_path / "chat_memory.json")
-    return manager
+def manager_for(session_db):
+    return SessionManager(session_db, CONFIG, RecordingEventBus())
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("include_content", [None, True, False])
-async def test_delivery_resolution_loads_context_by_sid_or_internal_id(session_db, tmp_path, include_content):
-    manager = manager_for(session_db, tmp_path)
+async def test_delivery_resolution_loads_context_by_sid_or_internal_id(session_db, include_content):
+    manager = manager_for(session_db)
     content = [[{"role": "user", "content": "performance"}]]
     data = {"routing": {"worker": "analysis"}, "llm_model": "provider:model"}
     row = await session_db.save_chat_session(SID, content=content, data=data)
@@ -43,15 +40,15 @@ async def test_delivery_resolution_loads_context_by_sid_or_internal_id(session_d
 @pytest.mark.anyio
 @pytest.mark.parametrize("include_content", [True, False])
 async def test_delivery_resolution_preserves_objects_and_does_not_persist_new_targets(
-    session_db, tmp_path, include_content,
+    session_db, include_content,
 ):
-    manager = manager_for(session_db, tmp_path)
+    manager = manager_for(session_db)
     content = [[{"role": "user", "content": "original"}]]
     session = Session("arbitrary:namespace", "worker", "", data={"route": "custom"}, content=content)
     assert await manager.resolve_session(session, include_content=include_content) is session
     assert session.content == content
     resolved = await manager.resolve_session("adapter:dm:opaque:123", include_content=include_content)
-    assert resolved.session_id == "opaque:123" and resolved.internal_id is None
+    assert resolved.peer_id == "opaque:123" and resolved.internal_id is None
     assert await session_db.list_chat_sessions() == []
     for invalid in ("sess_missing", "adapter:dm", "adapter::user", "", None):
         with pytest.raises(ValueError):
@@ -60,21 +57,33 @@ async def test_delivery_resolution_preserves_objects_and_does_not_persist_new_ta
 
 
 @pytest.mark.anyio
-async def test_import_restart_and_delete_keep_database_authoritative(session_db, tmp_path):
-    path = tmp_path / "chat_memory.json"
-    original = json.dumps({SID: {
-        "title": "Legacy", "description": "Daily", "timestamp": 100,
-        "memory": [[{"role": "user", "content": "hello"}]],
-        "capabilities": {"tts": {"enabled": False}}, "custom": {"keep": True},
-    }})
-    path.write_text(original, encoding="utf-8")
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_session_objects_and_sids_share_storage(session_db):
+    manager = manager_for(session_db)
+    session = Session.from_sid("adapter:dm:peer:123")
+    stored = await manager.get_session(session, ensure_session=True)
+    await manager.update_session(stored, title="updated")
+    await manager.update_memory(session, [{"role": "user", "content": "hello"}])
+    assert (await manager.get_session(session.sid)).session_title == "updated"
+    assert (await manager.get_session(stored)).content[0][0]["content"] == "hello"
+    assert await manager.get_session_message_counts(session) == {session.sid: 1}
+    await manager.delete_session(stored)
+    assert await manager.get_session(session.sid) is None
+    await wait_for_event_tasks(manager)
+
+
+@pytest.mark.anyio
+async def test_restart_and_delete_keep_database_authoritative(session_db):
+    manager = manager_for(session_db)
+    await manager.update_session(
+        SID, title="Original", description="Daily",
+        content=[[{"role": "user", "content": "hello"}]],
+        data={"capabilities": {"tts": {"enabled": False}}, "custom": {"keep": True}},
+    )
     metadata = (await manager.get_session(SID, include_content=False))
     assert metadata.internal_id.startswith("sess_")
-    assert metadata.updated_at == metadata.timestamp == 100
+    assert metadata.updated_at == metadata.timestamp
     assert metadata.sid == SID
-    assert metadata.session_title == "Legacy"
+    assert metadata.session_title == "Original"
     assert metadata.session_description == "Daily"
     assert metadata.content == []
     assert metadata.data == {"capabilities": {"tts": {"enabled": False}}, "custom": {"keep": True}}
@@ -82,46 +91,25 @@ async def test_import_restart_and_delete_keep_database_authoritative(session_db,
     message_id = (await manager.get_session(SID)).content[0][0]["_extra"]["llm_message_id"]
     await manager.update_session(SID, title="New", description="Changed")
     await manager.update_session_capabilities(SID, {"tts": {"enabled": True}})
-    assert path.read_text(encoding="utf-8") == original
 
-    restarted = manager_for(session_db, tmp_path)
-    await restarted.initialize()
+    restarted = manager_for(session_db)
     current = (await restarted.get_session(SID, include_content=False))
     assert current.internal_id == metadata.internal_id
     assert current.created_at == metadata.created_at
-    assert current.updated_at > 100
+    assert current.updated_at >= metadata.updated_at
     assert (await restarted.get_session(SID)).session_title == "New"
     assert (await restarted.get_session(SID)).content[0][0]["_extra"]["llm_message_id"] == message_id
     assert (await restarted.get_session(SID)).data["custom"] == {"keep": True}
     assert (await restarted.get_effective_capabilities(SID, {})) == {"tts": {"enabled": True}}
     await restarted.delete_session(SID)
     await wait_for_event_tasks(restarted)
-    await restarted.initialize()
     assert await restarted.get_session(SID) is None
     assert await session_db.list_chat_sessions() == []
-    assert path.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("invalid", ["{broken", "[]"])
-async def test_invalid_json_can_be_repaired_before_import(session_db, tmp_path, invalid):
-    path = tmp_path / "chat_memory.json"
-    path.write_text(invalid, encoding="utf-8")
-    manager = manager_for(session_db, tmp_path)
-    with pytest.raises(ValueError, match="Unable to import legacy chat memory"):
-        await manager.initialize()
-    assert not await session_db.is_chat_memory_imported()
-    assert await session_db.list_chat_sessions() == []
-    path.write_text(json.dumps({SID: {"memory": []}}), encoding="utf-8")
-    await manager.initialize()
-    assert (await manager.get_session(SID, include_content=False)).internal_id
-    assert await session_db.is_chat_memory_imported()
-
-
-@pytest.mark.anyio
-async def test_failed_commit_preserves_records_metadata_and_events(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_failed_commit_preserves_records_metadata_and_events(session_db):
+    manager = manager_for(session_db)
     await manager.get_session(SID, ensure_session=True)
     original = await manager.get_sessions()
     metadata = (await manager.get_session(SID, include_content=False))
@@ -139,9 +127,8 @@ async def test_failed_commit_preserves_records_metadata_and_events(session_db, t
 
 
 @pytest.mark.anyio
-async def test_concurrent_writes_preserve_all_updates_and_one_identity(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_concurrent_writes_preserve_all_updates_and_one_identity(session_db):
+    manager = manager_for(session_db)
     await asyncio.gather(*(manager.get_session(SID, ensure_session=True) for _ in range(8)))
     identity = (await manager.get_session(SID, include_content=False)).internal_id
     await asyncio.gather(
@@ -156,14 +143,12 @@ async def test_concurrent_writes_preserve_all_updates_and_one_identity(session_d
     assert rows[0]["title"] == "Title"
     assert rows[0]["data"]["capabilities"] == {"tts": {"enabled": False}}
     assert rows[0]["content"] == (await manager.get_session(SID)).content
-    assert not (tmp_path / "chat_memory.json").exists()
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("delete", [False, True])
-async def test_cancellation_waits_for_commit_and_event_publication(session_db, tmp_path, monkeypatch, delete):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_cancellation_waits_for_commit_and_event_publication(session_db, monkeypatch, delete):
+    manager = manager_for(session_db)
     await manager.get_session(SID, ensure_session=True)
     entered, release = asyncio.Event(), asyncio.Event()
     name = "delete_chat_session" if delete else "save_chat_session"
@@ -197,15 +182,14 @@ async def test_cancellation_waits_for_commit_and_event_publication(session_db, t
         assert manager.event_bus.events[0].event_type == "session_memory_written"
 
 @pytest.mark.anyio
-async def test_session_api_exposes_identity_without_changing_routing_key(session_db, tmp_path):
+async def test_session_api_exposes_identity_without_changing_routing_key(session_db):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
 
     from webui.routes.sessions import SessionsRoutes
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     await manager.get_session(SID, ensure_session=True)
     routes = SessionsRoutes(FastAPI(), SimpleNamespace(session_manager=manager))
     before = await routes.get_session(SID)
@@ -221,20 +205,19 @@ async def test_session_api_exposes_identity_without_changing_routing_key(session
 
 
 @pytest.mark.anyio
-async def test_initialize_does_not_load_all_sessions(session_db, tmp_path, monkeypatch):
+async def test_construction_does_not_load_all_sessions(session_db, monkeypatch):
     from unittest.mock import AsyncMock
 
-    await session_db.import_chat_sessions({SID: {"memory": []}})
+    await session_db.save_chat_session(SID)
     listing = AsyncMock(side_effect=AssertionError("Startup must not preload session content"))
     monkeypatch.setattr(session_db, "list_chat_sessions", listing)
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     listing.assert_not_awaited()
     assert (await manager.get_session(SID)).internal_id
 
 
 @pytest.mark.anyio
-async def test_reads_and_edits_use_latest_database_state(session_db, tmp_path):
+async def test_reads_and_edits_use_latest_database_state(session_db):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -242,8 +225,7 @@ async def test_reads_and_edits_use_latest_database_state(session_db, tmp_path):
     from webui.routes.scope import ScopeRoutes
     from webui.routes.sessions import SessionsRoutes
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     await manager.get_session(SID, ensure_session=True)
     identity = (await manager.get_session(SID)).internal_id
     assert (await manager.get_session(SID)).content == []
@@ -269,6 +251,10 @@ async def test_reads_and_edits_use_latest_database_state(session_db, tmp_path):
     assert (await routes.list_sessions())["sessions"][0]["message_count"] == 1
     scope = await ScopeRoutes(FastAPI(), lifecycle).get_scope()
     assert scope["sessions"][0]["title"] == "External"
+    for item in (detail, scope["sessions"][0]):
+        assert item["id"] == SID
+        assert item["peer_id"] == SID.split(":", 2)[2]
+        assert "session_id" not in item
 
     await manager.update_session(SID, content=[])
     persisted = await session_db.get_chat_session(SID)
@@ -288,7 +274,7 @@ async def test_reads_and_edits_use_latest_database_state(session_db, tmp_path):
 
 
 @pytest.mark.anyio
-async def test_session_listing_uses_two_bulk_queries(session_db, tmp_path, monkeypatch):
+async def test_session_listing_uses_two_bulk_queries(session_db, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -296,8 +282,7 @@ async def test_session_listing_uses_two_bulk_queries(session_db, tmp_path, monke
 
     from webui.routes.sessions import SessionsRoutes
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     for key in (SID, "adapter:dm:other"):
         await manager.get_session(key, ensure_session=True)
     listing = AsyncMock(wraps=session_db.list_chat_sessions)
@@ -310,16 +295,18 @@ async def test_session_listing_uses_two_bulk_queries(session_db, tmp_path, monke
     routes = SessionsRoutes(FastAPI(), SimpleNamespace(session_manager=manager))
     result = await routes.list_sessions()
     assert len(result["sessions"]) == 2
-    listing.assert_awaited_once_with(include_content=False, kind=None)
+    listing.assert_awaited_once_with(
+        include_content=False, kind=None, search="", recent_first=False,
+        limit=None, offset=0,
+    )
     counts.assert_awaited_once_with()
 
 
 @pytest.mark.anyio
-async def test_session_queries_return_complete_independent_snapshots(session_db, tmp_path):
+async def test_session_queries_return_complete_independent_snapshots(session_db):
     from core.chat.session import Session
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     sid = "adapter:dm:user:thread"
     content = [[{"role": "user", "content": "hello"}]]
     data = {"capabilities": {"tts": {"enabled": False}}, "custom": {"value": 1}}
@@ -334,7 +321,7 @@ async def test_session_queries_return_complete_independent_snapshots(session_db,
     assert record.sid == sid
     assert record.adapter_name == "adapter"
     assert record.session_type == "dm"
-    assert record.session_id == "user:thread"
+    assert record.peer_id == "user:thread"
     assert record.internal_id == stored["id"]
     assert record.session_title == "Title"
     assert record.session_description == "Description"
@@ -396,9 +383,8 @@ def test_session_defaults_and_record_conversion_do_not_share_mutable_data():
 
 
 @pytest.mark.anyio
-async def test_update_session_preserves_omitted_columns_and_skips_empty_updates(session_db, tmp_path, monkeypatch):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_update_session_preserves_omitted_columns_and_skips_empty_updates(session_db, monkeypatch):
+    manager = manager_for(session_db)
     monkeypatch.setattr("core.db.mixins.sessions.time.time", lambda: 1000)
     await manager.update_session(
         SID, title="Original", description="Keep", content=[[{"role": "user", "content": "hello"}]],
@@ -425,9 +411,8 @@ async def test_update_session_preserves_omitted_columns_and_skips_empty_updates(
 
 
 @pytest.mark.anyio
-async def test_update_session_clears_explicit_fields_and_publishes_content_event(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_update_session_clears_explicit_fields_and_publishes_content_event(session_db):
+    manager = manager_for(session_db)
     await manager.update_session(SID, title="Title", description="Description",
                                  content=[[{"role": "user", "content": "hello"}]], data={"old": True})
     await wait_for_event_tasks(manager)
@@ -449,9 +434,8 @@ async def test_update_session_clears_explicit_fields_and_publishes_content_event
 
 
 @pytest.mark.anyio
-async def test_update_session_rolls_back_all_fields_and_events_on_failure(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_update_session_rolls_back_all_fields_and_events_on_failure(session_db):
+    manager = manager_for(session_db)
     await manager.update_session(SID, title="Original", content=[[{"role": "user", "content": "hello"}]])
     await wait_for_event_tasks(manager)
     manager.event_bus.events.clear()
@@ -473,9 +457,8 @@ async def test_update_session_rolls_back_all_fields_and_events_on_failure(sessio
     {"title": 1}, {"description": []}, {"content": None}, {"data": None},
     {"content": [[{"role": "invalid", "content": "bad"}]]},
 ])
-async def test_update_session_rejects_invalid_fields_before_writing(session_db, tmp_path, changes):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_update_session_rejects_invalid_fields_before_writing(session_db, changes):
+    manager = manager_for(session_db)
     await manager.update_session(SID, title="Original")
     original = await manager.get_session(SID)
     with pytest.raises(ValueError):
@@ -484,15 +467,14 @@ async def test_update_session_rejects_invalid_fields_before_writing(session_db, 
 
 
 @pytest.mark.anyio
-async def test_session_api_updates_only_supplied_metadata(session_db, tmp_path):
+async def test_session_api_updates_only_supplied_metadata(session_db):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
 
     from webui.routes.sessions import SessionsRoutes
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     await manager.update_session(SID, title="Title", description="Keep")
     routes = SessionsRoutes(FastAPI(), SimpleNamespace(session_manager=manager))
     result = await routes.update_session(SID, {"title": "Changed"})
@@ -502,9 +484,8 @@ async def test_session_api_updates_only_supplied_metadata(session_db, tmp_path):
 
 
 @pytest.mark.anyio
-async def test_update_session_preserves_explicit_nulls_on_creation(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_update_session_preserves_explicit_nulls_on_creation(session_db):
+    manager = manager_for(session_db)
     await manager.update_session(SID, title=None, description=None)
     created = await manager.get_session(SID)
     assert created.session_title is None
@@ -513,9 +494,8 @@ async def test_update_session_preserves_explicit_nulls_on_creation(session_db, t
 
 
 @pytest.mark.anyio
-async def test_get_session_can_ensure_one_persistent_identity_concurrently(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_get_session_can_ensure_one_persistent_identity_concurrently(session_db):
+    manager = manager_for(session_db)
     assert await manager.get_session(SID) is None
     assert await session_db.list_chat_sessions() == []
     sessions = await asyncio.gather(*(
@@ -534,11 +514,10 @@ async def test_get_session_can_ensure_one_persistent_identity_concurrently(sessi
 
 
 @pytest.mark.anyio
-async def test_get_session_ensure_preserves_existing_record_without_writing(session_db, tmp_path, monkeypatch):
+async def test_get_session_ensure_preserves_existing_record_without_writing(session_db, monkeypatch):
     from unittest.mock import AsyncMock
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     await manager.update_session(SID, title="Keep", description="Description", data={"custom": True})
     original = await manager.get_session(SID)
     query = AsyncMock(wraps=session_db.get_chat_session)
@@ -549,9 +528,8 @@ async def test_get_session_ensure_preserves_existing_record_without_writing(sess
 
 
 @pytest.mark.anyio
-async def test_get_session_ensure_rejects_invalid_routing_key_without_creating_record(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_get_session_ensure_rejects_invalid_routing_key_without_creating_record(session_db):
+    manager = manager_for(session_db)
     with pytest.raises(ValueError, match="Invalid session routing key"):
         await manager.get_session("invalid", ensure_session=True)
     assert await session_db.list_chat_sessions() == []
@@ -561,9 +539,8 @@ async def test_get_session_ensure_rejects_invalid_routing_key_without_creating_r
 @pytest.mark.parametrize("ensure", [False, True])
 @pytest.mark.parametrize("include_content", [False, True])
 @pytest.mark.parametrize("data", [None, 42, "malformed"])
-async def test_get_session_rejects_non_object_data_without_modifying_record(session_db, tmp_path, ensure, data, include_content):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_get_session_rejects_non_object_data_without_modifying_record(session_db, ensure, data, include_content):
+    manager = manager_for(session_db)
     original = await session_db.save_chat_session(SID, data=data)
     with pytest.raises(ValueError, match="^Session data must be an object$"):
         await manager.get_session(SID, ensure_session=ensure, include_content=include_content)
@@ -571,9 +548,8 @@ async def test_get_session_rejects_non_object_data_without_modifying_record(sess
 
 
 @pytest.mark.anyio
-async def test_metadata_ensure_shares_identity_with_full_session_reads(session_db, tmp_path):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_metadata_ensure_shares_identity_with_full_session_reads(session_db):
+    manager = manager_for(session_db)
     assert await manager.get_session(SID, include_content=False) is None
     assert await session_db.list_chat_sessions() == []
     results = await asyncio.gather(*(
@@ -593,7 +569,7 @@ async def test_metadata_ensure_shares_identity_with_full_session_reads(session_d
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("consumer", ["prompt", "scope", "list"])
-async def test_metadata_consumers_load_data_without_message_content(session_db, tmp_path, monkeypatch, consumer):
+async def test_metadata_consumers_load_data_without_message_content(session_db, monkeypatch, consumer):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -603,8 +579,7 @@ async def test_metadata_consumers_load_data_without_message_content(session_db, 
     from webui.routes.scope import ScopeRoutes
     from webui.routes.sessions import SessionsRoutes
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     await session_db.save_chat_session(
         SID, title="Visible title", content=[[{"role": "user", "content": "private history"}]] * 3,
         data={"private": "extension payload"},
@@ -641,9 +616,8 @@ async def test_metadata_consumers_load_data_without_message_content(session_db, 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("content", [[], [[{"role": "user", "content": "hi"}]], None, 42])
-async def test_session_counts_match_content_shape(session_db, tmp_path, content):
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+async def test_session_counts_match_content_shape(session_db, content):
+    manager = manager_for(session_db)
     await session_db.save_chat_session(SID, content=content)
     assert await manager.get_session_message_counts() == {SID: len(content) if isinstance(content, list) else 0}
     await session_db.delete_chat_session(SID)
@@ -651,7 +625,7 @@ async def test_session_counts_match_content_shape(session_db, tmp_path, content)
 
 
 @pytest.mark.anyio
-async def test_detail_update_and_archive_only_responses_include_message_count(session_db, tmp_path):
+async def test_detail_update_and_archive_only_responses_include_message_count(session_db):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -659,8 +633,7 @@ async def test_detail_update_and_archive_only_responses_include_message_count(se
 
     from webui.routes.sessions import SessionsRoutes
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     routes = SessionsRoutes(FastAPI(), SimpleNamespace(
         session_manager=manager,
         message_history=SimpleNamespace(list_messages=AsyncMock(return_value=SimpleNamespace(messages=[object()]))),
@@ -675,11 +648,10 @@ async def test_detail_update_and_archive_only_responses_include_message_count(se
 @pytest.mark.anyio
 @pytest.mark.parametrize("single", [False, True])
 @pytest.mark.parametrize("include_content", [False, True])
-async def test_session_queries_share_content_options_and_return_session(session_db, tmp_path, single, include_content):
+async def test_session_queries_share_content_options_and_return_session(session_db, single, include_content):
     from core.chat.session import Session
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     content = [[{"role": "user", "content": "history"}], [{"role": "assistant", "content": "reply"}]]
     data = {"custom": {"nested": "extension"}}
     stored = await session_db.save_chat_session(SID, title="Title", content=content, data=data)
@@ -700,11 +672,10 @@ async def test_session_queries_share_content_options_and_return_session(session_
 
 
 @pytest.mark.anyio
-async def test_lightweight_ensure_creates_session_without_content(session_db, tmp_path):
+async def test_lightweight_ensure_creates_session_without_content(session_db):
     from core.chat.session import Session
 
-    manager = manager_for(session_db, tmp_path)
-    await manager.initialize()
+    manager = manager_for(session_db)
     assert await manager.get_session(SID, include_content=False) is None
     record = await manager.get_session(SID, ensure_session=True, include_content=False)
     assert type(record) is Session

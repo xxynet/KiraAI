@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { createAgent, deleteAgent, interruptAgent, sendAgentMessage, subscribeAgents, type AgentUpdate, type AgentToolCall } from '@/api/agentChat'
+import { createAgent, deleteAgent, interruptAgent, sendAgentMessage, subscribeAgents, type AgentUpdate, type AgentSnapshot, type AgentToolCall } from '@/api/agentChat'
 
 import type { MessageElement } from '@/types'
 import type { WebChatAttachment } from '@/api/webchat'
@@ -21,6 +21,7 @@ export interface AgentConversation {
   id: string
   title: string
   presetId: string | null
+  contextUsage?: AgentSnapshot['context_usage']
   draft: string
   attachments: DraftAttachment[]
   messages: AgentChatMessage[]
@@ -76,6 +77,7 @@ export const useAgentChatStore = defineStore('agentChat', () => {
       const conversation = conversations.value.find(item => item.id === snapshot.id)
       if (conversation) {
         conversation.presetId = snapshot.preset_id
+        conversation.contextUsage = snapshot.context_usage
         conversation.messages = snapshot.messages.flatMap((message, index) => {
           if (message.role === 'tool') return []
           const results = new Map<string, unknown>()

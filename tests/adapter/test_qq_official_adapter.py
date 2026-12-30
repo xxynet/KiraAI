@@ -854,11 +854,11 @@ async def test_real_sdk_stopping_or_reloading_one_instance_keeps_other_instance_
 @pytest.mark.asyncio
 async def test_received_event_carries_official_bot_nickname():
     adapter = make_adapter()
-    adapter.client = SimpleNamespace(robot=SimpleNamespace(id="bot-id", name="Kira"))
+    adapter.client = SimpleNamespace(robot=SimpleNamespace(id="bot-id", name="KiraAI"))
     await adapter.im._handle_group_message({
         "id": "incoming", "group_openid": "group-openid", "content": "hello",
         "author": {"member_openid": "user-openid", "username": "Alice"},
     })
     event = adapter.ctx.event_queue.get_nowait()
     assert event.message.bot.user_id == "bot-id"
-    assert event.message.bot.nickname == "Kira"
+    assert event.message.bot.nickname == "KiraAI"

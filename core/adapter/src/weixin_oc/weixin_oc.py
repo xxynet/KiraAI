@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from threading import Lock
 from typing import Any
 
 from core.adapter.access import ListAccessPolicy
@@ -14,8 +13,6 @@ from core.logging_manager import get_logger
 from .im import WeixinOCIMCapability
 from .qr_login import WeixinOCQRCodeLoginHandler
 from .weixin_oc_client import WeixinOCClient
-
-_account_state_lock = Lock()
 
 
 class TypingSessionState:
@@ -181,35 +178,21 @@ class WeixinOCAdapter(BaseAdapter):
 
     async def _save_account_state(self) -> None:
         """Persist account state without blocking the event loop."""
-        self.info.config["weixin_oc_token"] = self.token or ""
-        self.info.config["weixin_oc_account_id"] = self.account_id or ""
-        self.info.config["weixin_oc_sync_buf"] = self._sync_buf
-        self.info.config["weixin_oc_base_url"] = self.base_url
         self._sync_client_state()
+        patch = {
+            "weixin_oc_token": self.token or "",
+            "weixin_oc_account_id": self.account_id or "",
+            "weixin_oc_sync_buf": self._sync_buf,
+            "weixin_oc_base_url": self.base_url,
+        }
         try:
-            await asyncio.to_thread(self._persist_account_state, dict(self.info.config))
+            await self.update_config(patch)
         except Exception as exc:
             self.logger.error(
                 "weixin_oc(%s): failed to save account state: %s",
                 self.info.name,
                 type(exc).__name__,
             )
-
-    def _persist_account_state(self, config: dict[str, Any]) -> None:
-        from core.config.config_loader import KiraConfig
-
-        # Serialize account updates across this platform's worker threads.
-        with _account_state_lock:
-            kira_config = KiraConfig()
-            adapters = kira_config.get("adapters", {})
-            if self.info.adapter_id in adapters:
-                adapters[self.info.adapter_id]["config"] = config
-                kira_config.save_config()
-                self.logger.info("weixin_oc(%s): account state saved", self.info.name)
-            else:
-                self.logger.warning(
-                    "weixin_oc(%s): adapter not found in config", self.info.name
-                )
 
     async def start(self) -> None:
         if self._stop_task and not self._stop_task.done():

@@ -37,10 +37,10 @@ def test_prompt_renders_jinja2_placeholders():
     prompt = Prompt(
         "Hello {{ message }}",
         render_template=True,
-        message="Kira",
+        message="KiraAI",
     )
 
-    assert prompt.to_string() == "Hello Kira\n"
+    assert prompt.to_string() == "Hello KiraAI\n"
 
 
 def test_prompt_preserves_literal_braces():

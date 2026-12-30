@@ -4,12 +4,13 @@ import re
 from typing import Literal
 
 from tavily import TavilyClient
+from tavily.errors import ForbiddenError, InvalidAPIKeyError, UsageLimitExceededError
 
 from core.plugin import BasePlugin, logger, register
-from core.utils.path_utils import get_config_path
 
 from .anysearch import AnySearchClient
 from .utils import (
+    ApiKeyPool,
     format_anysearch_domains,
     format_extracted_page,
     format_search_results,
@@ -26,75 +27,48 @@ class SearchPlugin(BasePlugin):
 
     def __init__(self, ctx, cfg: dict) -> None:
         super().__init__(ctx, cfg)
-        self._tavily_key = None
+        self._tavily_keys = ApiKeyPool(None)
         self._provider = "hybrid"
         self._any_client = None
         self._max_results = 5
         self._hybrid_weight = 0.4
-        self.tavily_available = True
+        self.tavily_available = False
         self.anysearch_available = True
 
     async def initialize(self) -> None:
-        """加载配置：Tavily Key / 搜索模式 / AnySearch 参数（section 优先，扁平兜底兼容旧配置）"""
-        if self._migrate_legacy_tavily_key():
-            self._persist_config()
         src = self.plugin_cfg.get("section_source", {}) or {}
         common = self.plugin_cfg.get("section_common", {}) or {}
-
-        # Tavily Key：section -> 扁平兜底
-        self._tavily_key = src.get("tavily_key") or self.plugin_cfg.get("tavily_key")
-        # 搜索模式
-        self._provider = (
-            str(
-                src.get("search_provider")
-                or self.plugin_cfg.get("search_provider", "hybrid")
-                or "hybrid"
-            )
-            .strip()
-            .lower()
+        cooldown = common.get(
+            "key_cooldown_minutes", ApiKeyPool.DEFAULT_COOLDOWN_MINUTES
         )
-        if self._provider == "auto":
-            # auto 已并入 hybrid（任一源可用即自动兜底），保留旧配置兼容
-            self._provider = "hybrid"
+        if type(cooldown) is not int or cooldown < 1:
+            cooldown = ApiKeyPool.DEFAULT_COOLDOWN_MINUTES
+        self._tavily_keys = ApiKeyPool(src.get("tavily_key"), cooldown)
+        self.tavily_available = bool(self._tavily_keys)
+        self._provider = str(src.get("search_provider") or "hybrid").strip().lower()
         if self._provider not in ("tavily", "anysearch", "hybrid"):
             self._provider = "hybrid"
-        # AnySearch
-        anysearch_key = str(
-            src.get("anysearch_key") or self.plugin_cfg.get("anysearch_key", "") or ""
-        ).strip()
-        base = (
-            str(
-                src.get("anysearch_base_url")
-                or self.plugin_cfg.get("anysearch_base_url", "")
-                or ""
-            )
-            .strip()
-            .rstrip("/")
-        )
+        base = str(src.get("anysearch_base_url") or "").strip().rstrip("/")
         anysearch_base = base or "https://api.anysearch.com"
         try:
-            mr = common.get("max_results")
-            if mr is None:
-                mr = self.plugin_cfg.get("max_results", 5)
+            mr = common.get("max_results", 5)
             self._max_results = max(1, min(int(mr), 10))
         except Exception:
             self._max_results = 5
         # AnySearch 超时跟随框架全局工具调用超时（bot_config.agent.tool_call_timeout），
         # 不设独立配置项，与 1.0 版本行为对齐（由框架 wait_for 兜底）
         try:
-            w = common.get("hybrid_score_weight")
-            if w is None:
-                w = self.plugin_cfg.get("hybrid_score_weight", 0.4)
+            w = common.get("hybrid_score_weight", 0.4)
             self._hybrid_weight = max(0.0, min(float(w), 1.0))
         except Exception:
             self._hybrid_weight = 0.4
 
-        if not self._tavily_key:
+        if not self.tavily_available:
             logger.warning("Tavily API key not found. Tavily source unavailable")
-            self.tavily_available = False
         self._any_client = AnySearchClient(
             base_url=anysearch_base,
-            api_key=anysearch_key,
+            api_key=src.get("anysearch_key"),
+            key_cooldown_minutes=cooldown,
             timeout=self._tool_timeout(),
             auto_key_path=self.ctx.get_plugin_data_dir() / "anysearch_auto_key.txt",
         )
@@ -116,41 +90,6 @@ class SearchPlugin(BasePlugin):
             return t if t > 0 else 60.0
         except Exception:
             return 60.0
-
-    def _migrate_legacy_tavily_key(self) -> bool:
-        """Move a legacy top-level ``tavily_key`` into ``section_source``.
-
-        Pre-section configs stored the Tavily key at the top level. If a top-level
-        key exists and the section slot is empty, move it in; otherwise drop the
-        stale top-level key. Idempotent, safe on every startup.
-        """
-        if "tavily_key" not in self.plugin_cfg:
-            return False
-        flat_val = self.plugin_cfg.get("tavily_key")
-        section = self.plugin_cfg.get("section_source")
-        if not isinstance(section, dict):
-            return False
-        if flat_val and not section.get("tavily_key"):
-            section["tavily_key"] = flat_val
-        del self.plugin_cfg["tavily_key"]
-        return True
-
-    def _persist_config(self) -> None:
-        """Write the in-memory plugin config back to the config file.
-
-        ``self.plugin_cfg`` is the same dict the registry keeps in memory, so
-        WebUI reads the migrated state without a reload.
-        """
-        try:
-            config_path = get_config_path() / "plugins" / "search.json"
-            config_path.parent.mkdir(parents=True, exist_ok=True)
-            with config_path.open("w", encoding="utf-8") as f:
-                json.dump(self.plugin_cfg, f, indent=4, ensure_ascii=False)
-            logger.info(
-                "Migrated legacy top-level tavily_key into section_source for search plugin"
-            )
-        except Exception as e:
-            logger.error(f"Failed to persist migrated search plugin config: {e}")
 
     async def terminate(self) -> None:
         if self._any_client:
@@ -179,6 +118,26 @@ class SearchPlugin(BasePlugin):
 
     # ---------- Tavily 内部逻辑 ----------
 
+    async def _tavily_request(
+        self, operation: Literal["search", "extract"], **kwargs
+    ) -> dict:
+        last_error = None
+        for key in self._tavily_keys.available():
+            try:
+                client = TavilyClient(key)
+                method = client.search if operation == "search" else client.extract
+                return await asyncio.to_thread(method, **kwargs)
+            except Exception as exc:
+                if isinstance(
+                    exc, (InvalidAPIKeyError, ForbiddenError, UsageLimitExceededError)
+                ):
+                    self._tavily_keys.cooldown(key)
+                logger.warning("Tavily %s attempt failed: %r", operation, exc)
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("Tavily 所有密钥均在冷却中，请稍后重试")
+
     async def _tavily_search(
         self, query: str, topic: str = "general", search_depth: str = "basic"
     ) -> dict:
@@ -186,9 +145,8 @@ class SearchPlugin(BasePlugin):
         if not self.tavily_available:
             return {"results": [], "error": "Tavily 不可用（未配置 Key）"}
         try:
-            client = TavilyClient(self._tavily_key)
-            res = await asyncio.to_thread(
-                client.search,
+            res = await self._tavily_request(
+                "search",
                 query=query,
                 topic=topic,
                 search_depth=search_depth,
@@ -196,7 +154,6 @@ class SearchPlugin(BasePlugin):
             )
             return {"results": res.get("results") or [], "error": None}
         except Exception as e:
-            logger.warning("Tavily search failed: %s", e)
             return {"results": [], "error": f"Tavily 搜索失败：{e}"}
 
     async def _any_search(
@@ -423,35 +380,21 @@ class SearchPlugin(BasePlugin):
         extract_depth: Literal["basic", "advanced"] = "basic",
     ) -> str:
         mode = self._resolve_mode()
-        if mode == "tavily":
-            # 强制单源：不可用或失败直接报错，不回退 AnySearch
-            if not self.tavily_available:
-                return "提取失败：Tavily 不可用（未配置 Key），当前为 tavily 单源模式"
+        if mode == "tavily" and not self.tavily_available:
+            return "提取失败：Tavily 不可用（未配置 Key），当前为 tavily 单源模式"
+        if mode in ("tavily", "hybrid") and self.tavily_available:
             try:
-                client = TavilyClient(self._tavily_key)
-                res = await asyncio.to_thread(
-                    client.extract, urls=url, query=query, extract_depth=extract_depth
+                res = await self._tavily_request(
+                    "extract", urls=url, query=query, extract_depth=extract_depth
                 )
                 results = res.get("results") or []
                 if results:
                     return "\n\n".join(format_extracted_page(page) for page in results)
-                return f"未能从 {url} 提取到正文（可能是不支持的格式或页面为空）"
+                if mode == "tavily":
+                    return f"未能从 {url} 提取到正文（可能是不支持的格式或页面为空）"
             except Exception as e:
-                logger.warning("Tavily extract failed: %r", e)
-                return f"Tavily 提取失败：{e}"
-
-        # hybrid 模式优先 Tavily，失败回落 AnySearch；anysearch 单源直接走 AnySearch
-        if mode == "hybrid" and self.tavily_available:
-            try:
-                client = TavilyClient(self._tavily_key)
-                res = await asyncio.to_thread(
-                    client.extract, urls=url, query=query, extract_depth=extract_depth
-                )
-                results = res.get("results") or []
-                if results:
-                    return "\n\n".join(format_extracted_page(page) for page in results)
-            except Exception as e:
-                logger.warning("Tavily extract failed: %r", e)
+                if mode == "tavily":
+                    return f"Tavily 提取失败：{e}"
 
         if not self._any_client:
             return "提取失败：AnySearch 客户端未初始化"

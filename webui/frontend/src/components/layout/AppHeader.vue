@@ -263,7 +263,7 @@ function openReleases() {
 
 async function closeReleases() {
   showReleases.value = false
-  if (!notice.value || releasesError.value || releasesLoading.value) return
+  if (!notice.value || releasesError.value) return
   try {
     await markUpdateNoticeSeen(notice.value)
   } catch (error) {

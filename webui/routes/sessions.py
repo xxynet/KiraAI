@@ -215,7 +215,7 @@ class SessionsRoutes(Routes):
     @staticmethod
     def _session_response(session_id: str, row: Session | None) -> dict:
         parts = session_id.split(":", 2)
-        adapter, kind, target = parts if len(parts) == 3 else ("", "", session_id)
+        adapter, kind, peer_id = parts if len(parts) == 3 else ("", "", session_id)
         return {
             "id": session_id,
             "internal_id": row.internal_id if row else None,
@@ -225,7 +225,7 @@ class SessionsRoutes(Routes):
             "updated_at": row.updated_at if row else None,
             "adapter_name": adapter,
             "session_type": kind,
-            "session_id": target,
+            "peer_id": peer_id,
             "title": row.session_title if row else "",
             "description": row.session_description if row else "",
             "capabilities": row.data.get("capabilities") if row else None,
@@ -237,7 +237,7 @@ class SessionsRoutes(Routes):
         }
 
     async def list_sessions(self):
-        if not self.lifecycle or not self.lifecycle.session_manager:
+        if not self.lifecycle.session_manager:
             return {"sessions": []}
 
         records = await self.lifecycle.session_manager.get_sessions(
@@ -278,7 +278,7 @@ class SessionsRoutes(Routes):
         return {"sessions": sessions}
 
     async def get_session(self, session_id: str):
-        if not self.lifecycle or not self.lifecycle.session_manager:
+        if not self.lifecycle.session_manager:
             raise HTTPException(status_code=404, detail="Memory manager not available")
         if len(session_id.split(":", 2)) != 3:
             raise HTTPException(status_code=400, detail="Invalid session id format")
@@ -301,7 +301,7 @@ class SessionsRoutes(Routes):
         return self._session_response(session_id, row)
 
     async def update_session(self, session_id: str, payload: dict):
-        if not self.lifecycle or not self.lifecycle.session_manager:
+        if not self.lifecycle.session_manager:
             raise HTTPException(status_code=404, detail="Memory manager not available")
         if len(session_id.split(":", 2)) != 3:
             raise HTTPException(status_code=400, detail="Invalid session id format")
@@ -356,7 +356,7 @@ class SessionsRoutes(Routes):
         return self._session_response(session_id, row)
 
     async def delete_session(self, session_id: str):
-        if not self.lifecycle or not self.lifecycle.session_manager:
+        if not self.lifecycle.session_manager:
             raise HTTPException(status_code=404, detail="Memory manager not available")
         await self.lifecycle.session_manager.delete_session(session_id)
         # Clean up scope entries referencing this session

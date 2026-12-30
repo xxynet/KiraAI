@@ -1,5 +1,6 @@
 import os
 import stat
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -118,7 +119,7 @@ async def test_subagent_settings_are_validated_and_saved(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
     config = KiraConfig()
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config))
+    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, event_bus=AsyncMock()))
     assert config["bot_config"]["subagent"][field] == default
 
     invalid_sections = [None, {field: -1}, {field: True}, {field: 1.5}, {field: "7"}]
@@ -258,3 +259,32 @@ def test_atomic_save_logs_cleanup_failure_without_masking_save_error(monkeypatch
     temporary, = tmp_path.glob(".system_config.*.tmp")
     assert any(str(temporary) in message and "Simulated temporary file cleanup failure" in message
                for message in messages)
+
+
+@pytest.mark.anyio
+async def test_stale_system_settings_preserve_adapter_changes(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from core.config import config_loader
+    from webui.routes.config import ConfigRoutes
+
+    monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "config.json")
+    config = KiraConfig()
+    manager = Mock()
+    manager.get_provider_infos.return_value = []
+    lifecycle = SimpleNamespace(kira_config=config, provider_manager=manager, event_bus=AsyncMock())
+    routes = ConfigRoutes(FastAPI(), lifecycle)
+    config["adapters"] = {"removed": {}, "edited": {"enabled": False}}
+    snapshot = deepcopy((await routes.get_configuration())["configuration"])
+    config["adapters"] = {"edited": {"enabled": True}, "added": {}}
+    await config.save_config_async()
+    snapshot["locale"]["lang"] = "zh"
+    response = await routes.update_configuration(snapshot)
+    expected = {"edited": {"enabled": True}, "added": {}}
+    assert response["configuration"]["adapters"] == config["adapters"] == expected
+    restored = KiraConfig()
+    assert restored["adapters"] == expected
+    assert restored["locale"]["lang"] == "zh"

@@ -1,5 +1,6 @@
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -177,7 +178,7 @@ async def test_github_permission_errors_preserve_upstream_message(connection):
 
 def test_routes_require_webui_auth_and_do_not_return_tokens(monkeypatch, tmp_path):
     app = FastAPI()
-    routes = GitHubRoutes(app)
+    routes = GitHubRoutes(app, SimpleNamespace())
     routes.connection = GitHubConnection(
         GitHubCredentials(tmp_path / "data" / "github")
     )
@@ -392,7 +393,7 @@ async def test_disconnect_waits_for_save_and_removes_completed_file(
 
 def test_status_reports_storage_errors(tmp_path):
     app = FastAPI()
-    routes = GitHubRoutes(app)
+    routes = GitHubRoutes(app, SimpleNamespace())
     routes.connection = GitHubConnection(
         GitHubCredentials(tmp_path / "data" / "github")
     )
@@ -518,7 +519,7 @@ async def test_old_graphql_response_cannot_disconnect_a_new_account(connection):
 
 def test_device_poll_and_cancel_routes_use_only_temporary_flow_id(tmp_path):
     app = FastAPI()
-    routes = GitHubRoutes(app)
+    routes = GitHubRoutes(app, SimpleNamespace())
     routes.connection = GitHubConnection(
         GitHubCredentials(tmp_path / "data" / "github")
     )
@@ -647,7 +648,7 @@ def test_route_failures_log_details_and_exception_chain(
     github_logs, method, url, payload, operation, context, monkeypatch
 ):
     app = FastAPI()
-    routes = GitHubRoutes(app)
+    routes = GitHubRoutes(app, SimpleNamespace())
     routes.register()
     app.dependency_overrides[require_auth] = lambda: "admin"
     try:
@@ -670,7 +671,7 @@ def test_route_failures_log_details_and_exception_chain(
 
 def test_comment_permission_failure_logs_request_diagnostics(github_logs, connection):
     app = FastAPI()
-    routes = GitHubRoutes(app)
+    routes = GitHubRoutes(app, SimpleNamespace())
     routes.connection = connection
     routes.discussions = GitHubDiscussions(connection)
     routes.register()

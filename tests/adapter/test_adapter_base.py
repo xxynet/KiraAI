@@ -111,6 +111,7 @@ async def test_im_lookup_by_type_does_not_require_a_registration_name():
     channel = adapter.get_capability(ExampleIM)
 
     assert im is adapter.im
+    assert im.bot is None
     assert im is channel
     assert im.adapter is channel.adapter is adapter
     await im.send_direct_message("user", [])

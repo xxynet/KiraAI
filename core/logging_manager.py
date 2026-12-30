@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import logging
 import re
@@ -7,11 +9,16 @@ from collections import deque
 from copy import copy
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import colorlog
 from colorlog.escape_codes import escape_codes
 
 from core.utils.path_utils import get_data_path
+
+if TYPE_CHECKING:
+    from core.config import KiraConfig
+    from core.event_bus import EventBus, SystemEvent
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -179,33 +186,81 @@ class GetLoggerFilter(logging.Filter):
 _created_by_get_logger = set()
 
 
+def _log_destination(path: str | None) -> Path:
+    if path is not None and not isinstance(path, str):
+        raise ValueError("logging.log_file_path must be a string or null")
+    destination = Path(path or f"{get_data_path()}/log.log").resolve()
+    if destination.exists() and not destination.is_file():
+        raise ValueError(f"Not a regular log file: {destination}")
+    return destination
+
+
+def validate_logging_config(config: dict) -> None:
+    level = config.get("log_level", "INFO")
+    if not isinstance(level, str) or level.upper() not in _LEVEL_MAP:
+        raise ValueError(f"Invalid logging.log_level: {level}")
+    size = config.get("log_file_max_size", 10)
+    if type(size) is not int or not 1 <= size <= 1024:
+        raise ValueError("logging.log_file_max_size must be an integer from 1 to 1024")
+    try:
+        destination = _log_destination(config.get("log_file_path"))
+        with destination.open("a", encoding="utf-8"):
+            pass
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Cannot open log file: {exc}") from exc
+
+
+def _create_file_handler(destination: Path, max_bytes: int) -> RotatingFileHandler:
+    handler = RotatingFileHandler(
+        filename=destination, maxBytes=max_bytes, backupCount=5, encoding="utf-8"
+    )
+    handler.setLevel(logging.DEBUG)
+    handler.setFormatter(
+        _SafeFormatter(
+            "%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    return handler
+
+
 def _get_shared_file_handler() -> RotatingFileHandler:
     """Return the singleton RotatingFileHandler, creating it on first call."""
     global _shared_file_handler
     if _shared_file_handler is None:
-        log_file = _log_file_path or f"{get_data_path()}/log.log"
-        _shared_file_handler = RotatingFileHandler(
-            filename=log_file,
-            maxBytes=_log_file_max_size * 1024 * 1024,
-            backupCount=5,
-            encoding="utf-8",
-        )
-        _shared_file_handler.setLevel(logging.DEBUG)
-        _shared_file_handler.setFormatter(
-            _SafeFormatter(
-                "%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
-                datefmt="%Y-%m-%d %H:%M:%S",
-            )
+        _shared_file_handler = _create_file_handler(
+            _log_destination(_log_file_path), _log_file_max_size * 1024 * 1024
         )
     return _shared_file_handler
 
 
-def setup_logging(
+def init_logging(config: KiraConfig, event_bus: EventBus) -> None:
+    def apply() -> None:
+        apply_logging_config(
+            log_level=config.get_config("logging.log_level", "INFO"),
+            log_file_path=config.get_config("logging.log_file_path"),
+            log_file_max_size=config.get_config("logging.log_file_max_size", 10),
+        )
+
+    async def on_config_changed(event: SystemEvent) -> None:
+        if "logging" in event.payload["sections"]:
+            apply()
+
+    try:
+        apply()
+    except (OSError, ValueError, RuntimeError):
+        get_logger("logging", "red").exception(
+            "Failed to apply startup logging configuration, retaining current settings"
+        )
+    event_bus.subscribe("config_changed", on_config_changed)
+
+
+def apply_logging_config(
     log_level: str = "INFO",
     log_file_path: str | None = None,
     log_file_max_size: int = 10,
 ):
-    """Called once after config is loaded to apply logging settings."""
+    """Apply logging settings at startup or after a configuration change."""
     global _log_level, _log_file_path, _log_file_max_size, _shared_file_handler
 
     log_level = str(log_level) if log_level else "INFO"
@@ -216,30 +271,19 @@ def setup_logging(
     except (TypeError, ValueError):
         log_file_max_size = 10
 
-    _log_level = log_level
-    _log_file_path = log_file_path
-    _log_file_max_size = log_file_max_size
-
-    level = _LEVEL_MAP.get(log_level.upper(), logging.INFO)
-
     # MCP DEBUG responses can contain complete base64 media payloads.
     logging.getLogger("mcp").setLevel(logging.WARNING)
 
-    log_file = str(Path(_log_file_path or f"{get_data_path()}/log.log").resolve())
-    max_bytes = _log_file_max_size * 1024 * 1024
+    destination = _log_destination(log_file_path)
+    max_bytes = log_file_max_size * 1024 * 1024
+    old = _shared_file_handler
+    if old is None or old.baseFilename != str(destination) or old.maxBytes != max_bytes:
+        _shared_file_handler = _create_file_handler(destination, max_bytes)
 
-    # Replace shared file handler if path or size changed
-    if _shared_file_handler is not None and (
-        _shared_file_handler.baseFilename != log_file
-        or _shared_file_handler.maxBytes != max_bytes
-    ):
-        old = _shared_file_handler
-        old.close()
-        _shared_file_handler = RotatingFileHandler(
-            filename=log_file, maxBytes=max_bytes, backupCount=5, encoding="utf-8"
-        )
-        _shared_file_handler.setLevel(logging.DEBUG)
-        _shared_file_handler.setFormatter(old.formatter)
+    _log_level = log_level
+    _log_file_path = log_file_path
+    _log_file_max_size = log_file_max_size
+    level = _LEVEL_MAP[log_level.upper()]
 
     for name in _created_by_get_logger:
         logger = logging.getLogger(name)
@@ -249,8 +293,9 @@ def setup_logging(
                 isinstance(handler, RotatingFileHandler)
                 and handler is not _shared_file_handler
             ):
-                handler.close()
                 logger.removeHandler(handler)
+                if handler is not old:
+                    handler.close()
             elif isinstance(handler, logging.StreamHandler) and not isinstance(
                 handler, LogQueueHandler
             ):
@@ -259,6 +304,9 @@ def setup_logging(
         # Ensure the shared handler is attached
         if _shared_file_handler not in logger.handlers:
             logger.addHandler(_shared_file_handler)
+
+    if old is not None and old is not _shared_file_handler:
+        old.close()
 
 
 def get_logger(name: str, color: str):

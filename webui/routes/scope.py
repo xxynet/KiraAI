@@ -30,9 +30,6 @@ class ScopeRoutes(Routes):
 
     async def get_scope(self):
         """Return all scope configs, sessions, and resource lists."""
-        if not self.lifecycle:
-            raise HTTPException(status_code=503, detail="Lifecycle not available")
-
         # Gather MCP scopes: {server_id: {"allow": [...]} or {"deny": [...]}}
         mcp_scopes: dict[str, Any] = {}
         mcp_servers: list[dict[str, Any]] = []
@@ -79,7 +76,7 @@ class ScopeRoutes(Routes):
                         "id": session.sid,
                         "adapter": session.adapter_name,
                         "type": session.session_type,
-                        "session_id": session.session_id,
+                        "peer_id": session.peer_id,
                         "title": session.session_title,
                     }
                 )
@@ -103,9 +100,6 @@ class ScopeRoutes(Routes):
           "subagent_scopes": { "preset_id": {"allow": [...]} or {"deny": [...]} }
         }
         """
-        if not self.lifecycle:
-            raise HTTPException(status_code=503, detail="Lifecycle not available")
-
         mcp_scopes = payload.get("mcp_scopes", {})
         skill_scopes = payload.get("skill_scopes", {})
 

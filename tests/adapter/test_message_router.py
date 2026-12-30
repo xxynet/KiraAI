@@ -8,7 +8,6 @@ import pytest
 
 from core.adapter.access import ListAccessPolicy
 from core.adapter.capabilities import IMCapability
-from core.agent.message import OpenAIMessage
 from core.chat.im_message_route import IMMessageRoute
 from core.chat.message_elements import Image, Text
 from core.chat.message_router import MessageRouter
@@ -48,13 +47,11 @@ async def test_route_receives_the_original_complete_session_payload_and_receipt(
     router.register_route(route)
     session = _session(internal_id="sess_one", data={"worker": True}, content=[[{"role": "user", "content": "previous"}]])
     chain = MessageChain([Text("hello"), Image(image="https://example.invalid/image.png")])
-    memory = OpenAIMessage(role="assistant", content="hello")
-    bot = User("bot", "Kira")
 
-    result = await router.send_message_chain(session, chain, memory_message=memory, bot=bot)
+    result = await router.send_message_chain(session, chain)
 
     assert result is route.send_message_chain.return_value
-    route.send_message_chain.assert_awaited_once_with(session, chain, memory_message=memory, bot=bot)
+    route.send_message_chain.assert_awaited_once_with(session, chain)
     assert route.matches.call_args.args[0] is session
     assert route.send_message_chain.await_args.args[0] is session
     assert route.send_message_chain.await_args.args[1] is chain
@@ -138,13 +135,18 @@ def test_registration_and_removal_use_route_identity():
 
 
 @pytest.mark.anyio
-async def test_router_rejects_strings_instead_of_resolving_them_itself():
+async def test_router_resolves_strings_before_matching_routes():
     route = _route()
     router = MessageRouter(session_manager=make_session_manager())
     router.register_route(route)
-    with pytest.raises(TypeError, match="Session object"):
-        await router.send_message_chain("adapter:dm:one", MessageChain([Text("hello")]))
-    route.matches.assert_not_called()
+    chain = MessageChain([Text("hello")])
+    session = Session("adapter", "dm", "one:two")
+    await router.send_message_chain(session.sid, chain)
+    route.send_message_chain.assert_awaited_once_with(session, chain)
+    await router.receive_message(session.sid, chain)
+    route.receive_message.assert_awaited_once_with(session, chain)
+    with pytest.raises(ValueError):
+        await router.send_message_chain("adapter::one", chain)
 
 
 @pytest.mark.anyio
@@ -243,7 +245,7 @@ async def test_session_send_checks_adapter_permission_before_publishing_to_event
         permission="im.direct.receive",
         policy=ListAccessPolicy.from_lists(
             "allow_list",
-            allow_list=[] if denied else [session.session_id],
+            allow_list=[] if denied else [session.peer_id],
         ),
     )
     ctx.adapter_mgr = SimpleNamespace(get_adapter=lambda name: adapter)
@@ -288,7 +290,7 @@ async def test_im_route_delivers_events_to_the_matching_workflow_entry(batched):
         message_id="input",
         self_id="bot",
         timestamp=1,
-        sender=User(session.session_id),
+        sender=User(session.peer_id),
         chain=MessageChain([Text("hello")]),
     )
     if batched:
@@ -346,7 +348,7 @@ async def test_event_bus_selects_receiver_using_persisted_session_context(sessio
         message_id="input",
         self_id="bot",
         timestamp=1,
-        sender=User(session.session_id),
+        sender=User(session.peer_id),
         chain=MessageChain([Text("new instruction")]),
     )
     adapter = make_adapter()

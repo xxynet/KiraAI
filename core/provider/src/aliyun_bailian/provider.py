@@ -1,15 +1,20 @@
 import httpx
 
-from core.provider import BaseProvider, ModelType
+from core.provider import BaseProvider, ModelMetadata, ModelType, RemoteModelInfo
+from core.provider.model_sources import models_dev_client
+from core.provider.model_sources.openai_compatible import parse_model_limits
 
+from .cosyvoice_catalog import COSYVOICE_CATALOG, supports_cosyvoice_region
 from .model_clients import (
     BailianCosyVoiceTTSClient,
+    BailianDecisionClient,
     BailianEmbeddingClient,
     BailianImageClient,
     BailianLLMClient,
     BailianRerankClient,
     BailianSTTClient,
     resolve_compatible_base_url,
+    resolve_region,
 )
 
 
@@ -27,7 +32,7 @@ def _tag(model_type: str, text: str = "") -> str:
 def _infer_type(model_id: str) -> str:
     """
     Best-effort type inference from model id.
-    Used only for display tags.
+    Used for display and metadata, not for filtering.
     Order matters: video/tts/stt before broad wan/image prefixes.
     """
     mid = (model_id or "").lower().strip()
@@ -57,6 +62,8 @@ def _infer_type(model_id: str) -> str:
         return "embedding"
     if "rerank" in mid:
         return "rerank"
+    if "decision" in mid:
+        return "decision"
     if (
         mid.startswith(("wanx", "flux"))
         or "t2i" in mid
@@ -75,15 +82,22 @@ def _infer_type(model_id: str) -> str:
     return "llm"
 
 
-def _annotate(item: dict, forced_type: str | None = None) -> dict:
-    """Return a shallow-copied model dict with type-tagged description."""
-    out = dict(item)
-    mid = out.get("id") or ""
-    mtype = forced_type or _infer_type(mid)
-    out["description"] = _tag(mtype, out.get("description") or "")
-    # Keep raw type for potential future UI use (harmless extra field)
-    out.setdefault("type", mtype)
-    return out
+def _annotate(
+    model_id: str,
+    name: str,
+    description: str = "",
+    forced_type: str | None = None,
+    *,
+    metadata: ModelMetadata | None = None,
+) -> RemoteModelInfo:
+    model_type = forced_type or _infer_type(model_id)
+    return RemoteModelInfo(
+        id=model_id,
+        name=name,
+        description=_tag(model_type, description),
+        model_type=ModelType(model_type),
+        metadata=metadata or ModelMetadata(),
+    )
 
 
 # DashScope models that are real and callable via native / WS APIs, but are
@@ -91,43 +105,9 @@ def _annotate(item: dict, forced_type: str | None = None) -> dict:
 # LLMs). These are NOT a failure fallback: they are only merged AFTER a successful
 # remote listing, and never override a same-id entry already returned by remote.
 #
-# Sources: Aliyun Model Studio official model docs (TTS / STT / image / embedding).
+# Sources: Aliyun Model Studio official model docs (TTS / STT / image / embedding / decision).
 _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
-    (
-        [
-            {
-                "id": "cosyvoice-v3.5-plus",
-                "name": "CosyVoice v3.5 Plus",
-                "description": "Official CosyVoice TTS (clone + design + instruct)",
-            },
-            {
-                "id": "cosyvoice-v3.5-flash",
-                "name": "CosyVoice v3.5 Flash",
-                "description": "Official CosyVoice TTS flash (clone + design + instruct)",
-            },
-            {
-                "id": "cosyvoice-v3-plus",
-                "name": "CosyVoice v3 Plus",
-                "description": "Official CosyVoice TTS (clone + design)",
-            },
-            {
-                "id": "cosyvoice-v3-flash",
-                "name": "CosyVoice v3 Flash",
-                "description": "Official CosyVoice TTS flash (clone + design + instruct)",
-            },
-            {
-                "id": "cosyvoice-v2",
-                "name": "CosyVoice v2",
-                "description": "Official CosyVoice TTS v2 (clone)",
-            },
-            {
-                "id": "cosyvoice-v1",
-                "name": "CosyVoice v1",
-                "description": "Official CosyVoice TTS v1 (legacy)",
-            },
-        ],
-        "tts",
-    ),
+    (COSYVOICE_CATALOG, "tts"),
     (
         [
             {
@@ -243,27 +223,41 @@ _DASH_SCOPE_NATIVE_CATALOG: list[tuple[list[dict], str]] = [
         ],
         "rerank",
     ),
+    (
+        [
+            {
+                "id": "decision-model",
+                "name": "Decision Model",
+                "description": "Structured yes/no, choice and score decisions (workspace-scoped endpoint)",
+            },
+        ],
+        "decision",
+    ),
 ]
 
 
-def _merge_native_catalog(remote_models: list[dict]) -> list[dict]:
+def _merge_native_catalog(
+    remote_models: list[RemoteModelInfo],
+    region: str,
+) -> list[RemoteModelInfo]:
     """Merge known DashScope-native models missing from OpenAI-compatible /models.
 
-    - Remote entries always win for the same id (never override remote)
+    - Preserve remote metadata for models available in the selected region
     - Catalog is only used after a successful remote fetch
     - Does not invent LLM ids; only multimodal native IDs that /models omits
     """
-    by_id: dict[str, dict] = {}
-    for item in remote_models:
-        mid = item.get("id")
-        if isinstance(mid, str) and mid:
-            by_id[mid] = item
+    by_id = {model.id: model for model in remote_models}
 
     for catalog, forced_type in _DASH_SCOPE_NATIVE_CATALOG:
         for item in catalog:
             mid = item["id"]
+            if forced_type == "tts" and not supports_cosyvoice_region(mid, region):
+                by_id.pop(mid, None)
+                continue
             if mid not in by_id:
-                by_id[mid] = _annotate(dict(item), forced_type=forced_type)
+                by_id[mid] = _annotate(
+                    mid, item.get("name", mid), item.get("description", ""), forced_type
+                )
 
     return list(by_id.values())
 
@@ -273,15 +267,16 @@ class BailianProvider(BaseProvider):
     Alibaba Cloud Bailian (DashScope) full provider.
 
     - LLM / Embedding: OpenAI-compatible API
-    - TTS: CosyVoice (DashScope SDK)
+    - TTS: CosyVoice (DashScope WebSocket)
     - STT: Paraformer / Fun-ASR realtime recognition (local files)
     - Image: Wanxiang async image generation / editing
     - Rerank: text ranking
+    - Decision: workspace-scoped systemone endpoint
 
     Listing policy:
     1. Always fetch OpenAI-compatible GET /models (required; failure raises)
     2. Merge official DashScope-native multimodal models that /models never
-       returns (CosyVoice, Paraformer, Wanxiang, embeddings, rerank)
+       returns (CosyVoice, Paraformer, Wanxiang, embeddings, rerank, decision)
     3. Never use a static list when remote fetch fails
     """
 
@@ -292,18 +287,15 @@ class BailianProvider(BaseProvider):
         ModelType.IMAGE: BailianImageClient,
         ModelType.EMBEDDING: BailianEmbeddingClient,
         ModelType.RERANK: BailianRerankClient,
+        ModelType.DECISION: BailianDecisionClient,
     }
 
     def __init__(self, provider_id, provider_name, provider_config):
         super().__init__(provider_id, provider_name, provider_config)
 
-    async def get_llm_list(self) -> list[dict]:
-        """
-        Fetch available models from Bailian OpenAI-compatible API (GET /models),
-        then merge known DashScope-native multimodal models missing from that API.
-
-        Failure / empty key / HTTP error still raises (same as other providers).
-        """
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        if model_type not in self.models:
+            return []
         base_url = resolve_compatible_base_url(self.provider_config).rstrip("/")
         api_key = (self.provider_config.get("api_key") or "").strip()
         headers = {"Authorization": f"Bearer {api_key}"}
@@ -312,7 +304,7 @@ class BailianProvider(BaseProvider):
             resp.raise_for_status()
             data = resp.json()
 
-        models: list[dict] = []
+        models: list[RemoteModelInfo] = []
         # Accept common response shapes, but only keep ids that the API actually returned.
         raw_list = []
         if isinstance(data, dict):
@@ -323,15 +315,7 @@ class BailianProvider(BaseProvider):
         for item in raw_list:
             if not isinstance(item, dict):
                 if isinstance(item, str) and item.strip():
-                    models.append(
-                        _annotate(
-                            {
-                                "id": item.strip(),
-                                "name": item.strip(),
-                                "description": "",
-                            }
-                        )
-                    )
+                    models.append(_annotate(item.strip(), item.strip()))
                 continue
             model_id = item.get("id") or item.get("model") or item.get("model_id") or ""
             # Require a non-empty string id (strip whitespace); skip invalid types
@@ -353,13 +337,19 @@ class BailianProvider(BaseProvider):
                 description = ""
             models.append(
                 _annotate(
-                    {
-                        "id": model_id,
-                        "name": name,
-                        "description": description,
-                    }
+                    model_id,
+                    name,
+                    description,
+                    metadata=ModelMetadata(limits=parse_model_limits(item)),
                 )
             )
 
         # Remote succeeded: fill multimodal IDs that OpenAI-compatible /models omits.
-        return _merge_native_catalog(models)
+        models = _merge_native_catalog(models, resolve_region(self.provider_config))
+        catalog = {
+            "https://dashscope.aliyuncs.com/compatible-mode/v1": "alibaba-cn",
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "alibaba",
+        }.get(base_url)
+        return await models_dev_client.enrich_models(
+            models, base_url=base_url, provider_id=catalog
+        )

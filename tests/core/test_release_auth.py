@@ -1,5 +1,6 @@
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -17,7 +18,7 @@ REPO = ("KiraAI-Dev", "KiraAI")
 @pytest.fixture
 def connection(tmp_path):
     get_github_connection.cache_clear()
-    service = GitHubRoutes(FastAPI()).connection
+    service = GitHubRoutes(FastAPI(), SimpleNamespace()).connection
     service.credentials = GitHubCredentials(tmp_path)
     service.authorization = GitHubAuthorization(
         flow_id="",

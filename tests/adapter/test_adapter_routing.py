@@ -96,7 +96,7 @@ def test_capability_publish_preserves_event_fields():
     adapter.im._supported_elements = adapter.im._metadata.supported_elements
     event = message_event(adapter)
     event.supported_elements = ["custom"]
-    event.session.session_id = "custom/id"
+    event.session.peer_id = "custom/id"
     capability.publish(event)
     assert event.adapter is adapter.info
     assert event.session.sid == "example:dm:custom/id"
@@ -147,7 +147,7 @@ async def test_single_im_send_uses_the_capability_registered_by_type():
 def test_publishing_preserves_explicit_session_id_without_decoding():
     adapter = routed_adapter()
     event = message_event(adapter)
-    event.session.session_id = "adapter-decided/opaque:target"
+    event.session.peer_id = "adapter-decided/opaque:target"
     adapter.get_capability(IMCapability).publish(event)
     assert event.session.sid == "example:dm:adapter-decided/opaque:target"
     assert event.message.sender.user_id == "123"

@@ -236,8 +236,8 @@ async def plugin_at(tmp_path, monkeypatch, lang="en", cfg=None):
     monkeypatch.setattr(module, "get_data_path", lambda: tmp_path)
     ctx = SimpleNamespace(get_lang=lambda: lang, get_timezone=lambda: timezone(timedelta(hours=8)),
                           persona_mgr=SimpleNamespace(
-        get_persona=AsyncMock(return_value=SimpleNamespace(id="persona-one", name="Kira")),
-        list_personas=AsyncMock(return_value=[SimpleNamespace(id="persona-one", name="Kira")]),
+        get_persona=AsyncMock(return_value=SimpleNamespace(id="persona-one", name="KiraAI")),
+        list_personas=AsyncMock(return_value=[SimpleNamespace(id="persona-one", name="KiraAI")]),
     ), adapter_mgr=SimpleNamespace(get_adapter=Mock(return_value=SimpleNamespace(platform="test-platform"))),
         session_mgr=SimpleNamespace(get_sessions=AsyncMock(return_value=[])),
         message_history=SimpleNamespace(list_sessions=AsyncMock(return_value=[]),
@@ -772,7 +772,7 @@ async def test_recall_options_include_real_sessions_and_named_personas(tmp_path,
         SimpleNamespace(session_id="test:gm:group"), SimpleNamespace(session_id="test:dm:alice"),
     ]
     result = await plugin.api_recall_options()
-    assert result["personas"] == [{"id": "persona-one", "name": "Kira"}, {"id": "persona-two", "name": "Other"}]
+    assert result["personas"] == [{"id": "persona-one", "name": "KiraAI"}, {"id": "persona-two", "name": "Other"}]
     assert result["active_persona"] == "persona-one"
     assert result["sessions"] == [{"id": "test:dm:alice", "name": "Alice"},
                                    {"id": "test:gm:group", "name": "test:gm:group"}]

@@ -7,7 +7,7 @@
           class="tag-input-tag"
           @click.stop="startEdit(idx)"
         >
-          {{ item }}
+          {{ masked ? '••••••••' : item }}
           <span class="tag-input-tag-remove" @click.stop="removeItem(idx)">
             <IconX width="12" height="12" />
           </span>
@@ -15,6 +15,7 @@
         <input
           v-else
           ref="editInputRef"
+          :type="masked ? 'password' : 'text'"
           :value="editDraft"
           inputmode="text"
           enterkeyhint="enter"
@@ -28,7 +29,7 @@
       <input
         ref="inputRef"
         v-model="draft"
-        type="text"
+        :type="masked ? 'password' : 'text'"
         inputmode="text"
         enterkeyhint="enter"
         class="tag-input-field"
@@ -48,6 +49,7 @@ import { IconX } from '@/components/icons'
 const props = defineProps<{
   modelValue: string[]
   placeholder?: string
+  masked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -120,6 +122,7 @@ function cancelEdit() {
   flex-wrap: wrap;
   gap: 4px;
   padding: 6px 10px;
+  padding-right: var(--tag-input-end-padding, 10px);
   min-height: 38px;
   border: 1px solid var(--color-border);
   border-radius: 0.5rem;
@@ -137,6 +140,8 @@ function cancelEdit() {
 }
 
 .tag-input-tag {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;

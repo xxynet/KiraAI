@@ -1,8 +1,11 @@
+import asyncio
 import copy
 import json
 import os
 import stat
 import tempfile
+import threading
+from collections.abc import Callable
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -22,6 +25,11 @@ class ConfigError(Exception):
 
 
 class KiraConfig(dict):
+    _snapshot_lock = threading.Lock()
+    _commit_lock = threading.Lock()
+    _committed_revision = 0
+    _revision = 0
+
     def __init__(self, default_config: dict | None = None) -> None:
         super().__init__()
         object.__setattr__(self, "default_config", default_config or DEFAULT_CONFIG)
@@ -82,6 +90,53 @@ class KiraConfig(dict):
         to a sibling temporary file and replacing the target prevents a failed
         serialization or ENOSPC from truncating the live configuration.
         """
+        self._write_config(*self._snapshot(), raise_on_error=raise_on_error)
+
+    def _snapshot(self) -> tuple[dict, int]:
+        with self._snapshot_lock:
+            snapshot = copy.deepcopy(dict(self))
+            object.__setattr__(self, "_revision", self._revision + 1)
+            return snapshot, self._revision
+
+    async def save_config_async(self) -> bool:
+        """Return False if a newer snapshot was already committed."""
+        return await asyncio.to_thread(
+            self._write_config, *self._snapshot(), raise_on_error=True
+        )
+
+    async def update_config(
+        self,
+        path: tuple[str, ...],
+        patch: dict,
+        *,
+        on_update: Callable[[dict], None] | None = None,
+    ) -> dict:
+        """Publish changes immediately and retain them if persistence fails."""
+        if (
+            not path
+            or not isinstance(path, tuple)
+            or not all(isinstance(k, str) for k in path)
+        ):
+            raise ValueError("Expected a non-empty tuple of configuration keys")
+        if not isinstance(patch, dict):
+            raise TypeError("Config patch must be a dictionary")
+        target: dict = self
+        for key in path:
+            target = target.get(key)
+            if not isinstance(target, dict):
+                raise ConfigError(f"Missing or invalid config section: {path!r}")
+
+        if any(k not in target or target[k] != v for k, v in patch.items()):
+            target.update(copy.deepcopy(patch))
+            if on_update:
+                on_update(target)
+        elif self._revision == self._committed_revision:
+            return target
+
+        await self.save_config_async()
+        return target
+
+    def _write_config(self, data: dict, revision: int, *, raise_on_error: bool) -> bool:
         temporary: str | None = None
         try:
             target = os.path.realpath(CONFIG_PATH)
@@ -99,15 +154,22 @@ class KiraConfig(dict):
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 if mode is not None:
                     os.chmod(temporary, mode)
-                json.dump(self, f, indent=4, ensure_ascii=False)
+                json.dump(data, f, indent=4, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(temporary, target)
-            temporary = None
+            # Serialize only the commit, not JSON encoding or fsync.
+            with self._commit_lock:
+                if revision <= self._committed_revision:
+                    return False
+                os.replace(temporary, target)
+                temporary = None
+                object.__setattr__(self, "_committed_revision", revision)
+                return True
         except Exception as e:
             logger.error(f"Failed to save config to JSON: {e}")
             if raise_on_error:
                 raise ConfigError("failed to save configuration") from e
+            return False
         finally:
             if temporary is not None:
                 try:

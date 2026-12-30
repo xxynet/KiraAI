@@ -1,4 +1,37 @@
+from collections.abc import Iterator
+from time import monotonic
+
 from core.utils.time_utils import format_timestamp
+
+
+class ApiKeyPool:
+    """Try distinct configured keys in priority order, sharing cooldowns across requests."""
+
+    DEFAULT_COOLDOWN_MINUTES = 5
+
+    def __init__(
+        self,
+        value: str | list[str] | None,
+        cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES,
+    ):
+        self._cooldown_seconds = cooldown_minutes * 60
+        items = value if isinstance(value, list) else [value]
+        self._ready_at = {
+            item.strip(): 0.0
+            for item in items
+            if isinstance(item, str) and item.strip()
+        }
+
+    def __bool__(self) -> bool:
+        return bool(self._ready_at)
+
+    def available(self) -> Iterator[str]:
+        for key, ready_at in self._ready_at.items():
+            if ready_at <= monotonic():
+                yield key
+
+    def cooldown(self, key: str) -> None:
+        self._ready_at[key] = monotonic() + self._cooldown_seconds
 
 
 def format_search_results(results: list, *, source: str = "", timezone=None) -> str:

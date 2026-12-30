@@ -25,7 +25,7 @@ class PluginCommentRequest(BaseModel):
 
 
 class GitHubRoutes(Routes):
-    def __init__(self, app, lifecycle=None):
+    def __init__(self, app, lifecycle):
         super().__init__(app, lifecycle)
         self.connection = get_github_connection()
         self.discussions = GitHubDiscussions(self.connection)

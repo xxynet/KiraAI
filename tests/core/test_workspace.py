@@ -20,11 +20,10 @@ SID = "test:dm:1"
 async def workspace_plugin(tmp_path, monkeypatch):
     data = tmp_path / "data"
     monkeypatch.setattr(agent_main, "get_data_path", lambda: data)
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     monkeypatch.setattr(workspace, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_data_path", lambda: data)
     monkeypatch.setattr(file_policy, "get_config_path", lambda: tmp_path / "config")
-    plugin = agent_main.AgentPlugin(Mock(), {
+    plugin = agent_main.AgentPlugin(Mock(skills_mgr=SimpleNamespace(skills_info=[])), {
         "file_access": {"session_list": [SID, "test:dm:2"]},
         "exec_access": {"session_list": [SID]},
     })
@@ -66,6 +65,7 @@ async def test_colon_and_underscore_sessions_have_separate_workspaces(workspace_
     colon_event = SimpleNamespace(sid=colon_sid)
     underscore_event = SimpleNamespace(sid=underscore_sid)
     colon_root = workspace.get_workspace_root(colon_sid)
+    assert workspace.get_workspace_root(Session.from_sid(colon_sid)) == colon_root
     underscore_root = workspace.get_workspace_root(underscore_sid)
     assert colon_root.name == "test_dm_a%3Ab"
     assert underscore_root.name == "test_dm_a%5Fb"

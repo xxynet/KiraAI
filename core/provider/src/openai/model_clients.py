@@ -1,20 +1,79 @@
 import base64
 import binascii
+import json
+import math
 import re
 import time
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    DefaultAsyncHttpxClient,
+)
 
 from core.chat.message_elements import Image
 from core.logging_manager import get_logger
 from core.provider import (
+    ChoiceResponse,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
+    DecisionContent,
+    DecisionModelClient,
+    DecisionUsage,
     EmbeddingModelClient,
     ImageModelClient,
+    LLMRequest,
+    LLMResponse,
+    LLMStreamChunk,
     ModelInfo,
+    NoulResponse,
     ProviderAPIError,
+    ScoreResponse,
 )
+from core.provider.decision_model import (
+    ChoiceQuestion,
+    DecisionQuestion,
+    NoulQuestion,
+    validate_decision_content,
+)
+from core.provider.openai_compatible import (
+    OpenAICompatibleLLMClient,
+    OpenAILLMClientBase,
+    proxy_url,
+)
+from core.provider.openai_responses import OpenAICompatibleResponsesClient
 
 logger = get_logger("provider", "purple")
+
+
+class OpenAILLMModelClient(OpenAICompatibleLLMClient, OpenAICompatibleResponsesClient):
+    """Select the protocol per model while sharing a single SDK client."""
+
+    @property
+    def _protocol(self) -> type[OpenAILLMClientBase]:
+        endpoint = (self.model.model_config or {}).get("endpoint")
+        if not endpoint or endpoint == "inherit":
+            endpoint = (self.model.provider_config or {}).get("endpoint")
+        if endpoint == "v1/responses":
+            return OpenAICompatibleResponsesClient
+        return OpenAICompatibleLLMClient
+
+    async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
+        return await self._protocol.chat(self, request, **kwargs)
+
+    async def chat_stream(
+        self, request: LLMRequest, **kwargs
+    ) -> AsyncGenerator[LLMStreamChunk, None]:
+        async with aclosing(
+            self._protocol.chat_stream(self, request, **kwargs)
+        ) as stream:
+            async for chunk in stream:
+                yield chunk
 
 
 class OpenAIImageClient(ImageModelClient):
@@ -50,8 +109,17 @@ class OpenAIImageClient(ImageModelClient):
         "image/webp": ".webp",
     }
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     def _build_client(self) -> AsyncOpenAI:
         """Build the AsyncOpenAI client (shared by both modes)."""
@@ -67,7 +135,9 @@ class OpenAIImageClient(ImageModelClient):
             default_headers = None
         timeout_val = self.model.model_config.get("timeout", 120)
         timeout = Timeout(timeout_val, connect=10)
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             base_url=(self.model.provider_config.get("base_url") or "").strip() or None,
             api_key=self.model.provider_config.get("api_key", ""),
             default_headers=default_headers,
@@ -133,39 +203,37 @@ class OpenAIImageClient(ImageModelClient):
     # ──────── Mode A: /v1/images/generations ────────
 
     async def _text_to_image_via_generations(self, prompt: str) -> Image:
-        async with self._build_client() as client:
-            image_size = self.model.model_config.get("size", None)
-            try:
-                images_response = await client.images.generate(
-                    model=self.model.model_name,
-                    prompt=prompt,
-                    size=image_size if image_size else None,
-                )
-                return self._image_from_response(images_response, "Image generation")
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image generation API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image generation error: {e}")
-                raise
+        image_size = self.model.model_config.get("size", None)
+        try:
+            images_response = await self.client.images.generate(
+                model=self.model.model_name,
+                prompt=prompt,
+                size=image_size if image_size else None,
+            )
+            return self._image_from_response(images_response, "Image generation")
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image generation API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image generation error: {e}")
+            raise
 
     # ──────── Mode B: /v1/chat/completions (non-stream) ────────
 
     async def _text_to_image_via_chat(self, prompt: str) -> Image:
-        async with self._build_client() as client:
-            messages = [{"role": "user", "content": prompt}]
+        messages = [{"role": "user", "content": prompt}]
 
-            try:
-                response = await client.chat.completions.create(
-                    model=self.model.model_name,
-                    messages=messages,
-                )
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image generation (chat) API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image generation (chat) error: {e}")
-                raise
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model.model_name,
+                messages=messages,
+            )
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image generation (chat) API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image generation (chat) error: {e}")
+            raise
 
         if not isinstance(getattr(response, "choices", None), list):
             raise ProviderAPIError(
@@ -309,53 +377,49 @@ class OpenAIImageClient(ImageModelClient):
     async def _image_to_image_via_edits(
         self, prompt: str, images: list[Image]
     ) -> Image:
-        async with self._build_client() as client:
-            image_size = self.model.model_config.get("size", None)
-            try:
-                image_files = [
-                    self._image_file_from_data_url(await image.to_data_url(), index)
-                    for index, image in enumerate(images)
-                ]
-                if not image_files:
-                    raise ValueError("Image edit requires at least one input image")
-                image_input = image_files[0] if len(image_files) == 1 else image_files
+        image_size = self.model.model_config.get("size", None)
+        try:
+            image_files = [
+                self._image_file_from_data_url(await image.to_data_url(), index)
+                for index, image in enumerate(images)
+            ]
+            if not image_files:
+                raise ValueError("Image edit requires at least one input image")
+            image_input = image_files[0] if len(image_files) == 1 else image_files
 
-                images_response = await client.images.edit(
-                    model=self.model.model_name,
-                    prompt=prompt,
-                    image=image_input,
-                    size=image_size if image_size else None,
-                )
-                return self._image_from_response(images_response, "Image edit")
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image edit API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image edit error: {e}")
-                raise
+            images_response = await self.client.images.edit(
+                model=self.model.model_name,
+                prompt=prompt,
+                image=image_input,
+                size=image_size if image_size else None,
+            )
+            return self._image_from_response(images_response, "Image edit")
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image edit API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image edit error: {e}")
+            raise
 
     # ──────── image-to-image Mode B: /v1/chat/completions ────────
 
     async def _image_to_image_via_chat(self, prompt: str, images: list[Image]) -> Image:
-        async with self._build_client() as client:
-            content = [{"type": "text", "text": prompt}]
-            for img in images:
-                image_data_url = await img.to_data_url()
-                content.append(
-                    {"type": "image_url", "image_url": {"url": image_data_url}}
-                )
-            messages = [{"role": "user", "content": content}]
-            try:
-                response = await client.chat.completions.create(
-                    model=self.model.model_name,
-                    messages=messages,
-                )
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Image-to-image (chat) API error: {e}")
-                raise
-            except Exception as e:
-                logger.error(f"Image-to-image (chat) error: {e}")
-                raise
+        content = [{"type": "text", "text": prompt}]
+        for img in images:
+            image_data_url = await img.to_data_url()
+            content.append({"type": "image_url", "image_url": {"url": image_data_url}})
+        messages = [{"role": "user", "content": content}]
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model.model_name,
+                messages=messages,
+            )
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Image-to-image (chat) API error: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Image-to-image (chat) error: {e}")
+            raise
         if not isinstance(getattr(response, "choices", None), list):
             raise ProviderAPIError(
                 f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
@@ -372,58 +436,220 @@ class OpenAIImageClient(ImageModelClient):
         )
 
 
+def build_openai_client(model: ModelInfo, default_timeout: int) -> AsyncOpenAI:
+    timeout_sec = (model.model_config or {}).get("timeout", default_timeout)
+    section_advanced = model.provider_config.get("section_advanced")
+    default_headers = (
+        section_advanced.get("headers", {})
+        if isinstance(section_advanced, dict)
+        else {}
+    )
+    if not isinstance(default_headers, dict) or not default_headers:
+        default_headers = None
+
+    proxy = proxy_url(model.provider_config)
+    return AsyncOpenAI(
+        http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
+        api_key=model.provider_config.get("api_key", ""),
+        base_url=(model.provider_config.get("base_url") or "").strip() or None,
+        timeout=timeout_sec,
+        default_headers=default_headers,
+    )
+
+
 class OpenAIEmbeddingClient(EmbeddingModelClient):
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = build_openai_client(self.model, default_timeout=60)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
 
-        timeout_sec = (
-            self.model.model_config.get("timeout", 60)
-            if self.model.model_config
-            else 60
-        )
         slow_threshold = (
             self.model.model_config.get("slow_request_threshold", 5.0)
             if self.model.model_config
             else 5.0
         )
 
-        section_advanced = self.model.provider_config.get("section_advanced")
-        default_headers = (
-            section_advanced.get("headers", {})
-            if isinstance(section_advanced, dict)
-            else {}
-        )
-        if not isinstance(default_headers, dict) or not default_headers:
-            default_headers = None
-
-        async with AsyncOpenAI(
-            api_key=self.model.provider_config.get("api_key", ""),
-            base_url=(self.model.provider_config.get("base_url") or "").strip() or None,
-            timeout=timeout_sec,
-            default_headers=default_headers,
-        ) as client:
-            try:
-                start_time = time.perf_counter()
-                response = await client.embeddings.create(
-                    model=self.model.model_name, input=texts
+        try:
+            start_time = time.perf_counter()
+            response = await self.client.embeddings.create(
+                model=self.model.model_name, input=texts
+            )
+            elapsed = round(time.perf_counter() - start_time, 2)
+            if elapsed > slow_threshold:
+                logger.warning(
+                    f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
                 )
-                elapsed = round(time.perf_counter() - start_time, 2)
-                if elapsed > slow_threshold:
-                    logger.warning(
-                        f"Slow embedding request: {elapsed}s (threshold: {slow_threshold}s, model: {self.model.model_name})"
-                    )
-                if not isinstance(getattr(response, "data", None), list):
-                    raise ProviderAPIError(
-                        f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
-                    )
-                return [item.embedding for item in response.data]
-            except (APIStatusError, APITimeoutError, APIConnectionError) as e:
-                logger.error(f"Embedding API error: {e}")
-                return []
-            except Exception as e:
-                logger.error(f"Embedding error: {e}")
-                return []
+            if not isinstance(getattr(response, "data", None), list):
+                raise ProviderAPIError(
+                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+                )
+            return [item.embedding for item in response.data]
+        except (APIStatusError, APITimeoutError, APIConnectionError) as e:
+            logger.error(f"Embedding API error: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"Embedding error: {e}")
+            return []
+
+
+class OpenAIDecisionClient(DecisionModelClient):
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = build_openai_client(self.model, default_timeout=30)
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
+
+    @staticmethod
+    def _decision_text(content: DecisionContent) -> str:
+        validate_decision_content(content)
+        if isinstance(content, str):
+            return content
+        return json.dumps(content, ensure_ascii=False, allow_nan=False)
+
+    def _prepare_question(self, question: DecisionQuestion):
+        instructions = question.instructions
+        prompt = self._decision_text(instructions) if instructions is not None else None
+        if isinstance(question, NoulQuestion):
+            parts = [prompt] if prompt is not None else []
+            for key, description in (question.criteria or {}).items():
+                if description is not None:
+                    parts.append(f"{key}: {self._decision_text(description)}")
+            prompt = "\n".join(parts).strip()
+            if not prompt:
+                raise ValueError("Noul requires instructions or a true/false criterion")
+            return {"type": "predicate", "instructions": prompt}, None
+        if isinstance(question, ChoiceQuestion):
+            if len(question.criteria) < 2:
+                raise ValueError("Choice requires between 2 and 255 options")
+            choices = []
+            for value, description in question.criteria.items():
+                option = {"value": value}
+                if description is not None:
+                    option["description"] = self._decision_text(description)
+                choices.append(option)
+            return {
+                "type": "choice",
+                "instructions": prompt
+                if prompt is not None
+                else "Select the best matching choice.",
+                "choices": choices,
+            }, None
+        legend = {str(i): level for i, level in enumerate(question.criteria)}
+        levels = [
+            {"label": label, "description": self._decision_text(level)}
+            for label, level in legend.items()
+        ]
+        return {
+            "type": "score",
+            "instructions": prompt
+            if prompt is not None
+            else "Rate the input against the ordered levels.",
+            "levels": levels,
+        }, legend
+
+    async def batch(self, request: DecisionBatchRequest) -> DecisionBatchResponse:
+        prepared = {
+            name: self._prepare_question(q) for name, q in request.questions.items()
+        }
+        state = request.state
+        evidence = (
+            state
+            if isinstance(state, str)
+            else [{"role": "user", "content": [{"type": "input_json", "data": state}]}]
+        )
+        try:
+            response = await self.client.decisions.create(
+                model=self.model.model_name,
+                input=evidence,
+                questions=[item[0] for item in prepared.values()],
+            )
+        except (APIError, json.JSONDecodeError) as exc:
+            raise ProviderAPIError(f"OpenAI Decisions API error: {exc}") from exc
+
+        try:
+            if len(response.answers) != len(prepared):
+                raise ValueError("Mismatched questions")
+            usage = DecisionUsage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+            )
+            answers = {
+                name: self._parse_answer(
+                    response.model, usage, answer, question, legend
+                )
+                for (name, (question, legend)), answer in zip(
+                    prepared.items(), response.answers, strict=True
+                )
+            }
+            return DecisionBatchResponse(
+                model=response.model, usage=usage, answers=answers
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ProviderAPIError(f"Invalid OpenAI decision response: {exc}") from exc
+
+    @staticmethod
+    def _parse_answer(model, usage, answer, question, legend):
+        try:
+            if answer.type == "refusal":
+                raise ProviderAPIError("OpenAI refused the decision question")
+            if answer.type != question["type"]:
+                raise ValueError("Unexpected decision answer type")
+            metadata = {"model": model, "usage": usage}
+            if answer.type == "predicate":
+                return NoulResponse(type="noul", noul=answer.probability, **metadata)
+
+            if answer.type == "choice":
+                expected = {item["value"] for item in question["choices"]}
+                probabilities = {p.value: p.probability for p in answer.probabilities}
+                if answer.choice not in expected:
+                    raise ValueError("Unknown choice")
+                result = ChoiceResponse(
+                    type="choice",
+                    choice=answer.choice,
+                    confidence=answer.confidence,
+                    probabilities=probabilities,
+                    **metadata,
+                )
+            else:
+                expected = set(legend)
+                probabilities = {}
+                for item in answer.probabilities:
+                    if item.label != str(item.value):
+                        raise ValueError("Mismatched score label")
+                    probabilities[item.label] = item.probability
+                if answer.score > len(legend) - 1:
+                    raise ValueError("Score exceeds the highest level")
+                result = ScoreResponse(
+                    type="score",
+                    score=answer.score,
+                    legend=legend,
+                    confidence=answer.confidence,
+                    probabilities=probabilities,
+                    **metadata,
+                )
+            if (
+                len(answer.probabilities) != len(expected)
+                or result.probabilities.keys() != expected
+                or not math.isclose(sum(result.probabilities.values()), 1, abs_tol=0.01)
+            ):
+                raise ValueError("Invalid decision probability distribution")
+            return result
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ProviderAPIError(f"Invalid OpenAI decision response: {exc}") from exc

@@ -32,6 +32,7 @@ class WebChatMessage(BaseModel):
     request_id: UUID
     text: str = Field(min_length=1, max_length=16000)
     reply_to: str | None = Field(default=None, min_length=1, max_length=128)
+    effect: Literal["spring_fireworks"] | None = None
 
 
 class WebChatRoutes(Routes):
@@ -87,7 +88,10 @@ class WebChatRoutes(Routes):
     async def send(self, payload: WebChatMessage):
         try:
             return await self.service.submit(
-                str(payload.request_id), payload.text, reply_to=payload.reply_to
+                str(payload.request_id),
+                payload.text,
+                reply_to=payload.reply_to,
+                effect=payload.effect,
             )
         except ValueError as exc:
             code = str(exc)
@@ -102,6 +106,7 @@ class WebChatRoutes(Routes):
         reply_to: str | None = Form(None, min_length=1, max_length=128),
         kinds: list[Literal["image", "file"]] = Form(...),
         files: list[UploadFile] = File(...),
+        effect: Literal["spring_fireworks"] | None = Form(None),
     ):
         try:
             service = self.service
@@ -109,7 +114,11 @@ class WebChatRoutes(Routes):
                 raise HTTPException(409, detail="setup_required")
             attachments = await read_attachments(files, kinds)
             return await service.submit(
-                str(request_id), text.strip(), attachments, reply_to=reply_to
+                str(request_id),
+                text.strip(),
+                attachments,
+                reply_to=reply_to,
+                effect=effect,
             )
         except ValueError as exc:
             code = str(exc)

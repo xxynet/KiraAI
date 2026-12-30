@@ -5,12 +5,14 @@ import xml.etree.ElementTree as ET
 from asyncio import Lock
 from typing import TYPE_CHECKING
 
+from deprecated import deprecated
+
 from core.adapter.capabilities import IMCapability
-from core.agent.message import OpenAIMessage
-from core.chat.message_elements import BaseMessageElement
 from core.chat.message_utils import KiraIMSentResult, MessageChain
-from core.chat.session import User
+from core.chat.session import Session
 from core.logging_manager import get_logger
+
+from .output_parser import XMLOutputParser
 
 if TYPE_CHECKING:
     from core.adapter import AdapterManager
@@ -23,7 +25,7 @@ logger = get_logger("message", "cyan")
 
 
 class MessageDeliveryService:
-    """Own message sending, delivery history, XML handling, and session send locks."""
+    """Own message sending, delivery history, and session send locks."""
 
     def __init__(
         self,
@@ -54,36 +56,27 @@ class MessageDeliveryService:
     def max_message_delay(self) -> float:
         return self._read_delay("bot_config.bot.max_message_delay", 1.5)
 
-    def get_session_lock(self, sid: str) -> Lock:
+    def get_session_lock(self, sid: Session | str) -> Lock:
         """get session lock to avoid sending message simultaneously"""
+        sid = str(sid)
         if sid not in self.session_locks:
             self.session_locks[sid] = asyncio.Lock()
         return self.session_locks[sid]
 
     async def send_message_chain(
         self,
-        session: str,
+        session: Session | str,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult:
-        """
-        Send a MessageChain to target.
-
-        :param session: adapter_name:dm|gm:session_id
-        :param chain: MessageChain instance
-        :return: KiraIMSentResult instance
-        """
-        parts = session.split(":", maxsplit=2)
-        if len(parts) != 3 or any(not part for part in parts):
-            raise ValueError("invalid target, must follow <adapter>:<dm|gm>:<id>")
-
-        adapter_name, chat_type, pid = parts
-        adapter = self.adapter_mgr.get_adapter(adapter_name)
+        """Deliver to an IM session. Routing SIDs are accepted for direct callers."""
+        if isinstance(session, str):
+            session = Session.from_sid(session)
+        if not session.adapter_name or not session.peer_id:
+            raise ValueError("Invalid session routing key")
+        adapter = self.adapter_mgr.get_adapter(session.adapter_name)
         if adapter is None:
-            raise ValueError(f"Adapter '{adapter_name}' is not available")
-        if chat_type not in {"dm", "gm"}:
+            raise ValueError(f"Adapter '{session.adapter_name}' is not available")
+        if session.session_type not in {"dm", "gm"}:
             raise ValueError("chat_type must be 'dm' or 'gm'")
         target = adapter.get_capability(IMCapability)
 
@@ -91,6 +84,7 @@ class MessageDeliveryService:
         record_id = None
         if history is not None and chain:
             try:
+                bot = target.bot
                 bot_id = bot.user_id if bot is not None else None
                 sender_name = bot.nickname if bot is not None else None
                 if not isinstance(sender_name, str) or not sender_name.strip():
@@ -106,17 +100,11 @@ class MessageDeliveryService:
                                 "Unable to resolve persona name (%s)",
                                 type(exc).__name__,
                             )
-                llm_message_id = None
-                if memory_message is not None:
-                    llm_message_id = memory_message.to_memory_dict()["_extra"][
-                        "llm_message_id"
-                    ]
                 record_id = await history.record_outgoing(
-                    session,
+                    session.sid,
                     chain,
                     platform=adapter.info.platform,
                     self_id=str(bot_id) if bot_id is not None else None,
-                    llm_message_id=llm_message_id,
                     sender_name=sender_name,
                 )
             except Exception as exc:
@@ -139,10 +127,10 @@ class MessageDeliveryService:
                     )
 
         try:
-            if chat_type == "dm":
-                result = await target.send_direct_message(pid, chain)
+            if session.session_type == "dm":
+                result = await target.send_direct_message(session.peer_id, chain)
             else:
-                result = await target.send_group_message(pid, chain)
+                result = await target.send_group_message(session.peer_id, chain)
         except BaseException as exc:
             await finish("unknown", error_type=type(exc).__name__)
             raise
@@ -153,59 +141,23 @@ class MessageDeliveryService:
         return result
 
     @staticmethod
+    @deprecated("Use XMLOutputParser.parse() followed by await parsed.prepare()")
     async def parse_xml(
         xml_data, tag_set: TagSet
     ) -> list[MessageChain | RootTagAction]:
-        """Parse xml into an ordered list of MessageChain and RootTagAction."""
-        from core.tag import RootTagAction
-
-        root = ET.fromstring(f"<root>{xml_data}</root>")
-        actions: list[MessageChain | RootTagAction] = []
-
-        for element in root:
-            if element.tag == "msg":
-                message_elements = []
-                for child in element:
-                    tag = child.tag
-                    value = child.text.strip() if child.text else ""
-                    attrs = child.attrib
-
-                    if tag in tag_set:
-                        tag_inst = tag_set.get(name=tag)
-                        tag_res = await tag_inst.handle(value, **attrs)
-
-                        if isinstance(tag_res, BaseMessageElement):
-                            message_elements.append(tag_res)
-                        elif isinstance(tag_res, list):
-                            message_elements.extend(tag_res)
-
-                if message_elements:
-                    actions.append(MessageChain(message_elements))
-            elif element.tag in tag_set:
-                root_tag = tag_set.get(name=element.tag)
-                if root_tag and root_tag.parent is None:
-                    value = element.text.strip() if element.text else ""
-                    actions.append(
-                        RootTagAction(tag=root_tag, value=value, attrs=element.attrib)
-                    )
-
-        return actions
+        parsed = XMLOutputParser().parse(xml_data, tag_set)
+        await parsed.prepare()
+        return parsed.actions
 
     @staticmethod
+    @deprecated("Use ParsedOutput.attach_message_id() and serialize()")
     def add_message_ids(xml_data: str, message_results: list[KiraIMSentResult]) -> str:
-        """为XML响应添加消息ID"""
+        """Legacy callers only have positional receipts, without prepared chains."""
         try:
             root = ET.fromstring(f"<root>{xml_data}</root>")
-
-            for i, msg in enumerate(root.findall("msg")):
-                if i < len(message_results):
-                    message_id = message_results[i].message_id
-                    if not message_id:
-                        message_id = ""
-                    msg.set("message_id", message_id)
-
-            return ET.tostring(root, encoding="unicode", method="xml")[6:-7]
-
-        except Exception as e:
-            logger.error(f"Error adding message IDs: {e!s}")
+            for node, result in zip(root.findall("msg"), message_results, strict=False):
+                node.set("message_id", result.message_id or "")
+            return ET.tostring(root, encoding="unicode")[6:-7]
+        except Exception:
+            logger.exception("Error adding message IDs")
             return xml_data

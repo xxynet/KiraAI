@@ -227,12 +227,35 @@ def test_im_message_is_not_group():
 # ── Session ─────────────────────────────────────────────────────────
 
 def test_session_sid():
-    s = Session(adapter_name="tg", session_type="gm", session_id="g1")
+    s = Session(adapter_name="tg", session_type="gm", peer_id="g1")
     assert s.sid == "tg:gm:g1"
 
 
+def test_session_legacy_id_shares_peer_id():
+    with pytest.warns(DeprecationWarning, match="session_id.*peer_id"):
+        session = Session("tg", "dm", session_id="u1")
+    assert session.peer_id == "u1"
+    session.peer_id = "u2"
+    with pytest.warns(DeprecationWarning, match="session_id.*peer_id"):
+        assert session.session_id == "u2"
+    with pytest.warns(DeprecationWarning, match="session_id.*peer_id"):
+        session.session_id = "user:thread"
+    assert session.peer_id == "user:thread"
+    assert str(session) == session.sid == "tg:dm:user:thread"
+    assert "session_id" not in asdict(session)
+    assert asdict(session)["peer_id"] == "user:thread"
+    assert replace(session, peer_id="u3").sid == "tg:dm:u3"
+
+
+def test_session_rejects_duplicate_peer_id():
+    with pytest.raises(TypeError, match="Specify only peer_id"):
+        Session("tg", "dm", "u1", session_id="u2")
+    with pytest.raises(TypeError, match="Specify only peer_id"):
+        Session("tg", "dm", peer_id="u1", session_id="u2")
+
+
 def test_session_str():
-    s = Session(adapter_name="tg", session_type="dm", session_id="u1")
+    s = Session("tg", "dm", "u1")
     assert str(s) == "tg:dm:u1"
 
 
@@ -405,7 +428,7 @@ def test_im_message_bot_defaults_to_legacy_id_without_changing_positional_sender
 
 
 def test_im_message_explicit_bot_is_retained_and_sets_self_id():
-    identity = User("bot", "Kira", extra={"platform": "test"})
+    identity = User("bot", "KiraAI", extra={"platform": "test"})
     message = KiraIMMessage("m1", "legacy-id", MessageChain(), 0, bot=identity)
     assert message.bot is identity
     assert message.self_id == identity.user_id
@@ -414,7 +437,7 @@ def test_im_message_explicit_bot_is_retained_and_sets_self_id():
 def test_im_message_default_bot_objects_are_independent():
     first = KiraIMMessage("m1", "bot", MessageChain(), 0)
     second = KiraIMMessage("m2", "bot", MessageChain(), 0)
-    first.bot.nickname = "Kira"
+    first.bot.nickname = "KiraAI"
     assert second.bot.nickname is None
 
 

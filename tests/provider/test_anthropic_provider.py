@@ -6,7 +6,14 @@ import pytest
 from anthropic import AnthropicError, AsyncAnthropic, DefaultAsyncHttpxClient
 
 from core.agent.message import OpenAIMessage
-from core.provider import LLMRequest, ModelInfo, ModelType, ProviderAPIError, TokenUsage
+from core.provider import (
+    LLMRequest,
+    ModelInfo,
+    ModelType,
+    ProviderAPIError,
+    RemoteModelInfo,
+    TokenUsage,
+)
 from core.provider.openai_compatible import DEFAULT_USER_AGENT
 from core.provider.src.anthropic.model_clients import (
     AnthropicCompatibleLLMClient,
@@ -170,7 +177,7 @@ def test_builds_anthropic_tool_request_and_parses_response():
                     "type": "tool_use",
                     "id": "tool-2",
                     "name": "lookup",
-                    "input": {"q": "Kira"},
+                    "input": {"q": "KiraAI"},
                 },
             ],
             "usage": {
@@ -189,7 +196,7 @@ def test_builds_anthropic_tool_request_and_parses_response():
         {
             "id": "tool-2",
             "type": "function",
-            "function": {"name": "lookup", "arguments": '{"q": "Kira"}'},
+            "function": {"name": "lookup", "arguments": '{"q": "KiraAI"}'},
         }
     ]
     assert (response.input_tokens, response.output_tokens, response.cached_tokens) == (
@@ -206,7 +213,7 @@ def test_builds_anthropic_tool_request_and_parses_response():
 
 
 @pytest.mark.anyio
-async def test_chat_uses_official_async_sdk(monkeypatch):
+async def test_chat_uses_official_async_sdk(start_client, monkeypatch):
     client = build_client()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -242,6 +249,7 @@ async def test_chat_uses_official_async_sdk(monkeypatch):
         http_client=DefaultAsyncHttpxClient(transport=transport),
     )
     monkeypatch.setattr(client, "_build_client", lambda: sdk_client)
+    await start_client(client)
 
     response = await client.chat(
         LLMRequest(
@@ -255,7 +263,7 @@ async def test_chat_uses_official_async_sdk(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monkeypatch):
+async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(start_client, monkeypatch):
     client = build_client()
     event_payloads = [
         {
@@ -298,7 +306,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monke
         {
             "type": "content_block_delta",
             "index": 1,
-            "delta": {"type": "input_json_delta", "partial_json": '{"q":"Kira"}'},
+            "delta": {"type": "input_json_delta", "partial_json": '{"q":"KiraAI"}'},
         },
         {
             "type": "message_delta",
@@ -327,6 +335,7 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monke
         http_client=DefaultAsyncHttpxClient(transport=transport),
     )
     monkeypatch.setattr(client, "_build_client", lambda: sdk_client)
+    await start_client(client)
 
     chunks = [
         chunk
@@ -347,14 +356,14 @@ async def test_chat_stream_converts_sdk_events_and_normalizes_tool_indices(monke
         "function": {"name": "lookup", "arguments": ""},
     }
     assert chunks[2].tool_calls_delta[0]["index"] == 0
-    assert chunks[2].tool_calls_delta[0]["function"]["arguments"] == '{"q":"Kira"}'
+    assert chunks[2].tool_calls_delta[0]["function"]["arguments"] == '{"q":"KiraAI"}'
     assert chunks[3].is_final is True
     assert chunks[3].finish_reason == "tool_calls"
     assert chunks[3].usage == TokenUsage(6, 5, 3)
 
 
 @pytest.mark.anyio
-async def test_lists_all_remote_model_pages(monkeypatch):
+async def test_lists_all_remote_model_pages(monkeypatch, model_catalog):
     requested_limits: list[int] = []
 
     class FakePage:
@@ -400,17 +409,17 @@ async def test_lists_all_remote_model_pages(monkeypatch):
         {"base_url": "https://api.example.com", "api_key": "test-key"},
     )
 
-    models = await provider.get_llm_list()
+    models = await provider.get_model_list(ModelType.LLM)
 
     assert models == [
-        {"id": "claude-new", "name": "Claude New", "description": ""},
-        {"id": "claude-old", "name": "Claude Old", "description": ""},
+        RemoteModelInfo(id="claude-new", name="Claude New", description="", model_type=ModelType.LLM),
+        RemoteModelInfo(id="claude-old", name="Claude Old", description="", model_type=ModelType.LLM),
     ]
     assert requested_limits == [100]
 
 
 @pytest.mark.anyio
-async def test_model_pagination_is_bounded(monkeypatch):
+async def test_model_pagination_is_bounded(monkeypatch, model_catalog):
     next_page_calls = 0
 
     class RepeatingPage:
@@ -444,14 +453,14 @@ async def test_model_pagination_is_bounded(monkeypatch):
     )
     provider = AnthropicProvider("test", "Test", {})
 
-    models = await provider.get_llm_list()
+    models = await provider.get_model_list(ModelType.LLM)
 
     assert len(models) == 20
     assert next_page_calls == 19
 
 
 @pytest.mark.anyio
-async def test_model_pagination_handles_nonstandard_missing_next_page(monkeypatch):
+async def test_model_pagination_handles_nonstandard_missing_next_page(monkeypatch, model_catalog):
     """Protect compatible paginator implementations outside the SDK contract."""
 
     class NonstandardMissingNextPage:
@@ -484,9 +493,9 @@ async def test_model_pagination_handles_nonstandard_missing_next_page(monkeypatc
     )
     provider = AnthropicProvider("test", "Test", {})
 
-    models = await provider.get_llm_list()
+    models = await provider.get_model_list(ModelType.LLM)
 
-    assert models == [{"id": "first", "name": "First", "description": ""}]
+    assert models == [RemoteModelInfo(id="first", name="First", description="", model_type=ModelType.LLM)]
 
 
 @pytest.mark.anyio
@@ -506,7 +515,7 @@ async def test_sdk_errors_are_wrapped_for_model_failover(monkeypatch):
         async def __aexit__(self, exc_type, exc, traceback):
             return None
 
-    monkeypatch.setattr(client, "_build_client", FakeClient)
+    client.client = FakeClient()
 
     with pytest.raises(ProviderAPIError, match="SDK request failed"):
         await client.chat(LLMRequest(messages=[{"role": "user", "content": "Hi"}]))

@@ -434,6 +434,22 @@ class AdapterManager:
             return None
         return info
 
+    async def update_adapter_config(self, adapter: BaseAdapter, patch: dict) -> None:
+        """Save a running adapter's own changes without re-registering it."""
+        info = adapter.info
+
+        if self._adapters.get(info.name or info.adapter_id) is not adapter:
+            raise RuntimeError("Adapter is no longer active")
+
+        def publish(config: dict) -> None:
+            info.config = adapter.config = config
+
+        await self.kira_config.update_config(
+            ("adapters", info.adapter_id, "config"),
+            patch,
+            on_update=publish,
+        )
+
     async def update_adapter(
         self,
         adapter_id: str,
@@ -620,7 +636,11 @@ class AdapterManager:
 
         try:
             instance = adapter_cls(
-                AdapterContext(info=info, event_queue=self.event_queue)
+                AdapterContext(
+                    info=info,
+                    event_queue=self.event_queue,
+                    config_updater=self.update_adapter_config,
+                )
             )
         except Exception as e:
             self._record_adapter_error(info.adapter_id, name, e)

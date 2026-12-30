@@ -6,8 +6,13 @@
     :aria-hidden="hidden"
   >
     <!-- Logo -->
-    <div v-if="!collapsed" class="p-6 shrink-0 border-b sidebar-accent-border">
-      <h1 class="text-2xl font-bold text-theme-strong">{{ $t('app.title') }}</h1>
+    <div v-if="!collapsed" class="relative p-6 shrink-0 border-b sidebar-accent-border">
+      <WinterSnow v-if="snow" compact />
+      <FestivalDecor v-if="newYear || springFestival" :new-year="newYear" compact />
+      <h1 class="relative w-fit text-2xl font-bold text-theme-strong">
+        {{ $t('app.title') }}
+        <SantaHat v-if="christmas" class="absolute -top-3 -left-3 w-7 -rotate-[24deg]" />
+      </h1>
       <p id="app-version" class="text-sm text-theme-supporting mt-1">{{ appVersion }}</p>
     </div>
 
@@ -18,7 +23,7 @@
           v-if="group.label && !collapsed"
           :id="`sidebar-group-${group.id}`"
           type="button"
-          class="flex items-center justify-between gap-2 w-full px-4 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+          class="flex items-center justify-between gap-2 w-full px-4 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-500)]"
           :class="{
             'sidebar-group-toggle--section py-2 text-xs font-semibold text-theme-subtle text-theme-subtle-hover': isSectionGroupStyle,
             'nav-item py-3': !isSectionGroupStyle,
@@ -54,7 +59,7 @@
             v-for="item in group.items"
             :key="item.route"
             :to="item.route"
-            class="nav-item flex items-center py-3 rounded-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:outline-offset-2"
+            class="nav-item flex items-center py-3 rounded-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)] focus-visible:outline-offset-2"
             :class="[collapsed ? 'justify-center px-2' : 'justify-between gap-2 px-4', { active: isActive(item.route) }]"
             :aria-label="item.isPlugin ? item.label : $t(item.label)"
             :title="collapsed ? (item.isPlugin ? item.label : $t(item.label)) : undefined"
@@ -94,6 +99,10 @@
 import { computed, ref, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
+import FestivalDecor from '@/components/seasonal/FestivalDecor.vue'
+import SantaHat from '@/components/seasonal/SantaHat.vue'
+import WinterSnow from '@/components/seasonal/WinterSnow.vue'
 import { useAppStore } from '@/stores/app'
 import { useSidebarStore } from '@/stores/sidebar'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
@@ -108,6 +117,7 @@ const props = defineProps<{ open: boolean; mobile: boolean }>()
 const appVersion = ref('-')
 const route = useRoute()
 const appStore = useAppStore()
+const { christmas, snow, newYear, springFestival } = useSeasonalTouches()
 const collapsed = computed(() => !props.open && !props.mobile && appStore.sidebarCollapsedIcons)
 const hidden = computed(() => !props.open && !collapsed.value)
 const sidebarStore = useSidebarStore()

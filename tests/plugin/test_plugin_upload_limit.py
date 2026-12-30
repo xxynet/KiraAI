@@ -4,8 +4,7 @@ from webui.middleware import PLUGIN_UPLOAD_PATH, PluginUploadSizeLimitMiddleware
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("path", [PLUGIN_UPLOAD_PATH, "/api/plugins/tasks/install/upload"])
-async def test_plugin_upload_limit_rejects_oversized_content_length(path):
+async def test_plugin_upload_limit_rejects_oversized_content_length():
     app_called = False
     messages = []
 
@@ -24,7 +23,7 @@ async def test_plugin_upload_limit_rejects_oversized_content_length(path):
         {
             "type": "http",
             "method": "POST",
-            "path": path,
+            "path": PLUGIN_UPLOAD_PATH,
             "headers": [(b"content-length", b"6")],
         },
         receive,
@@ -36,8 +35,7 @@ async def test_plugin_upload_limit_rejects_oversized_content_length(path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("path", [PLUGIN_UPLOAD_PATH, "/api/plugins/tasks/install/upload"])
-async def test_plugin_upload_limit_rejects_stream_without_content_length(path):
+async def test_plugin_upload_limit_rejects_stream_without_content_length():
     messages = []
     chunks = iter([b"123", b"456"])
 
@@ -56,7 +54,7 @@ async def test_plugin_upload_limit_rejects_stream_without_content_length(path):
 
     middleware = PluginUploadSizeLimitMiddleware(app, max_bytes=5)
     await middleware(
-        {"type": "http", "method": "POST", "path": path, "headers": []},
+        {"type": "http", "method": "POST", "path": PLUGIN_UPLOAD_PATH, "headers": []},
         receive,
         send,
     )

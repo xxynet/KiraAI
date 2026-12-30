@@ -35,9 +35,7 @@ def llm_client(request, monkeypatch):
     create = AsyncMock()
     sdk = MagicMock()
     sdk.chat.completions.create = create
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(client, "_build_client", lambda: sdk)
+    client.client = sdk
     return client, create
 
 
@@ -70,13 +68,17 @@ async def test_stream_failure_after_partial_reply_propagates_unchanged(
         )])
         raise upstream_error
 
-    create.return_value = events()
+    response = MagicMock()
+    response.__aiter__.side_effect = events
+    create.return_value = response
     stream = client.chat_stream(LLMRequest())
     assert (await anext(stream)).delta_text == "partial"
     with pytest.raises(type(upstream_error)) as caught:
         await anext(stream)
 
     assert caught.value is upstream_error
+    response.__aexit__.assert_awaited_once()
+    assert response.__aexit__.await_args.args[1] is upstream_error
     create.assert_awaited_once()
 
 
@@ -104,7 +106,9 @@ async def test_invalid_stream_or_chunk_is_provider_error(llm_client, chunked):
     async def events():
         yield body
 
-    create.return_value = events() if chunked else body
+    response = MagicMock()
+    response.__aiter__.side_effect = events
+    create.return_value = response if chunked else body
     with pytest.raises(ProviderAPIError) as caught:
         _ = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert body in str(caught.value)
@@ -119,7 +123,9 @@ async def test_usage_only_stream_chunk_is_valid(llm_client):
             prompt_tokens=10, completion_tokens=2,
         ))
 
-    create.return_value = events()
+    response = MagicMock()
+    response.__aiter__.side_effect = events
+    create.return_value = response
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert len(chunks) == 1
     assert chunks[0].usage.input_tokens == 10
@@ -141,7 +147,7 @@ async def test_actual_sdk_text_response_finishes_agent_or_falls_back(
         api_key="test", base_url="https://provider.invalid/v1",
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     ) as sdk:
-        monkeypatch.setattr(primary, "_build_client", lambda: sdk)
+        primary.client = sdk
         models = [primary]
         if fallback_enabled:
             fallback = OpenAICompatibleLLMClient(primary.model)
@@ -152,9 +158,7 @@ async def test_actual_sdk_text_response_finishes_agent_or_falls_back(
             ))
             fallback_sdk = MagicMock()
             fallback_sdk.chat.completions.create = create
-            fallback_sdk.__aenter__ = AsyncMock(return_value=fallback_sdk)
-            fallback_sdk.__aexit__ = AsyncMock(return_value=False)
-            monkeypatch.setattr(fallback, "_build_client", lambda: fallback_sdk)
+            fallback.client = fallback_sdk
             models.append(fallback)
         executor = BaseAgentExecutor(
             models, request=LLMRequest(), context=BaseAgentExecutionContext(),

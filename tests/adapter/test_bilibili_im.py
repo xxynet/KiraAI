@@ -81,7 +81,7 @@ def test_schema_exposes_translated_im_settings_and_enabled_default():
 @pytest.mark.asyncio
 async def test_incoming_permissions_and_unchanged_target(config, allowed):
     adapter = make_im_adapter(**config)
-    adapter._self_name = "Kira"
+    adapter._self_name = "KiraAI"
     nickname = AsyncMock(return_value="test-user")
     adapter.im._get_user_nickname = nickname
     await adapter.im._handle_incoming_event(raw_event(), "text")
@@ -94,7 +94,7 @@ async def test_incoming_permissions_and_unchanged_target(config, allowed):
         assert event.message.message_id == "456"
         assert event.message.self_id == "99"
         assert event.message.bot.user_id == "99"
-        assert event.message.bot.nickname == "Kira"
+        assert event.message.bot.nickname == "KiraAI"
         assert event.message.chain[0].text == "hello"
         assert event.message.sender.nickname == "test-user"
         assert event.timestamp == 10
@@ -144,6 +144,8 @@ async def test_nickname_cache_is_account_local(monkeypatch):
 @pytest.mark.asyncio
 async def test_image_download_keeps_cookie_auth_and_timeout_without_logging_secrets(monkeypatch):
     adapter = make_im_adapter(bili_jct="test-csrf", buvid3="test-device", dedeuserid="99")
+    adapter.credential.ac_time_value = "refresh-token"
+    adapter.credential.buvid4 = "other-device"
     adapter.logger = Mock()
     response = SimpleNamespace(headers={"content-type": "image/png"}, content=b"image", raise_for_status=Mock())
     client = SimpleNamespace(get=AsyncMock(return_value=response))

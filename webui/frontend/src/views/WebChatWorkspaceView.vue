@@ -1,5 +1,8 @@
 <template>
   <section class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <Teleport to="body">
+      <Fireworks v-if="greetingStart" mode="greeting" :start="greetingStart" @finished="greetingStart = null" />
+    </Teleport>
     <div class="flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2 lg:hidden">
       <button type="button" class="flex items-center gap-2 rounded-lg border border-control px-3 py-2 text-sm text-theme-body" :aria-expanded="listOpen" aria-controls="chat-conversations" @click="listOpen = !listOpen">
         <Menu class="h-4 w-4" aria-hidden="true" />{{ t('agent_chat.conversations') }}
@@ -10,17 +13,18 @@
     <div class="flex min-h-0 flex-1">
       <aside id="chat-conversations" class="w-72 shrink-0 flex-col border-r border-divider bg-white/40 dark:bg-gray-900/30" :class="listOpen ? 'flex max-lg:w-full' : 'hidden lg:flex'" :aria-label="t('agent_chat.conversations')">
         <div class="flex items-center justify-between gap-2 px-4 py-4">
-          <h2 class="text-sm font-semibold text-theme-strong">{{ t('agent_chat.conversations') }}</h2>
-          <button type="button" class="rounded-lg p-2 text-theme-subtle hover:bg-gray-100 dark:hover:bg-gray-800" :aria-label="t('agent_chat.new')" @click="openCreate"><Plus class="h-4 w-4" aria-hidden="true" /></button>
+          <UiSearchInput v-model="search" class="flex-1 text-sm" :placeholder="t('agent_chat.search')" />
+          <button type="button" class="flex self-stretch items-center justify-center rounded-lg px-2 text-theme-subtle hover:bg-gray-100 dark:hover:bg-gray-800" :aria-label="t('agent_chat.new')" @click="openCreate"><Plus class="h-4 w-4" aria-hidden="true" /></button>
         </div>
         <nav class="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
-          <button type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="!store.active ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="!store.active ? 'true' : undefined" @click="select(null)">
+          <button v-if="showMain" type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="!store.active ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="!store.active ? 'true' : undefined" @click="select(null)">
             <ConversationAvatar :image="mainImage" />
             <span class="min-w-0 flex-1"><span class="block truncate text-base font-semibold text-theme-strong">{{ mainName || t('agent_chat.im_title') }}</span><span class="mt-1 block truncate text-sm text-theme-subtle">{{ t('agent_chat.im_hint') }}</span></span>
           </button>
-          <p class="px-3 pb-1 pt-5 text-xs font-medium text-theme-subtle">{{ t('agent_chat.agents') }}</p>
-          <p v-if="!store.conversations.length" class="px-3 py-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.no_conversations') }}</p>
-          <button v-for="conversation in store.conversations" :key="conversation.id" type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="store.activeId === conversation.id ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="store.activeId === conversation.id ? 'true' : undefined" @click="select(conversation.id)">
+          <p v-if="!query || filteredConversations.length" class="px-3 pb-1 pt-5 text-xs font-medium text-theme-subtle">{{ t('agent_chat.agents') }}</p>
+          <p v-if="!showMain && !filteredConversations.length" role="status" class="px-3 py-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.no_matches') }}</p>
+          <p v-if="!query && !store.conversations.length" class="px-3 py-2 text-xs leading-5 text-theme-faint">{{ t('agent_chat.no_conversations') }}</p>
+          <button v-for="conversation in filteredConversations" :key="conversation.id" type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-4 text-left transition-colors" :class="store.activeId === conversation.id ? 'bg-status-info-soft' : 'hover:bg-gray-100 dark:hover:bg-gray-800'" :aria-current="store.activeId === conversation.id ? 'true' : undefined" @click="select(conversation.id)">
             <ConversationAvatar />
             <span class="min-w-0 flex-1">
               <span class="relative flex items-center justify-between gap-2">
@@ -38,7 +42,9 @@
       </aside>
       <div class="min-w-0 flex-1 flex-col" :class="listOpen ? 'hidden lg:flex' : 'flex'">
         <AgentChatPanel v-if="store.active" :key="store.active.id" :presets="presets" :loading-presets="loadingPresets" :preset-error="presetError" @retry-presets="loadPresets" @delete="deleteModal?.open()" />
-        <KeepAlive><WebChatView v-if="!store.active" /></KeepAlive>
+        <KeepAlive>
+          <WebChatView v-if="!store.active" :show-celebration="showCelebration" @greeting="greetingStart = $event" />
+        </KeepAlive>
       </div>
     </div>
     <Modal v-model="creating" :title="t('agent_chat.new')" content-class="max-w-lg">
@@ -65,8 +71,11 @@ import { getAgentPresets, type AgentChatPreset } from '@/api/agentChat'
 import { isAgentConversationRunning, useAgentChatStore } from '@/stores/agentChat'
 import AgentChatPanel from '@/components/agentchat/AgentChatPanel.vue'
 import WebChatView from './WebChatView.vue'
+import Fireworks from '@/components/seasonal/Fireworks.vue'
+import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
@@ -74,6 +83,11 @@ import ConversationAvatar from '@/components/webchat/ConversationAvatar.vue'
 
 const { t } = useI18n()
 const store = useAgentChatStore()
+const { showCelebration } = useSeasonalTouches()
+const greetingStart = ref<number | null>(null)
+watch(showCelebration, enabled => {
+  if (!enabled) greetingStart.value = null
+})
 const listOpen = ref(false)
 const creating = ref(false)
 const title = ref('')
@@ -83,6 +97,12 @@ const loadingPresets = ref(false)
 const presetError = ref(false)
 const deleteModal = ref<InstanceType<typeof ConfirmModal>>()
 const mainName = ref('')
+const search = ref('')
+const query = computed(() => search.value.trim().toLowerCase())
+const showMain = computed(() => (mainName.value || t('agent_chat.im_title')).toLowerCase().includes(query.value))
+const filteredConversations = computed(() => query.value
+  ? store.conversations.filter(conversation => conversation.title.toLowerCase().includes(query.value))
+  : store.conversations)
 const mainImage = ref('')
 let disposed = false
 const presetOptions = computed(() => presets.value.filter(item => item.enabled).map(item => ({ value: item.id, label: item.name })))
@@ -92,6 +112,7 @@ function openCreate() { title.value = ''; presetId.value = ''; creating.value = 
 async function create() {
   if (!title.value.trim() || loadingPresets.value || !presetOptions.value.some(item => item.value === presetId.value)) return
   if (!await store.create(title.value, presetId.value)) return
+  search.value = ''
   creating.value = false
   listOpen.value = false
 }

@@ -21,9 +21,7 @@ async def test_image_chat_rejects_text_response(method, monkeypatch):
     create = AsyncMock(return_value=body)
     sdk = MagicMock()
     sdk.chat.completions.create = create
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(client, "_build_client", lambda: sdk)
+    client.client = sdk
     args = ("draw", []) if method == "_image_to_image_via_chat" else ("draw",)
     with pytest.raises(ProviderAPIError) as caught:
         await getattr(client, method)(*args)
@@ -50,9 +48,7 @@ async def test_volcengine_image_rejects_text_response(editing, monkeypatch):
     body = "image gateway failure"
     sdk = MagicMock()
     sdk.images.generate = AsyncMock(return_value=body)
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(module, "AsyncOpenAI", lambda **kwargs: sdk)
+    client.client = sdk
     with pytest.raises(ProviderAPIError) as caught:
         if editing:
             await client.image_to_image("draw", [])
@@ -70,9 +66,7 @@ async def test_stt_rejects_text_response(monkeypatch):
     body = "transcription gateway failed"
     sdk = MagicMock()
     sdk.audio.transcriptions.create = AsyncMock(return_value=body)
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(client, "_build_client", lambda: sdk)
+    client.client = sdk
     record = SimpleNamespace(to_path=AsyncMock(return_value="voice.wav"))
     with pytest.raises(ProviderAPIError) as caught:
         await client.speech_to_text(record)
@@ -99,9 +93,7 @@ async def test_embedding_response_validation_preserves_error_and_success_paths(
     body = SimpleNamespace(data=[SimpleNamespace(embedding=[0.1, 0.2])]) if valid else "embedding gateway failed"
     sdk = MagicMock()
     sdk.embeddings.create = AsyncMock(return_value=body)
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(module, "AsyncOpenAI", lambda **kwargs: sdk)
+    client.client = sdk
     error = Mock()
     monkeypatch.setattr(module.logger, "error", error)
 

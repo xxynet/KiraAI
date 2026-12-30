@@ -1,30 +1,33 @@
+import asyncio
 import base64
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Literal
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
+from dataclasses import dataclass
+from io import BytesIO
+from typing import Literal, cast
 from urllib.parse import unquote_to_bytes
 
+from core.auth import OAuthLoginHandler
 from core.chat.message_elements import Image, Record, Video
 
-from .decision_model import ChoiceResponse, DecisionContent, NoulResponse, ScoreResponse
+from .decision_model import (
+    ChoiceQuestion,
+    ChoiceResponse,
+    DecisionBatchRequest,
+    DecisionBatchResponse,
+    DecisionContent,
+    NoulQuestion,
+    NoulResponse,
+    ScoreQuestion,
+    ScoreResponse,
+)
 from .llm_model import LLMRequest, LLMResponse, LLMStreamChunk, RerankResult
+from .model_info import ModelInfo, ModelType, RemoteModelInfo
 
 
 class ProviderAPIError(Exception):
     """Provider-level API error eligible for model failover."""
-
-
-class ModelType(Enum):
-    LLM = "llm"
-    TTS = "tts"
-    STT = "stt"
-    EMBEDDING = "embedding"
-    RERANK = "rerank"
-    IMAGE = "image"
-    VIDEO = "video"
-    DECISION = "decision"
 
 
 @dataclass
@@ -44,42 +47,30 @@ class ProviderInfo:
     provider_config: dict
 
 
-@dataclass
-class ModelInfo:
-    """Dataclass describing info of a model"""
-
-    """Model type, e.g. llm, tts, image"""
-    model_type: ModelType
-
-    """Stable internal model identity"""
-    model_id: str
-
-    """Provider instance ID"""
-    provider_id: str
-
-    """Provider name defined by user"""
-    provider_name: str
-
-    """Provider config"""
-    provider_config: dict = field(default_factory=dict)
-
-    """Model instance config"""
-    model_config: dict = field(default_factory=dict)
-
-    """Upstream model identifier sent to the provider API."""
-    model_name: str = ""
-
-    def __post_init__(self):
-        # Preserve direct ModelInfo construction used by older integrations.
-        if not self.model_name:
-            self.model_name = self.model_id
-
-
 class BaseModelClient:
     type: ModelType
 
     def __init__(self, model: ModelInfo):
         self.model = model
+        self._initialized = False
+        self._closing: asyncio.Task | None = None
+        self._lifecycle_lock = asyncio.Lock()
+
+    async def initialize(self) -> None:
+        """Allocate optional resources on the first managed call."""
+
+    async def terminate(self) -> None:
+        """Release resources before reinitialization or removal."""
+
+    def reload(self, model: ModelInfo) -> bool:
+        """Publish the new settings and tell the manager whether to reset resources."""
+        previous = self.model
+        self.model = model
+        return (
+            previous.model_config != model.model_config
+            or previous.provider_config != model.provider_config
+            or previous.model_name != model.model_name
+        )
 
     async def health_check(self) -> None:
         """Probe model availability; raise when unsupported or unavailable."""
@@ -143,8 +134,7 @@ class TTSModelClient(BaseModelClient):
         Chunks need not be independently decodable, and a stream may yield no
         chunks. Callers that stop consuming early should close the generator to
         release resources. This method's presence does not imply native streaming:
-        the default implementation waits for a complete clip and yields it once
-        if non-empty.
+        when unsupported, yield a single complete clip if non-empty.
         """
         record = await self.text_to_speech(text, **kwargs)
         if record is None:
@@ -163,6 +153,42 @@ class TTSModelClient(BaseModelClient):
             audio = base64.b64decode(encoded)
         if audio:
             yield audio
+
+
+class StreamingTTSModelClient(TTSModelClient, ABC):
+    """Share audio collection and stream cleanup across streaming providers."""
+
+    async def text_to_speech(self, text: str, **kwargs) -> Record | None:
+        """Collect a complete clip for providers that only implement streaming."""
+        return await self._audio_record(self._stream_audio(text, **kwargs))
+
+    async def text_to_speech_stream(
+        self, text: str, **kwargs
+    ) -> AsyncGenerator[bytes, None]:
+        async with aclosing(self._stream_audio(text, **kwargs)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    @staticmethod
+    async def _collect_audio(chunks: AsyncGenerator[bytes, None]) -> bytes:
+        audio = BytesIO()
+        async with aclosing(chunks):
+            async for chunk in chunks:
+                audio.write(chunk)
+        return audio.getvalue()
+
+    @classmethod
+    async def _audio_record(
+        cls, chunks: AsyncGenerator[bytes, None], mime: str | None = None
+    ) -> Record:
+        audio = await cls._collect_audio(chunks)
+        if not audio:
+            raise ValueError("Speech synthesis returned no audio")
+        return Record(record=base64.b64encode(audio).decode("ascii"), mime=mime)
+
+    @abstractmethod
+    def _stream_audio(self, text: str, **kwargs) -> AsyncGenerator[bytes, None]:
+        """Yield audio fragments in playback order."""
 
 
 class STTModelClient(BaseModelClient):
@@ -258,6 +284,10 @@ class DecisionModelClient(BaseModelClient):
         await self.noul("ping", "Is the state ping?")
 
     @abstractmethod
+    async def batch(self, request: DecisionBatchRequest) -> DecisionBatchResponse:
+        """Answer named questions in one request, preserving input order."""
+        raise NotImplementedError
+
     async def noul(
         self,
         state: DecisionContent,
@@ -266,9 +296,12 @@ class DecisionModelClient(BaseModelClient):
         criteria: dict[Literal["true", "false"], DecisionContent | None] | None = None,
     ) -> NoulResponse:
         """Return the probability that a yes/no question is true."""
-        raise NotImplementedError
+        question = NoulQuestion(instructions=instructions, criteria=criteria)
+        response = await self.batch(
+            DecisionBatchRequest(state=state, questions={"decision": question})
+        )
+        return cast(NoulResponse, response.answers["decision"])
 
-    @abstractmethod
     async def choice(
         self,
         state: DecisionContent,
@@ -277,9 +310,12 @@ class DecisionModelClient(BaseModelClient):
         criteria: dict[str, DecisionContent | None],
     ) -> ChoiceResponse:
         """Select one option from named criteria."""
-        raise NotImplementedError
+        question = ChoiceQuestion(instructions=instructions, criteria=criteria)
+        response = await self.batch(
+            DecisionBatchRequest(state=state, questions={"decision": question})
+        )
+        return cast(ChoiceResponse, response.answers["decision"])
 
-    @abstractmethod
     async def score(
         self,
         state: DecisionContent,
@@ -288,7 +324,11 @@ class DecisionModelClient(BaseModelClient):
         criteria: list[DecisionContent],
     ) -> ScoreResponse:
         """Rate the state against ordered descriptive levels."""
-        raise NotImplementedError
+        question = ScoreQuestion(instructions=instructions, criteria=criteria)
+        response = await self.batch(
+            DecisionBatchRequest(state=state, questions={"decision": question})
+        )
+        return cast(ScoreResponse, response.answers["decision"])
 
 
 class BaseProvider(ABC):
@@ -298,23 +338,35 @@ class BaseProvider(ABC):
         self.provider_id: str = provider_id
         self.provider_name: str = provider_name
         self.provider_config: dict = provider_config
+        self._config_updater: Callable[[BaseProvider, dict], Awaitable[None]] | None = (
+            None
+        )
+
+    @classmethod
+    async def get_login_ui(cls) -> dict | None:
+        """Return optional login fields and localized text for the WebUI schema."""
+        return None
+
+    @classmethod
+    def create_oauth_login_handler(cls, config: dict) -> OAuthLoginHandler | None:
+        """Create an OAuth attempt for a provider declaring login_method=oauth."""
+        return None
+
+    @classmethod
+    async def on_delete(cls, config: dict) -> None:
+        """Release persistent resources after deletion, including for inactive providers."""
+
+    async def update_config(self, patch: dict) -> None:
+        """Persist a partial provider configuration and refresh managed clients."""
+        if self._config_updater is None:
+            raise ProviderAPIError("Provider is not managed by a ProviderManager")
+        await self._config_updater(self, patch)
 
     def get_model_client(self, model_type: ModelType) -> BaseModelClient:
         if model_type not in self.models:
             raise ValueError(f"Model type {model_type.value} not implemented")
         return self.models[model_type]
 
-    async def get_model_list(self, model_type: str) -> list[dict]:
-        """List models for a capability, defaulting to the provider's existing catalog."""
-        return await self.get_llm_list()
-
-    async def get_llm_list(self) -> list[dict]:
-        """
-        Fetch available models from the provider's remote API.
-        Override in subclasses to implement remote model listing.
-
-        Returns a list of model info dicts with at least 'id'.
-        Example:
-            [{"id": "gpt-4o", "name": "GPT-4o", "description": "..."}, ...]
-        """
+    async def get_model_list(self, model_type: ModelType) -> list[RemoteModelInfo]:
+        """List candidates using the data sources chosen by this provider."""
         return []

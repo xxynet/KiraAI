@@ -53,7 +53,7 @@
     <template v-else>
       <div ref="messageList" @scroll="onMessageScroll" role="log" :aria-label="t('webchat.messages')" dir="ltr" class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div ref="messageContent" dir="ltr" class="mx-auto w-full max-w-[1280px] space-y-4 px-6 py-5">
-          <button v-if="hasOlder" type="button" :disabled="loadingOlder" class="w-full rounded-lg border border-divider py-2 text-sm text-status-info disabled:opacity-50" @click="loadOlder">{{ t(loadingOlder ? 'webchat.loading' : 'sessions.history.load_more') }}</button>
+          <button v-if="hasOlder" type="button" :disabled="loadingOlder" class="w-full rounded-lg border border-divider py-2 text-sm text-action disabled:opacity-50" @click="loadOlder">{{ t(loadingOlder ? 'webchat.loading' : 'sessions.history.load_more') }}</button>
           <p v-if="historyLoaded && !messages.length" class="py-10 text-center text-theme-subtle">{{ t('webchat.empty') }}</p>
           <article v-for="message in messages" :key="message.id" class="flex" :class="message.direction === 'incoming' ? 'justify-end' : 'justify-start'">
             <div class="min-w-0 max-w-[85%] flex flex-col gap-2" :class="message.direction === 'incoming' ? 'items-end' : 'items-start'">
@@ -73,7 +73,7 @@
         </div>
       </div>
       <form class="relative mx-auto mt-auto w-full max-w-[1280px] shrink-0 px-7 pb-5 pt-3" @submit.prevent="send">
-        <div v-if="replyTarget" class="mb-3 flex items-center gap-3 rounded-lg border-l-2 border-blue-500 bg-gray-50 px-3 py-2 dark:bg-gray-800" role="status">
+        <div v-if="replyTarget" class="mb-3 flex items-center gap-3 rounded-lg border-l-2 border-[var(--accent-500)] bg-gray-50 px-3 py-2 dark:bg-gray-800" role="status">
           <div class="min-w-0 flex-1 text-sm text-theme-body">
             <p class="font-medium">{{ t('webchat.replying_to', { name: replyTarget.sender_name }) }}</p>
             <p class="truncate text-theme-subtle">{{ messageText(replyTarget.chain, t) }}</p>
@@ -90,7 +90,8 @@
             </button>
           </div>
         </div>
-        <div class="ui-textarea composer-input rounded-3xl px-3 pb-3 pt-4">
+        <div class="ui-textarea composer-input relative rounded-3xl px-3 pb-3 pt-4">
+          <ComposerSnow :covered="!!replyTarget || attachments.length > 0" />
           <UiTextarea ref="composerTextarea" v-model="draft" :aria-label="t('webchat.input')" :placeholder="t('webchat.input')" rows="2" maxlength="16000" class="composer-textarea block w-full resize-none overflow-y-hidden px-2 py-0 leading-6" @input="resizeComposer" @keydown="onComposerKey" @paste="onComposerPaste" />
           <input ref="imagePicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple class="hidden" @change="addAttachments($event, 'image')" />
           <input ref="filePicker" type="file" multiple class="hidden" @change="addAttachments($event, 'file')" />
@@ -132,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Setting, Document, Close, CloseBold } from '@element-plus/icons-vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
@@ -143,6 +144,8 @@ import MessageActions from '@/components/webchat/MessageActions.vue'
 import { messageText } from '@/components/webchat/messageText'
 import MessageChain from '@/components/sessions/MessageChain.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import ComposerSnow from '@/components/seasonal/ComposerSnow.vue'
+import type { WebChatEffect } from '@/api/webchat'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import { deleteWebChatMessage, deleteWebChatMessages, getWebChat, getWebChatMessages, saveWebChatProfile, saveWebChatConfig, sendWebChatMessage } from '@/api/webchat'
 import type { WebChatMessage, WebChatProfile, WebChatAttachment, WebChatConfig } from '@/api/webchat'
@@ -213,6 +216,7 @@ const messageContent = ref<HTMLElement | null>(null)
 let messageObserver: ResizeObserver | undefined
 let followLatest = true
 let lastScrollTop = 0
+let chatActive = true
 const controller = new AbortController()
 let timer: ReturnType<typeof setTimeout> | undefined
 let refreshing = false
@@ -226,7 +230,14 @@ const imagePicker = ref<HTMLInputElement | null>(null)
 const filePicker = ref<HTMLInputElement | null>(null)
 const maxAttachments = 10
 const maxAttachmentBytes = 20 * 1024 * 1024
-let pending: { id: string; text: string; attachments: DraftAttachment[]; replyTo?: string } | null = null
+let pending: { id: string; text: string; attachments: DraftAttachment[]; replyTo?: string; effect?: WebChatEffect } | null = null
+const props = defineProps<{ showCelebration: boolean }>()
+const emit = defineEmits<{ greeting: [start: number] }>()
+let lastGreeting = -Infinity
+function canCelebrate() {
+  return chatActive && props.showCelebration && Date.now() - lastGreeting >= 5000
+    && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 let chatScroll: { top: number; follow: boolean } | null = null
 
 function formatTime(timestamp: number) {
@@ -285,6 +296,11 @@ function removeAttachment(id: string) {
   attachments.value = attachments.value.filter(item => item.id !== id)
 }
 function clearSubmission(submission: NonNullable<typeof pending>) {
+  // The POST response and polling can acknowledge the same request.
+  if (pending?.id === submission.id && submission.effect && canCelebrate()) {
+    lastGreeting = Date.now()
+    emit('greeting', lastGreeting)
+  }
   if (replyTarget.value?.id === submission.replyTo) replyTarget.value = null
   if (draft.value.trim() === submission.text) {
     draft.value = ''
@@ -295,17 +311,26 @@ function clearSubmission(submission: NonNullable<typeof pending>) {
 }
 function scrollToLatest() {
   const container = messageList.value
-  if (!container || !followLatest || editing.value || loadingOlder.value || controller.signal.aborted) return
+  if (!chatActive || !container || !followLatest || editing.value || loadingOlder.value || controller.signal.aborted) return
   container.scrollTop = container.scrollHeight
   lastScrollTop = container.scrollTop
 }
 function onMessageScroll() {
   const container = messageList.value
-  if (!container || editing.value || loadingOlder.value) return
+  if (!chatActive || !container || editing.value || loadingOlder.value) return
   const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100
   if (container.scrollTop < lastScrollTop || nearBottom) followLatest = nearBottom
   lastScrollTop = container.scrollTop
 }
+// KeepAlive detaches the list, so use the last visible offset instead of reading it on deactivation.
+onDeactivated(() => { chatActive = false })
+onActivated(() => {
+  chatActive = true
+  const container = messageList.value
+  if (!container || editing.value) return
+  if (followLatest) scrollToLatest()
+  else container.scrollTop = lastScrollTop
+})
 watch([messageList, messageContent], ([container, content]) => {
   messageObserver?.disconnect()
   if (!container || !content) return
@@ -480,7 +505,7 @@ async function loadOlder() {
     mergeMessages(page.data.messages)
     hasOlder.value = page.data.has_more
     await nextTick()
-    if (container && messageList.value === container) {
+    if (chatActive && container && messageList.value === container) {
       container.scrollTop += container.scrollHeight - height
       lastScrollTop = container.scrollTop
     }
@@ -504,8 +529,14 @@ async function send() {
   }
   const submission = pending
   try {
-    await sendWebChatMessage(submission.id, text, submission.attachments, submission.replyTo)
+    submission.effect = /新年快乐|春节快乐|过年好/.test(text) && canCelebrate() ? 'spring_fireworks' : undefined
+    const { data } = await sendWebChatMessage(submission.id, text, submission.attachments, submission.replyTo, submission.effect)
     if (controller.signal.aborted) return
+    if (data.status !== 'sent') {
+      pending = null
+      error.value = t('webchat.error')
+      return
+    }
     clearSubmission(submission)
     await refresh()
   } catch (cause) { showError(cause) }

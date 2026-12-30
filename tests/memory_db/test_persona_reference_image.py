@@ -175,7 +175,7 @@ async def test_reference_image_failed_write_preserves_original(image_manager, mo
 async def test_reference_image_path_persisted_and_crud_preserves_it(image_manager):
     path = await image_manager.set_reference_image("p1", image_bytes(), "portrait.PNG")
     expected = "selfie_refs/p1.PNG"
-    assert (await image_manager.db.get_persona("p1"))["reference_image_path"] == expected
+    assert (await image_manager.db.get_persona("p1")).reference_image_path == expected
     await image_manager.update_persona(PersonaInfo(id="p1", name="Renamed", content="Updated", format="markdown"))
     assert (await image_manager.get_persona("p1")).reference_image_path == expected
     assert next(p for p in await image_manager.list_personas() if p.id == "p1").reference_image_path == expected
@@ -307,10 +307,10 @@ async def test_reference_image_schema_migration_does_not_scan_or_backfill(legacy
     await migrate_to_db.migrate_persona_reference_image_path(service)
     await migrate_to_db.migrate_persona_chat_rules(service)
     first = await service.get_persona("p1")
-    assert first["content"] == "Original"
-    assert first["is_active"] is True
-    assert first["reference_image_path"] is None
-    assert (await service.get_persona("p2"))["reference_image_path"] is None
+    assert first.content == "Original"
+    assert first.is_active is True
+    assert first.reference_image_path is None
+    assert (await service.get_persona("p2")).reference_image_path is None
     assert (directory / "p1.PNG").read_bytes() == image_bytes()
     assert await PersonaManager(service).get_reference_image("p1") is None
 
@@ -884,7 +884,7 @@ async def test_reference_image_api_corrects_extension_from_content(image_manager
 async def test_reference_image_upload_logs_rejections(image_manager, monkeypatch, failure, status_code, reason):
     log = Mock()
     monkeypatch.setattr("webui.routes.personas.logger", log)
-    lifecycle = None if failure == "unavailable" else SimpleNamespace(persona_manager=image_manager)
+    lifecycle = SimpleNamespace(persona_manager=None if failure == "unavailable" else image_manager)
     route = PersonasRoutes(None, lifecycle)
     data = b"invalid" if failure == "invalid" else image_bytes("GIF" if failure == "unsupported" else "PNG")
     upload = UploadFile(filename=None if failure == "filename" else "private-filename.png", file=BytesIO(data))

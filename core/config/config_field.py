@@ -139,11 +139,24 @@ class ListField(BaseConfigField):
     type = ConfigType.List
 
     def __init__(
-        self, key: str, name: str, hint: str, default=None, locales: dict | None = None
+        self,
+        key: str,
+        name: str,
+        hint: str,
+        default=None,
+        locales: dict | None = None,
+        sensitive: bool = False,
     ) -> None:
         super().__init__(
             key, name, hint, default if isinstance(default, list) else [], locales
         )
+        self.sensitive = sensitive
+
+    def to_dict(self) -> dict:
+        data = super().to_dict()
+        if self.sensitive:
+            data["sensitive"] = True
+        return data
 
 
 class EnumField(BaseConfigField):
@@ -418,7 +431,12 @@ def create_field_from_schema(key: str, schema: dict) -> BaseConfigField:
 
     if field_type == "list":
         return ListField(
-            key=key, name=name, hint=hint, default=default, locales=locales
+            key=key,
+            name=name,
+            hint=hint,
+            default=default,
+            locales=locales,
+            sensitive=schema.get("sensitive", False),
         )
 
     # Deprecated: use string/integer/float with options instead.

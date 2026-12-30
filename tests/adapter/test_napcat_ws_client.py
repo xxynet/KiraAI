@@ -283,6 +283,36 @@ async def test_send_action_roundtrip_resolves_future():
     await await_listener(listener)
 
 
+@pytest.mark.parametrize(
+    ("action", "params", "override", "expected"),
+    [
+        (action, {"message": [{"type": "text"}, {"type": media}]}, None, 120)
+        for action in ("send_group_msg", "send_private_msg", "send_msg")
+        for media in ("image", "record", "video", "file")
+    ]
+    + [
+        ("upload_group_file", {}, None, 120),
+        ("upload_private_file", {}, None, 120),
+        ("send_private_msg", {"message": [{"type": "text"}]}, None, 10),
+        ("send_group_msg", {"message": [{"type": "face"}]}, None, 10),
+        ("get_record", {}, None, 10),
+        ("send_group_msg", {"message": [{"type": "video"}]}, 3, 3),
+    ],
+)
+async def test_action_response_timeout(monkeypatch, action, params, override, expected):
+    client = make_client()
+    client.websocket = FakeWebSocket()
+    client.login_success_event.set()
+    wait = AsyncMock(side_effect=asyncio.TimeoutError)
+    monkeypatch.setattr(asyncio, "wait_for", wait)
+
+    with pytest.raises(TimeoutError, match=action):
+        await client.send_action(action, params, timeout=override)
+
+    assert wait.await_args.kwargs["timeout"] == expected
+    assert client.response_futures == {}
+
+
 async def test_send_action_response_timeout_discards_future():
     client = make_client()
     client.websocket = FakeWebSocket()
@@ -649,9 +679,9 @@ async def test_run_reaches_ready_and_stays_alive_until_close(
     runner = asyncio.create_task(client.run("10000", "ws://fake"))
     await wait_until(lambda: bool(ws.actions))  # get_login_info request written
     echo = ws.actions[0]["echo"]
-    ws.push(json.dumps({"status": "ok", "retcode": 0, "data": {"user_id": 10000, "nickname": "Kira"}, "echo": echo}))
+    ws.push(json.dumps({"status": "ok", "retcode": 0, "data": {"user_id": 10000, "nickname": "KiraAI"}, "echo": echo}))
     await asyncio.sleep(0.05)
-    assert client.self_nickname == "Kira"
+    assert client.self_nickname == "KiraAI"
 
     assert len(calls) == 1
     assert not runner.done()  # ready clients stay alive until closed

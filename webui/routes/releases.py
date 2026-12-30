@@ -397,10 +397,8 @@ class ReleasesRoutes(Routes):
                 self._set_progress(
                     task_id, "dependencies", "Installing dependencies...", 85
                 )
-                config = getattr(self.lifecycle, "kira_config", None)
-                pypi_mirror = (
-                    (config.get("network") or {}).get("pypi_mirror") if config else None
-                )
+                config = self.lifecycle.kira_config
+                pypi_mirror = (config.get("network") or {}).get("pypi_mirror")
                 warnings = await install_requirements(
                     get_root_path(), pypi_mirror=pypi_mirror
                 )
@@ -442,6 +440,8 @@ class ReleasesRoutes(Routes):
                     rollback_failed = True
                     logger.exception("Failed to roll back update transaction")
                     continue
+                if rollback_errors:
+                    rollback_failed = True
                 for message in rollback_errors:
                     logger.error(message)
             logger.exception(f"Update {tag} failed")

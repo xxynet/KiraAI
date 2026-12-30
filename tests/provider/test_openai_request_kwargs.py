@@ -54,3 +54,23 @@ def test_private_memory_metadata_never_enters_provider_kwargs(client_type):
     request.messages.append(message)
     assert client._build_request_kwargs(request)["messages"] == [{"role": "user", "content": "hi"}]
     assert "_extra" in message
+
+
+def test_reasoning_effort_defaults_and_overrides():
+    from core.provider.src.anthropic.model_clients import AnthropicCompatibleLLMClient
+
+    model = ModelInfo(model_type=ModelType.LLM, model_id="test", model_name="test",
+                      provider_id="test", provider_name="test")
+    openai = OpenAICompatibleLLMClient(model)
+    anthropic = AnthropicCompatibleLLMClient(model)
+    deepseek = DeepSeekLLMClient(model)
+    request = LLMRequest()
+    for config in ({}, {"reasoning_effort": "default"}):
+        model.model_config = config
+        assert "reasoning_effort" not in openai._build_request_kwargs(request)
+        assert "output_config" not in anthropic._build_request_body(request)
+        assert deepseek._build_request_kwargs(request)["reasoning_effort"] == "high"
+    model.model_config = {"reasoning_effort": "high"}
+    assert openai._build_request_kwargs(request)["reasoning_effort"] == "high"
+    assert openai._build_request_kwargs(request, reasoning_effort="low")["reasoning_effort"] == "low"
+    assert anthropic._build_request_body(request)["output_config"] == {"effort": "high"}

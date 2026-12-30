@@ -100,9 +100,9 @@
           type="button"
           role="tab"
           :aria-selected="activeTab === tab.id"
-          class="relative flex items-center space-x-2 px-4 py-2.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap border-b-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          class="relative flex items-center space-x-2 px-4 py-2.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap border-b-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-500)]"
           :class="activeTab === tab.id
-            ? 'text-status-info border-blue-600 dark:border-blue-400'
+            ? 'text-action border-[var(--accent-600)] dark:border-[var(--accent-400)]'
             : 'text-theme-subtle text-theme-subtle-hover border-transparent hover:border-gray-300 dark:hover:border-gray-600'"
           @click="switchTab(tab.id)"
         >
@@ -162,7 +162,16 @@
         class="config-group-body border border-t-0 border-divider rounded-b-lg bg-white dark:bg-gray-900 overflow-hidden transition-all duration-200"
         :class="{ 'max-h-0 opacity-0 py-0 border-0': collapsedGroups.has(group.id), 'max-h-[2000px] opacity-100': !collapsedGroups.has(group.id) }"
       >
-        <div class="p-4 space-y-4">
+        <UiLoadingPlaceholder v-if="loading" :label="t('configuration.loading')" class="block p-4">
+          <span class="flex flex-col gap-3 py-3 motion-safe:animate-pulse md:flex-row md:items-center md:justify-between">
+            <span class="h-4 w-28 rounded bg-gray-200 dark:bg-gray-700" />
+            <span class="h-10 w-full rounded-lg bg-gray-200 dark:bg-gray-700 md:w-64" />
+          </span>
+        </UiLoadingPlaceholder>
+        <p v-else-if="!modelOptionsLoaded" class="p-4 text-sm text-theme-subtle" role="alert">
+          {{ t('configuration.models_load_failed') }}
+        </p>
+        <div v-else class="p-4 space-y-4">
           <div
             v-for="field in getVisibleFields(group)"
             :key="field.key"
@@ -178,26 +187,13 @@
               </div>
               <div class="text-xs text-theme-subtle" v-html="highlightSearch($t(field.hintKey, field.hintFallback))" />
             </div>
-            <div class="flex flex-col sm:flex-row gap-2 md:gap-3">
-              <div class="w-full sm:w-40">
-                <CustomSelect
-                  :modelValue="getModelProvider(field.key)"
-                  :options="modelProviderOptions"
-                  :placeholder="$t('configuration.none')"
-                  height="38px"
-                  @update:modelValue="(value: string) => setModelProvider(field.key, value, field.modelType)"
-                />
-              </div>
-              <div class="w-full sm:w-48">
-                <CustomSelect
-                  :modelValue="getModelId(field.key)"
-                  :options="getModelOptions(field.key, field.modelType)"
-                  :placeholder="$t('configuration.none')"
-                  height="38px"
-                  @update:modelValue="(value: string) => setModelId(field.key, value)"
-                />
-              </div>
-            </div>
+            <OptionPicker
+              class="min-w-0 max-w-full sm:max-w-sm"
+              :title="t('configuration.select_model')"
+              :model-value="getFieldValue(field.key) || ''"
+              :options="getModelOptions(field)"
+              @update:model-value="setFieldValue(field.key, $event || null)"
+            />
             <p
               v-if="validationErrors[field.key]"
               class="w-full text-xs text-red-500 dark:text-red-400"
@@ -353,12 +349,15 @@
 </template>
 
 <script setup lang="ts">
+import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, type RouteLocationNormalized } from 'vue-router'
 import { createLeaveGate, needsLeaveDecision } from '@/utils/leaveDecision'
 import { notify } from '@/composables/useNotification'
 import { getConfiguration, saveConfiguration } from '@/api/config'
+import OptionPicker from '@/components/common/OptionPicker.vue'
+import { modelPickerOptions, type PickerOption } from '@/components/common/pickerOptions'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import InfoCallout from '@/components/common/InfoCallout.vue'
 import UnsavedChangesModal from '@/components/common/UnsavedChangesModal.vue'
@@ -375,7 +374,8 @@ const props = defineProps<{ initialTab?: string }>()
 
 const searchTerm = ref('')
 const saving = ref(false)
-const loading = ref(false)
+const loading = ref(true)
+const modelOptionsLoaded = ref(false)
 const searchInputRef = ref<InstanceType<typeof UiInput> | null>(null)
 const activeTab = ref('life')
 
@@ -570,6 +570,21 @@ const allGroups: ConfigGroup[] = [
     icon: IconGlobe,
     fields: [
       { key: 'network.pypi_mirror', labelKey: 'configuration.message.pypi_mirror', labelFallback: 'PyPI Mirror', hintKey: 'configuration.hints.pypi_mirror', hintFallback: 'Custom PyPI package index URL for plugin dependency installation. Leave empty to use the default', type: 'string', default: '', validation: { pattern: /^https?:\/\/.+/, patternMessageKey: 'configuration.validation.url_invalid' } },
+      {
+        key: 'network.github_mirror',
+        labelKey: 'configuration.message.github_mirror',
+        labelFallback: 'GitHub Mirror',
+        hintKey: 'configuration.hints.github_mirror',
+        hintFallback: 'Used for plugin downloads from GitHub.',
+        type: 'select',
+        default: 'auto',
+        selectOptions: [
+          { value: 'auto', labelKey: 'configuration.message.github_mirror_auto', label: 'Auto Select' },
+          { value: 'none', labelKey: 'configuration.message.github_mirror_none', label: 'No Mirror' },
+          ...['gh-proxy.com', 'gh-proxy.org', 'hk.gh-proxy.org', 'cdn.gh-proxy.org', 'edgeone.gh-proxy.org']
+            .map(host => ({ value: `https://${host}/`, label: host })),
+        ],
+      },
       { key: 'network.http_proxy', labelKey: 'configuration.message.http_proxy', labelFallback: 'HTTP Proxy', hintKey: 'configuration.hints.http_proxy', hintFallback: 'HTTP proxy address, sets HTTP_PROXY and HTTPS_PROXY environment variables. Restart required to take effect. Leave empty to use system default', type: 'string', default: '', validation: { pattern: /^https?:\/\/.+/, patternMessageKey: 'configuration.validation.url_invalid' } },
     ],
   },
@@ -730,87 +745,19 @@ function setFieldValue(key: string, value: any) {
   }
 }
 
-// Model reference helpers
-//
-// A `model_select` field stores its value as `"<provider>:<model>"` in config,
-// and we never persist a bare `"<provider>:"` — that would be a half-configured
-// entry that slips past save. But the UI needs to support the transient state
-// where the user has picked a provider and is about to pick a model. We keep
-// that state in `pendingProviders` (not persisted) so the provider dropdown
-// stays selected and the model dropdown has options to show.
-const pendingProviders = ref<Record<string, string>>({})
-
-function parseModelReference(ref: string): { providerId: string; modelId: string } {
-  if (!ref || typeof ref !== 'string') return { providerId: '', modelId: '' }
-  const parts = ref.split(':')
-  if (parts.length === 1) return { providerId: parts[0], modelId: '' }
-  return { providerId: parts[0], modelId: parts.slice(1).join(':') }
-}
-
-function getModelProvider(key: string): string {
-  const persisted = parseModelReference(getFieldValue(key) || '').providerId
-  return persisted || pendingProviders.value[key] || ''
-}
-
-function getModelId(key: string): string {
-  return parseModelReference(getFieldValue(key) || '').modelId
-}
-
-const modelProviderOptions = computed(() => [
-  { value: '', label: t('configuration.none') },
-  ...providers.value.map(provider => ({
-    value: provider.id,
-    label: provider.name || provider.id,
-  })),
-])
-
-function getModelOptions(key: string, modelType?: string) {
-  return [
-    { value: '', label: t('configuration.none') },
-    ...getAvailableModels(key, modelType).map(modelId => ({
-      value: modelId,
-      label: providerModels.value[getModelProvider(key)]?.[modelType || ""]?.[modelId]?.model_name || modelId,
-    })),
-  ]
-}
-
-function setModelProvider(key: string, providerId: string, _modelType?: string) {
-  if (!providerId) {
-    delete pendingProviders.value[key]
-    setFieldValue(key, null)
-    // If the persisted value was already null, setFieldValue is a no-op and
-    // won't run validation — call it explicitly so any stale error clears.
-    validateField(key)
-    return
+function getModelOptions(field: ConfigField): PickerOption[] {
+  const options = providers.value.flatMap(provider =>
+    modelPickerOptions(provider, providerModels.value[provider.id]?.[field.modelType || ''] || {}),
+  )
+  const reference = getFieldValue(field.key)
+  if (typeof reference === 'string' && reference && !options.some(option => option.value === reference)) {
+    const provider = providers.value.find(item => item.id === reference.split(':')[0])
+    const label = provider
+      ? `${provider.name || provider.id} · ${t('configuration.model_missing')}`
+      : t('configuration.provider_missing')
+    options.unshift({ value: reference, label })
   }
-  if (providerId === getModelProvider(key)) return
-  // Switching provider invalidates any previously chosen model, so we clear
-  // the persisted value and park the provider in pending state until the user
-  // picks a model. `validateField` will flag this as required-but-missing.
-  pendingProviders.value[key] = providerId
-  setFieldValue(key, null)
-  validateField(key)
-}
-
-function setModelId(key: string, modelId: string) {
-  const providerId = getModelProvider(key)
-  if (!providerId || !modelId) {
-    delete pendingProviders.value[key]
-    setFieldValue(key, null)
-    validateField(key)
-    return
-  }
-  delete pendingProviders.value[key]
-  setFieldValue(key, `${providerId}:${modelId}`)
-}
-
-function getAvailableModels(key: string, modelType?: string): string[] {
-  const providerId = getModelProvider(key)
-  if (!providerId || !modelType) return []
-  const providerConfig = providerModels.value[providerId] || {}
-  const typeConfig = providerConfig[modelType] || {}
-  if (Array.isArray(typeConfig)) return typeConfig
-  return Object.keys(typeConfig)
+  return [{ value: '', label: t('configuration.none') }, ...options]
 }
 
 // Undo/Redo
@@ -1001,7 +948,8 @@ async function handleSave(): Promise<boolean> {
   saving.value = true
   const snapshot = deepClone(currentData.value)
   try {
-    await saveConfiguration(snapshot)
+    const { bot_config, models, logging, network, locale } = snapshot
+    await saveConfiguration({ bot_config, models, logging, network, locale })
     originalData.value = snapshot
     const allFieldKeys = allFields.map(f => f.key)
     modifiedFields.clear()
@@ -1075,11 +1023,15 @@ async function saveThenLeave() {
 
 async function loadConfig() {
   loading.value = true
+  modelOptionsLoaded.value = false
   try {
     const res = await getConfiguration()
     const data = res.data
     originalData.value = deepClone(data.configuration || {})
     currentData.value = deepClone(originalData.value)
+    modelOptionsLoaded.value = Array.isArray(data.providers)
+      && !!data.provider_models
+      && data.providers.every(provider => data.provider_models[provider.id] != null)
     providers.value = data.providers || []
     providerModels.value = data.provider_models || {}
 
@@ -1118,7 +1070,6 @@ async function loadConfig() {
     modifiedFields.clear()
     undoStack.value = []
     redoStack.value = []
-    pendingProviders.value = {}
     validationErrors.value = {}
   } catch (e) {
     console.error('Failed to load configuration:', e)
@@ -1217,4 +1168,5 @@ onUnmounted(() => {
   opacity: 0;
   transform: scale(0.9);
 }
+
 </style>

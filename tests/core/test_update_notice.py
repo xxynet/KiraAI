@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi import FastAPI
@@ -10,7 +11,7 @@ from webui.routes import releases
 def test_notice_lifecycle(tmp_path, monkeypatch):
     monkeypatch.setattr(version, "get_data_path", lambda: tmp_path)
     app = FastAPI()
-    releases.ReleasesRoutes(app, None).register()
+    releases.ReleasesRoutes(app, SimpleNamespace(kira_config={})).register()
     app.dependency_overrides[releases.require_auth] = lambda: True
     client = TestClient(app)
     url = "/api/releases/notice"
@@ -53,7 +54,7 @@ def test_update_tags_use_version_order_and_preserve_full_release_list(monkeypatc
     fetch = AsyncMock(return_value=items)
     monkeypatch.setattr(releases, "get_all_releases", fetch)
     app = FastAPI()
-    releases.ReleasesRoutes(app, None).register()
+    releases.ReleasesRoutes(app, SimpleNamespace(kira_config={})).register()
     app.dependency_overrides[releases.require_auth] = lambda: True
     client = TestClient(app)
     data = client.get("/api/releases?since=3.9.0").json()

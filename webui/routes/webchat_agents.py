@@ -257,9 +257,11 @@ class WebChatAgentRoutes(Routes):
         return await self.manager.interrupt(agent_id, caller_id=scope.internal_id)
 
     async def delete(self, agent_id: str):
-        _, session = await self.target(agent_id)
-        await self.manager.session_manager.delete_session(session.sid)
-        self.manager._changed()
+        scope = await self.scope()
+        try:
+            await self.manager.delete_agent(agent_id, caller_id=scope.internal_id)
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(404, detail="Agent conversation not found") from exc
         return {"ok": True}
 
     async def events(self, request: Request, agent_id: str | None = None):

@@ -29,7 +29,7 @@
             <span class="text-status-warning">{{ $t('plugin.status_installing') }}</span>
           </div>
           <div v-else-if="status === 'loading'" class="mt-2 flex items-center gap-1.5 text-xs">
-            <IconSpinner class="animate-spin h-3.5 w-3.5 text-blue-500" />
+            <IconSpinner class="animate-spin h-3.5 w-3.5 text-status-info" />
             <span class="text-status-info">{{ $t('plugin.status_loading') }}</span>
           </div>
           <div v-else-if="status === 'pending'" class="mt-2 flex items-center gap-1.5 text-xs">
@@ -70,13 +70,7 @@
       {{ description }}
     </p>
     <div v-if="tags && tags.length" class="flex flex-wrap gap-1.5 mb-3">
-      <span
-        v-for="tag in tags"
-        :key="tag"
-        class="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-status-info dark:bg-blue-900/30"
-      >
-        {{ tag }}
-      </span>
+      <CardTag v-for="tag in tags" :key="tag" :label="tag" />
     </div>
     <div class="mt-auto">
       <div v-if="mode === 'installed'" class="text-xs font-mono text-theme-faint break-all mb-3">{{ id }}</div>
@@ -166,7 +160,7 @@
           class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors"
           :class="installed
             ? 'border-divider text-theme-faint cursor-default'
-            : 'border-blue-300 text-status-info hover:bg-blue-50 dark:border-blue-600 dark:hover:bg-blue-900/30'"
+            : 'border-[var(--accent-300)] text-action hover:bg-action-soft dark:border-[var(--accent-600)]'"
           :disabled="installed || installing"
           @click.stop="!installed && !installing && emit('install')"
         >
@@ -185,6 +179,7 @@
 import { computed } from 'vue'
 import { IconInfo, IconGithub, IconSpinner, IconChat } from '@/components/icons'
 import { useTheme } from '@/composables/useTheme'
+import CardTag from '@/components/common/CardTag.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 
 const props = withDefaults(defineProps<{

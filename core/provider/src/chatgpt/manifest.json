@@ -1,0 +1,16 @@
+{
+    "name": "ChatGPT",
+    "display_name": "ChatGPT",
+    "version": "1.0.0",
+    "author": "KiraAI",
+    "description": "Use your ChatGPT plan with the Responses API",
+    "login_method": "oauth",
+    "locales": {
+        "zh": {
+            "display_name": "ChatGPT",
+            "description": "通过 Responses API 使用 ChatGPT 订阅额度"
+        }
+    },
+    "icon": "icon.svg",
+    "icon-dark": "icon-dark.svg"
+}

@@ -93,6 +93,15 @@ class QQIMCapability(IMCapability["QQAdapter"]):
             emojis=load_emoji_mapping(Path(__file__).with_name("emoji.json")),
         )
 
+    @property
+    def bot(self) -> User | None:
+        return self._bot_user(self.adapter.bot.self_id)
+
+    def _bot_user(self, self_id: str | int | None) -> User | None:
+        if not self_id:
+            return None
+        return User(str(self_id), self.adapter.bot.self_nickname)
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(
             self._supported_elements, emojis=self._metadata.emojis
@@ -647,7 +656,7 @@ class QQIMCapability(IMCapability["QQAdapter"]):
                 is_notice=True,
                 is_mentioned=is_mentioned,
                 self_id=str(self_id),
-                bot=User(str(self_id), self.adapter.bot.self_nickname),
+                bot=self._bot_user(self_id),
                 chain=message_chain,
                 raw_message=msg,
             ),
@@ -712,7 +721,7 @@ class QQIMCapability(IMCapability["QQAdapter"]):
                 is_notice=True,
                 is_mentioned=False,
                 self_id=str(self_id),
-                bot=User(str(self_id), self.adapter.bot.self_nickname),
+                bot=self._bot_user(self_id),
                 chain=MessageChain(),
                 raw_message=msg,
             ),
@@ -790,7 +799,7 @@ class QQIMCapability(IMCapability["QQAdapter"]):
                 is_mentioned=is_mentioned,
                 message_id=str(msg.get("message_id")),
                 self_id=str(msg.get("self_id")),
-                bot=User(str(msg.get("self_id")), self.adapter.bot.self_nickname),
+                bot=self._bot_user(msg.get("self_id")),
                 chain=message_chain,
                 raw_message=msg,
             ),
@@ -828,7 +837,7 @@ class QQIMCapability(IMCapability["QQAdapter"]):
                 message_id=str(msg.get("message_id")),
                 is_mentioned=True,
                 self_id=str(msg.get("self_id")),
-                bot=User(str(msg.get("self_id")), self.adapter.bot.self_nickname),
+                bot=self._bot_user(msg.get("self_id")),
                 chain=message_chain,
                 raw_message=msg,
             ),

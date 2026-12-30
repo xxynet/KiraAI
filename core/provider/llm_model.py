@@ -185,6 +185,9 @@ class LLMResponse:
     """Whether the model response succeeded or contains an error diagnostic."""
     status: Literal["success", "error"] = "success"
 
+    """Provider state to persist in the assistant message's private metadata."""
+    message_extra: dict = field(default_factory=dict)
+
     def __post_init__(self):
         # Make sure reasoning_content is always string
         if self.reasoning_content is None:
@@ -227,7 +230,7 @@ class LLMStreamChunk:
     """Cumulative token usage, which may arrive after the finish marker."""
     usage: TokenUsage | None = None
 
-    """Original response when a non-streaming client supplies the fallback chunk."""
+    """Complete response when available, including provider-specific state."""
     response: LLMResponse | None = None
 
 

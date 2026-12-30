@@ -275,18 +275,11 @@ async def test_get_persona_returns_none_when_no_active(persona_manager):
 
 
 @pytest.mark.anyio
-async def test_wrap_persona():
-    """Test wrap_persona static method."""
-    persona_dict = {
-        "id": "test-id",
-        "name": "Test Name",
-        "format": "yaml",
-        "content": "Test content",
-        "created_at": 1234567890,
-        "is_active": True
-    }
-
-    persona = PersonaManager.wrap_persona(persona_dict)
+async def test_persona_queries_return_independent_snapshots(persona_manager):
+    db = persona_manager.db
+    await db.add_persona("test-id", "Test Name", "Test content", format="yaml",
+                         created_at=1234567890, is_active=True)
+    persona = await persona_manager.get_persona("test-id")
     assert isinstance(persona, PersonaInfo)
     assert persona.id == "test-id"
     assert persona.name == "Test Name"
@@ -294,16 +287,10 @@ async def test_wrap_persona():
     assert persona.content == "Test content"
     assert persona.created_at == 1234567890
     assert persona.is_active is True
-
-    # Test with missing optional fields
-    persona_dict_minimal = {"id": "minimal"}
-    persona_minimal = PersonaManager.wrap_persona(persona_dict_minimal)
-    assert persona_minimal.id == "minimal"
-    assert persona_minimal.name is None
-    assert persona_minimal.format is None
-    assert persona_minimal.content is None
-    assert persona_minimal.created_at is None
-    assert persona_minimal.is_active is False
+    assert await persona_manager.get_active_persona() == persona
+    assert await persona_manager.list_personas() == [persona]
+    persona.name = "Local edit"
+    assert (await persona_manager.get_persona()).name == "Test Name"
 
 
 @pytest.mark.anyio

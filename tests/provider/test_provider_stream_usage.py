@@ -209,7 +209,7 @@ def test_token_usage_preserves_unknown_counts_and_includes_cache_only_once():
 
 
 @pytest.mark.asyncio
-async def test_openai_stream_extracts_usage_from_final_choice_chunk(monkeypatch):
+async def test_openai_stream_extracts_usage_from_final_choice_chunk(start_client, monkeypatch):
     """Gateways (OneAPI/NewAPI/Gemini-compat) often attach usage on the final
     choice chunk with finish_reason='stop' instead of a trailing empty-choices event.
     """
@@ -252,6 +252,7 @@ async def test_openai_stream_extracts_usage_from_final_choice_chunk(monkeypatch)
             ),
         ),
     )
+    await start_client(client)
 
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert len(chunks) == 2
@@ -265,7 +266,7 @@ async def test_openai_stream_extracts_usage_from_final_choice_chunk(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_openai_stream_merges_usage_across_choice_and_trailing_chunks(
-    monkeypatch,
+    start_client, monkeypatch,
 ):
     events = [
         {
@@ -307,6 +308,7 @@ async def test_openai_stream_merges_usage_across_choice_and_trailing_chunks(
             ),
         ),
     )
+    await start_client(client)
 
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert chunks[-1].is_final is True
@@ -315,7 +317,7 @@ async def test_openai_stream_merges_usage_across_choice_and_trailing_chunks(
 
 @pytest.mark.asyncio
 async def test_openai_stream_emits_usage_without_false_final_when_finish_reason_missing(
-    monkeypatch,
+    start_client, monkeypatch,
 ):
     events = [
         {
@@ -342,6 +344,7 @@ async def test_openai_stream_emits_usage_without_false_final_when_finish_reason_
             ),
         ),
     )
+    await start_client(client)
 
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert all(not chunk.is_final for chunk in chunks)
@@ -349,7 +352,7 @@ async def test_openai_stream_emits_usage_without_false_final_when_finish_reason_
 
 
 @pytest.mark.asyncio
-async def test_deepseek_stream_extracts_usage_from_final_choice_chunk(monkeypatch):
+async def test_deepseek_stream_extracts_usage_from_final_choice_chunk(start_client, monkeypatch):
     events = [
         {
             "id": "ds-1",
@@ -383,6 +386,7 @@ async def test_deepseek_stream_extracts_usage_from_final_choice_chunk(monkeypatc
             ),
         ),
     )
+    await start_client(client)
 
     chunks = [chunk async for chunk in client.chat_stream(LLMRequest())]
     assert len(chunks) == 1
@@ -393,7 +397,7 @@ async def test_deepseek_stream_extracts_usage_from_final_choice_chunk(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_anthropic_stream_merges_message_delta_input_and_cache_usage(monkeypatch):
+async def test_anthropic_stream_merges_message_delta_input_and_cache_usage(start_client, monkeypatch):
     """Gateways that emit placeholder 0s in message_start and report real
     input/cache counts in message_delta must not lose input or cached tokens.
     """
@@ -445,6 +449,7 @@ async def test_anthropic_stream_merges_message_delta_input_and_cache_usage(monke
         ),
     )
     monkeypatch.setattr(client, "_build_client", lambda: sdk_client)
+    await start_client(client)
 
     chunks = [
         chunk
@@ -460,7 +465,7 @@ async def test_anthropic_stream_merges_message_delta_input_and_cache_usage(monke
 
 @pytest.mark.asyncio
 async def test_anthropic_stream_preserves_message_start_usage_when_delta_has_zeros_or_no_stop(
-    monkeypatch,
+    start_client, monkeypatch,
 ):
     """When message_start provides real input/cache usage and message_delta
     carries placeholder 0s (and gateway omits message_stop), preserve usage.
@@ -507,6 +512,7 @@ async def test_anthropic_stream_preserves_message_start_usage_when_delta_has_zer
         ),
     )
     monkeypatch.setattr(client, "_build_client", lambda: sdk_client)
+    await start_client(client)
 
     chunks = [
         chunk

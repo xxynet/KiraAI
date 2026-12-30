@@ -3,6 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+from core.chat._compat import deprecated_field
+
 
 @dataclass
 class User:
@@ -33,6 +35,7 @@ class Group:
     extra: dict = field(default_factory=dict)
 
 
+@deprecated_field("session_id", "peer_id")
 @dataclass
 class Session:
     adapter_name: str
@@ -40,8 +43,8 @@ class Session:
     """gm for group message, dm for direct message"""
     session_type: str
 
-    """group id or user id"""
-    session_id: str
+    """Identifier of the conversation peer."""
+    peer_id: str
 
     """session title, could be group name or user nickname"""
     session_title: str = None
@@ -67,31 +70,33 @@ class Session:
         return deepcopy([message for chunk in self.content for message in chunk])
 
     @classmethod
+    def from_sid(cls, sid: str) -> Session:
+        """Parse a routing SID without loading or creating a stored session."""
+        parts = sid.split(":", 2)
+        if len(parts) != 3 or not all(parts):
+            raise ValueError("Invalid session routing key")
+        return cls(*parts)
+
+    @classmethod
     def from_record(cls, record: dict) -> Session:
         """Build an independent session snapshot from a database record."""
-        parts = record["session_key"].split(":", maxsplit=2)
-        if len(parts) != 3:
-            raise ValueError("Invalid session routing key")
-        return cls(
-            adapter_name=parts[0],
-            session_type=parts[1],
-            session_id=parts[2],
-            session_title=record["title"],
-            session_description=record["description"],
-            timestamp=record["updated_at"],
-            internal_id=record["id"],
-            created_at=record["created_at"],
-            updated_at=record["updated_at"],
-            content=deepcopy(record.get("content", [])),
-            data=deepcopy(record["data"]),
-            kind=record.get("kind", "im"),
-            parent_id=record.get("parent_id"),
-        )
+        session = cls.from_sid(record["session_key"])
+        session.session_title = record["title"]
+        session.session_description = record["description"]
+        session.timestamp = record["updated_at"]
+        session.internal_id = record["id"]
+        session.created_at = record["created_at"]
+        session.updated_at = record["updated_at"]
+        session.content = deepcopy(record.get("content", []))
+        session.data = deepcopy(record["data"])
+        session.kind = record.get("kind", "im")
+        session.parent_id = record.get("parent_id")
+        return session
 
     @property
     def sid(self) -> str:
         """unique session identifier"""
-        return f"{self.adapter_name}:{self.session_type}:{self.session_id}"
+        return f"{self.adapter_name}:{self.session_type}:{self.peer_id}"
 
     def __str__(self) -> str:
-        return f"{self.adapter_name}:{self.session_type}:{self.session_id}"
+        return self.sid

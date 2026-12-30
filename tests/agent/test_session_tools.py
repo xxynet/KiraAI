@@ -111,11 +111,48 @@ async def test_sessions_prompt_excludes_subagent_sessions(session_plugin, histor
 
     await session_plugin.inject_session_prompt(SimpleNamespace(sid=SID), request)
 
-    list_sessions.assert_awaited_once_with(include_content=False, kind="im")
+    list_sessions.assert_awaited_once_with(
+        include_content=False, kind="im", search="", recent_first=True,
+        offset=0, limit=10,
+    )
     assert SID in prompt.content
+    listing = await session_plugin.session_list(SimpleNamespace(sid=SID))
     for session in (child, standalone):
+        assert session.sid not in listing
         assert session.sid not in prompt.content
         assert session.session_title not in prompt.content
+
+
+@pytest.mark.anyio
+async def test_recent_prompt_and_session_list_search(session_plugin, history, monkeypatch):
+    event = SimpleNamespace(sid=SID)
+    clock = itertools.count(4_000_000_000)
+    monkeypatch.setattr("core.db.mixins.sessions.time", SimpleNamespace(time=lambda: next(clock)))
+    ids = [f"test:dm:user{i:02}" for i in range(12)]
+    for index, sid in enumerate(ids):
+        await history.db.save_chat_session(
+            sid, title=f"Topic_%{index}" if index < 2 else "Straße",
+            description="private", data={"secret": 1},
+        )
+    await history.db.save_chat_session("test:dm:bad", data=42)
+    await history.db.save_chat_session("invalid", title="invalid")
+    prompt = await session_plugin.get_session_list_prompt()
+    assert "session_list" in prompt
+    assert [line.split("(")[0] for line in prompt.splitlines()[1:]] == ids[:1:-1]
+    page = json.loads(await session_plugin.session_list(event, limit=10))
+    assert [row["session_id"] for row in page["sessions"]] == ids[:1:-1]
+    assert page["next_offset"] == 10
+    assert len(json.loads(await session_plugin.session_list(event, query="STRASSE"))["sessions"]) == 10
+    page = json.loads(await session_plugin.session_list(event, query=" TOPIC_% ", limit=1))
+    assert page == {"sessions": [{"session_id": ids[1], "title": "Topic_%1"}], "next_offset": 1}
+    page = json.loads(await session_plugin.session_list(event, query="topic_%", limit=1, offset=1))
+    assert page == {"sessions": [{"session_id": ids[0], "title": "Topic_%0"}], "next_offset": None}
+    assert json.loads(await session_plugin.session_list(event, query="USER00")) == page
+    assert json.loads(await session_plugin.session_list(event, query="private")) == {
+        "sessions": [], "next_offset": None,
+    }
+    for kwargs in ({"limit": True}, {"limit": 101}, {"offset": -1}, {"query": 2}):
+        assert (await session_plugin.session_list(event, **kwargs)).startswith("Error:")
 
 
 @pytest.mark.anyio
@@ -785,14 +822,15 @@ async def test_read_tool_switches_inject_request_local_schemas_and_instructions(
         assert (name in schemas) is enabled
         assert (name in instructions) is enabled
     assert "session_send" in schemas and "session_send" in instructions
+    assert "session_list" in schemas and "session_list" in instructions
     assert SID in request.system_prompt[1].content
     assert {
         item["function"]["name"] for item in manager.build_tool_set().to_list()
-    } == {"session_send"}
+    } == {"session_send", "session_list"}
     from core.plugin import registry
     from core.utils.tool_utils import BaseTool
 
-    assert set(registry._plugin_components["kira_session_plugin"].tools) == {"session_send"}
+    assert set(registry._plugin_components["kira_session_plugin"].tools) == {"session_send", "session_list"}
     for name in ("session_view", "search_messages", "read_messages"):
         if name in request.tool_set:
             assert isinstance(request.tool_set.get(name), BaseTool)

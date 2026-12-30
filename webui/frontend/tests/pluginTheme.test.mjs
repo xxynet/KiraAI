@@ -59,7 +59,7 @@ test('complete function and quoted values preserve adjacent theme declarations',
   const declarations = '--color-accent:var(--color-text-accent, rgb(1, 2, 3));--color-page:black;' +
     '--theme-size:calc(100% - (2 * 1px));--theme-label:"([label])";'
   assert.equal(style.textContent,
-    `:root:root:not(.dark){${declarations}}\n:root:root.dark{${declarations}}`)
+    `@layer pluginTheme{:root:root:not(.dark){${declarations}}\n:root:root.dark{${declarations}}}`)
 })
 
 test('theme synchronization polls without overlap and aborts and removes styles on unmount', async () => {

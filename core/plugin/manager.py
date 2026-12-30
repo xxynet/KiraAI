@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import copy
 import importlib
@@ -11,15 +12,15 @@ import sys
 import types
 import uuid
 from collections.abc import Callable
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from core.adapter import AdapterManager
 from core.adapter.base import BaseAdapter, BaseCapability
+from core.agent.skills_mgr import SkillInfo, SkillsManager, select_unique_skills
 from core.agent.subagent_presets import (
     PluginSubAgentRegistration,
     validate_preset_scope,
@@ -27,7 +28,7 @@ from core.agent.subagent_presets import (
 from core.agent.subagent_presets import (
     SubAgentPreset as StoredSubAgentPreset,
 )
-from core.config import VERSION, ConfigError
+from core.config import ConfigError
 from core.config.config_field import BaseConfigField, SectionField, build_fields
 from core.logging_manager import get_logger
 from core.provider import BaseProvider
@@ -48,7 +49,11 @@ from .component_bindings import PluginComponentBindings
 from .components import PluginComponents
 from .metadata import PluginInfo
 from .plugin_context import PluginContext
-from .plugin_installer import install_requirements
+from .plugin_installer import (
+    check_core_version,
+    cleanup_plugin_downloads,
+    install_requirements,
+)
 from .subagent import SubAgentPreset
 
 if TYPE_CHECKING:
@@ -413,6 +418,83 @@ class PluginManager:
             f"No {kind} class inheriting from {names} found in {module.__name__}"
         )
 
+    def _load_plugin_skills(
+        self, plugin_id: str, relative_path: str
+    ) -> list[SkillInfo]:
+        """Read one explicit skill or its immediate children, isolating failures."""
+        directory = self._resolve_plugin_component_dir(plugin_id, relative_path)
+        single = os.path.lexists(directory / "SKILL.md")
+        candidates = [directory] if single else sorted(directory.iterdir())
+        loaded = []
+        for path in candidates:
+            try:
+                if not single and not path.is_dir():
+                    continue
+                if path.resolve(strict=True) != path:
+                    raise ValueError("Skill directory must not be a link")
+                markdown = path / "SKILL.md"
+                if not single and not os.path.lexists(markdown):
+                    continue
+                if markdown.resolve(strict=True) != markdown or not markdown.is_file():
+                    raise ValueError(
+                        "Expected a regular SKILL.md inside the skill directory"
+                    )
+                skill = SkillsManager.parse_skill_info(path)
+                if skill is None:
+                    continue
+                if (
+                    skill.name.startswith("_")
+                    or "/" in skill.name
+                    or "\\" in skill.name
+                ):
+                    raise ValueError(f"Invalid plugin skill name: {skill.name!r}")
+                skill.plugin_id = plugin_id
+                loaded.append(skill)
+            except Exception:
+                logger.exception(
+                    f"Failed to load skill from plugin '{plugin_id}' at {path}"
+                )
+        return loaded
+
+    async def register_plugin_skill(
+        self, plugin_id: str, relative_path: str
+    ) -> list[SkillInfo]:
+        owner = self.plugin_instances.get(plugin_id)
+        if owner is None:
+            raise RuntimeError(f"Plugin '{plugin_id}' is not loaded")
+        manager = self.ctx.skills_mgr
+
+        skills = await asyncio.to_thread(
+            self._load_plugin_skills, plugin_id, relative_path
+        )
+        if self.plugin_instances.get(plugin_id) is not owner:
+            raise RuntimeError(
+                f"Plugin '{plugin_id}' was unloaded during skill registration"
+            )
+        with manager.skills_lock:
+            registered = select_unique_skills(skills, manager.skills_info)
+            for skill in registered:
+                manager.apply_enabled(skill)
+            manager.skills_info = manager.skills_info + registered
+        if registered:
+            comp = registry._ensure_components(plugin_id)
+            for skill in registered:
+                comp.register_skill(skill)
+        return [replace(skill) for skill in registered]
+
+    async def unregister_plugin_skill(self, plugin_id: str, name: str) -> bool:
+        comp = registry._plugin_components.get(plugin_id)
+        if comp is None:
+            return False
+        skill = comp.unregister_skill(name)
+        if skill is None:
+            return False
+        manager = self.ctx.skills_mgr
+        with manager.skills_lock:
+            before = len(manager.skills_info)
+            manager.skills_info = [s for s in manager.skills_info if s is not skill]
+            return len(manager.skills_info) != before
+
     def _subagent_preset_store(self):
         manager = getattr(self.ctx, "subagent_mgr", None)
         if manager is None:
@@ -546,6 +628,7 @@ class PluginManager:
         removed = self.ctx.provider_mgr.unregister_provider_type(
             provider_format, metadata["class"]
         )
+        await self.ctx.provider_mgr.wait_for_client_cleanup()
         logger.info(
             f"Unregistered Provider format {provider_format} from plugin {plugin_id}"
         )
@@ -726,6 +809,8 @@ class PluginManager:
             comp.adapter_capabilities.clear()
         if not comp:
             return
+        for skill in list(comp.skills):
+            await self.unregister_plugin_skill(plugin_id, skill.name)
         for preset_id in list(comp.subagents):
             try:
                 await self.unregister_plugin_subagent(plugin_id, preset_id)
@@ -843,6 +928,7 @@ class PluginManager:
         self.plugin_dir.mkdir(parents=True, exist_ok=True)
         self.plugin_data_dir.mkdir(parents=True, exist_ok=True)
 
+        await asyncio.to_thread(cleanup_plugin_downloads)
         await self._discover_builtin_plugins()
         await self._discover_user_plugins()
 
@@ -916,6 +1002,13 @@ class PluginManager:
                     f"Plugin {plugin_id} still failed after dependency install"
                 )
 
+    def _record_initialization_error(self, plugin_id: str, message: str) -> None:
+        logger.error(message)
+        info = self.get_plugin_info(plugin_id)
+        if info is not None:
+            info.status = "error"
+            info.error = message
+
     async def init_plugin(self, plugin_id: str | None = None):
         if plugin_id is None:
             for pid in list(registry._plugin_classes.keys()):
@@ -957,7 +1050,9 @@ class PluginManager:
         try:
             instance = plugin_cls(self.ctx, cfg)
         except Exception as e:
-            logger.error(f"Failed to instantiate plugin {plugin_id}: {e}")
+            self._record_initialization_error(
+                plugin_id, f"Failed to instantiate plugin {plugin_id}: {e}"
+            )
             self.clear_plugin_webui_theme(plugin_id)
             return
         self.plugin_instances[plugin_id] = instance
@@ -966,11 +1061,13 @@ class PluginManager:
             await instance.initialize()
             initialized = True
         except BaseException as e:
-            logger.error(f"Failed to initialize plugin {plugin_id}: {e}")
             self.plugin_instances.pop(plugin_id, None)
             await self._cleanup_plugin_components(plugin_id)
             if not isinstance(e, Exception):
                 raise
+            self._record_initialization_error(
+                plugin_id, f"Failed to initialize plugin {plugin_id}: {e}"
+            )
         if initialized:
             self._register_plugin_tools_for(plugin_id)
             self._register_plugin_hooks_for(plugin_id)
@@ -982,6 +1079,10 @@ class PluginManager:
                 bindings.register_pages(plugin_id)
                 bindings.register_static(plugin_id)
             self._register_plugin_widgets_for(plugin_id)
+            info = self.get_plugin_info(plugin_id)
+            if info is not None:
+                info.error = None
+                info.status = "ready"
 
     async def terminate(self, plugin_id: str | None = None):
         """Terminate a specific plugin if plugin_id is given, terminate all if not given"""
@@ -1126,29 +1227,6 @@ class PluginManager:
         await self.init()
 
     @staticmethod
-    def _check_core_version(core_version_spec: str) -> str | None:
-        """Check if the current KiraAI version satisfies the given specifier string.
-
-        Returns None if compatible, or an error message string if not.
-        """
-        try:
-            spec = SpecifierSet(core_version_spec, prereleases=True)
-        except InvalidSpecifier:
-            return f"Invalid core_version specifier: {core_version_spec}"
-
-        current = VERSION.lstrip("v")
-        try:
-            ver = Version(current)
-        except InvalidVersion:
-            return f"Cannot parse current KiraAI version: {VERSION}"
-
-        if ver not in spec:
-            return (
-                f"Requires KiraAI {core_version_spec}, but current version is {VERSION}"
-            )
-        return None
-
-    @staticmethod
     def _build_plugin_info(
         plugin_id: str,
         manifest: dict,
@@ -1221,16 +1299,11 @@ class PluginManager:
         # Check core_version compatibility
         core_version_spec = manifest.get("core_version")
         if core_version_spec:
-            error = self._check_core_version(str(core_version_spec))
+            error = check_core_version(str(core_version_spec))
             if error:
-                registry._plugin_load_errors[plugin_id] = {
-                    "manifest": manifest,
-                    "error": error,
-                }
-                registry._plugin_infos[plugin_id].error = error
-                registry._plugin_infos[plugin_id].status = "error"
-                logger.warning(f"Plugin {plugin_id} skipped: {error}")
-                return None
+                logger.warning(
+                    f"Loading plugin {plugin_id} despite version mismatch: {error}"
+                )
 
         schema_fields: list[BaseConfigField] = []
         if schema_path.exists():
@@ -1324,8 +1397,11 @@ class PluginManager:
         """
         Dynamically load and initialize a single plugin from the given directory.
 
-        Safe to call at runtime (e.g. after installing a new plugin). If the
-        plugin was already loaded, it is terminated and reloaded cleanly.
+        Newly installed plugins can be loaded directly at runtime. To reload
+        an existing plugin, first call `await self.prepare_plugin_reload(plugin_id)`
+        to clean up its runtime registrations before this method replaces its
+        component records.
+
         Returns the plugin_id on success, or None if loading failed.
 
         When *auto_install* is True and the import fails with ModuleNotFoundError,

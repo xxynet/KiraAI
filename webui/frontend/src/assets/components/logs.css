@@ -47,8 +47,3 @@
   background-color: #854d0e;
   color: #fef3c7;
 }
-
-.log-search-input::-webkit-search-cancel-button {
-  appearance: none;
-  -webkit-appearance: none;
-}

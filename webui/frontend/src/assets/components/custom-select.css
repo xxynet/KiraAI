@@ -1,4 +1,4 @@
-/* Shared by CustomSelect and CustomMultiSelect. */
+/* Shared by CustomSelect, CustomMultiSelect, and OptionPicker. */
 .custom-select {
   position: relative;
   display: inline-block;
@@ -133,14 +133,14 @@
   background: var(--color-scrollbar-thumb-subtle-hover);
 }
 
-.custom-select-trigger:focus {
+.custom-select-trigger:focus-within {
   outline: none;
   border-color: var(--color-accent);
   box-shadow: 0 0 0 2px var(--color-focus-ring);
 }
 
 .custom-select-trigger.active:hover,
-.custom-select-trigger:focus:hover {
+.custom-select-trigger:focus-within:hover {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 2px var(--color-focus-ring);
 }

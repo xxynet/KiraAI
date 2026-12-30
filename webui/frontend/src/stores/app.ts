@@ -2,6 +2,24 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import i18n from '@/i18n'
 
+export const seasonalIntensities = ['gentle', 'standard', 'rich'] as const
+
+function loadSeasonalTouches() {
+  const enabled = (key: string) => localStorage.getItem(key) !== 'false'
+  const intensity = localStorage.getItem('seasonal_intensity')
+  return {
+    seasonal_touches: enabled('seasonal_touches'),
+    seasonal_intensity: seasonalIntensities.find(level => level === intensity) ?? 'standard',
+    seasonal_theme: enabled('seasonal_theme'),
+    seasonal_motion: enabled('seasonal_motion'),
+    seasonal_composer: enabled('seasonal_composer'),
+    winter_snow: enabled('winter_snow'),
+    christmas_decorations: enabled('christmas_decorations'),
+    new_year_decorations: enabled('new_year_decorations'),
+    spring_festival_decorations: enabled('spring_festival_decorations'),
+  }
+}
+
 const ALLOWED_THEMES = ['light', 'dark'] as const
 const ALLOWED_LANGUAGES = ['en', 'zh'] as const
 const ALLOWED_SIDEBAR_GROUP_STYLES = ['section', 'nested'] as const
@@ -42,6 +60,8 @@ export const useAppStore = defineStore('app', () => {
   const language = ref<Language>(sanitizeLanguage(localStorage.getItem('language')))
   const sidebarGroupStyle = ref<SidebarGroupStyle>(sanitizeSidebarGroupStyle(localStorage.getItem('sidebar_group_style')))
   const sidebarCollapsedIcons = ref(localStorage.getItem('sidebar_collapsed_icons') !== 'false')
+
+  const seasonal = ref(loadSeasonalTouches())
 
   const isDark = ref(theme.value === 'dark')
   const isThemeTransitioning = ref(false)
@@ -115,6 +135,13 @@ export const useAppStore = defineStore('app', () => {
     sidebarCollapsedIcons.value = show
   }
 
+  function setSeasonalTouches(effects: ReturnType<typeof loadSeasonalTouches>) {
+    for (const [key, value] of Object.entries(effects)) {
+      localStorage.setItem(key, String(value))
+    }
+    seasonal.value = { ...effects }
+  }
+
   // Theme side effects are applied by App.vue on mount via
   // appStore.setTheme(appStore.theme); the store only holds validated state
   // so we don't double-write to the DOM and localStorage on creation.
@@ -124,6 +151,8 @@ export const useAppStore = defineStore('app', () => {
     language,
     sidebarGroupStyle,
     sidebarCollapsedIcons,
+    seasonal,
+    setSeasonalTouches,
     isDark,
     setTheme,
     toggleTheme,

@@ -153,7 +153,7 @@ async def test_store_instances_keep_sources_and_database_metadata_separate(tmp_p
         {"id": "a", "name": "Source A", "url": "https://a.test/catalog", "cache_file": "a.json", "updated_at": 0},
         {"id": "b", "name": "Source B", "url": "https://b.test/catalog", "cache_file": "b.json", "updated_at": 0},
     ]
-    sources = [StoreSource.from_record(record) for record in records]
+    sources = [StoreSource(**record) for record in records]
     for source in sources:
         (tmp_path / source.cache_file).write_text('{"plugins": []}', encoding="utf-8")
     requests = []
@@ -177,7 +177,7 @@ async def test_store_instances_keep_sources_and_database_metadata_separate(tmp_p
     assert [record["updated_at"] for record in records] == [0, 0]
     records[0]["name"] = "Renamed Source"
     assert sources[0].name == "Source A"
-    assert StoreSource.from_record(records[0]).name == "Renamed Source"
+    assert StoreSource(**records[0]).name == "Renamed Source"
 
 
 @pytest.mark.asyncio

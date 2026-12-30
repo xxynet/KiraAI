@@ -28,6 +28,7 @@ from core.chat.session_manager import SessionManager
 from core.chat.subagent_route import SubAgentRoute
 from core.persona.persona_manager import PersonaManager
 from core.provider import LLMResponse
+from core.provider.model_info import ModelLimits, ModelMetadata
 from core.utils.tool_utils import BaseTool
 
 
@@ -54,7 +55,7 @@ async def agents(session_db, request):
     sessions = SessionManager(session_db, {"bot_config": {"bot": {"max_memory_length": 100}}})
     parent = await sessions.get_session("platform:dm:parent", ensure_session=True)
     model = SimpleNamespace(
-        model=SimpleNamespace(provider_id="test", provider_name="test", model_id="test", model_name="Test"),
+        model=SimpleNamespace(provider_id="test", provider_name="test", model_id="test", model_name="Test", metadata=ModelMetadata()),
         chat=AsyncMock(return_value=LLMResponse("result")),
     )
     manager = SubAgentManager(
@@ -100,7 +101,6 @@ async def test_workspace_inheritance_survives_followup_and_restoration(agents, t
     manager, sessions, parent, model = agents
     monkeypatch.setattr(workspace, "get_data_path", lambda: tmp_path / "data")
     monkeypatch.setattr(agent_main, "get_data_path", lambda: tmp_path / "data")
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path / "config")
     plugin = agent_main.AgentPlugin(Mock(), {"file_access": {"session_list": [parent.sid]}})
     await plugin.initialize()
     await plugin.write_file(SimpleNamespace(sid=parent.sid), "shared.txt", "from parent")
@@ -235,7 +235,7 @@ async def test_background_agent_has_independent_session_and_parent_tool_permissi
     assert [(row["model"], row["source"]) for row in usage] == [("Test", "subagent")] * 2
     session = await sessions.resolve_session(info["id"])
     assert session.kind == "subagent" and session.parent_id == parent.internal_id
-    assert session.session_id == session.internal_id == info["id"]
+    assert session.peer_id == session.internal_id == info["id"]
     assert session.sid != parent.sid
     event = tool.events[0]
     executor = manager._agents[info["id"]].executor
@@ -276,7 +276,7 @@ def test_subagent_batch_exposes_group_and_multimodal_task():
         ),
     )
     assert event.is_group_message()
-    assert event.messages[0].group.group_id == group.session_id
+    assert event.messages[0].group.group_id == group.peer_id
     assert event.messages[0].chain[0].text == "inspect this"
     assert isinstance(event.messages[0].chain[1], Image)
     assert event.messages[0].native_content == event.content.content
@@ -654,7 +654,7 @@ async def test_webui_concurrency_changes_apply_to_queued_subagents(agents, monke
     monkeypatch.setattr(config_loader, "CONFIG_PATH", tmp_path / "system_config.json")
     config = config_loader.KiraConfig()
     sessions.kira_config = config
-    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config))
+    routes = ConfigRoutes(FastAPI(), SimpleNamespace(kira_config=config, event_bus=AsyncMock()))
 
     async def save_limit(limit):
         bot_config = config["bot_config"]
@@ -734,6 +734,83 @@ async def test_deleting_an_active_agent_does_not_recreate_its_session(agents):
     manager.event_bus.publish.assert_not_awaited()
     with pytest.raises(ValueError, match="not found"):
         await manager.followup(info["id"], "cannot resurrect")
+
+
+@pytest.mark.anyio
+async def test_context_usage_survives_interrupt_during_tool(agents):
+    manager, sessions, parent, model = agents
+    started = asyncio.Event()
+
+    class BlockingTool(RecordingTool):
+        async def execute(self, event):
+            started.set()
+            await asyncio.Event().wait()
+
+    model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    model.chat.side_effect = [
+        LLMResponse("first", input_tokens=500, output_tokens=50),
+        LLMResponse(
+            "",
+            input_tokens=900,
+            output_tokens=100,
+            tool_calls=[{"id": "call", "function": {"name": "record", "arguments": "{}"}}],
+        ),
+    ]
+    info = await manager.spawn(
+        "first", parent_id=parent.internal_id, parent_tools=ToolSet([BlockingTool()])
+    )
+    await manager.wait(info["id"], timeout=2)
+    await manager.followup(info["id"], "next", caller_id=parent.internal_id)
+    await asyncio.wait_for(started.wait(), 2)
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    await manager.interrupt(info["id"])
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "stopped"
+    saved = await sessions.resolve_session(info["id"])
+    expected = {"used": 1000, "limit": 4000}
+    assert snapshot["context_usage"] == expected
+    assert saved.data["subagent"]["context_usage"] == expected
+
+
+@pytest.mark.anyio
+async def test_context_usage_uses_the_model_that_answered_after_failover(agents):
+    from httpx import Request
+    from openai import APIConnectionError
+
+    manager, _, parent, primary = agents
+    primary.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    primary.chat.side_effect = APIConnectionError(request=Request("POST", "https://example.test"))
+    fallback = SimpleNamespace(
+        model=SimpleNamespace(
+            provider_id="fallback", provider_name="fallback", model_id="backup",
+            model_name="Backup", metadata=ModelMetadata(limits=ModelLimits(context=8000)),
+        ),
+        chat=AsyncMock(return_value=LLMResponse("done", input_tokens=900, output_tokens=100)),
+    )
+    info = await manager.spawn(
+        "task", parent_id=parent.internal_id, model_group=[primary, fallback]
+    )
+    assert (await manager.wait(info["id"], timeout=2))["status"] == "done"
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    assert snapshot["context_usage"] == {"used": 1000, "limit": 8000}
+
+
+@pytest.mark.anyio
+async def test_context_usage_tracks_last_call(agents):
+    manager, sessions, parent, model = agents
+    model.model.metadata = ModelMetadata(limits=ModelLimits(context=4000))
+    model.chat.side_effect = [
+        LLMResponse("first", input_tokens=500, output_tokens=50),
+        LLMResponse("second", input_tokens=900, output_tokens=100, cached_tokens=400),
+    ]
+    info = await manager.spawn("first", parent_id=parent.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    await manager.followup(info["id"], "next", caller_id=parent.internal_id)
+    await manager.wait(info["id"], timeout=2)
+    snapshot = await manager.conversation(info["id"], caller_id=parent.internal_id)
+    expected = {"used": 1000, "limit": 4000}
+    assert snapshot["context_usage"] == expected
+    saved = await sessions.resolve_session(info["id"])
+    assert saved.data["subagent"]["context_usage"] == expected
 
 
 @pytest.mark.anyio
@@ -1132,7 +1209,7 @@ async def test_custom_preset_skips_unavailable_tools_and_restores_them_when_regi
 
 
 @pytest.mark.anyio
-async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path, monkeypatch):
+async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path):
     from core.agent.func_tool_manager import FuncToolManager
     from core.agent.subagent_presets import SubAgentPreset, SubAgentPresetStore
     from core.config import KiraConfig
@@ -1140,7 +1217,6 @@ async def test_custom_tools_respect_agent_plugin_enabled_tools(agents, tmp_path,
     from core.plugin.builtin_plugins.subagents.main import SubAgentsPlugin
     from core.provider import LLMRequest
 
-    monkeypatch.setattr(agent_main, "get_config_path", lambda: tmp_path)
     manager, sessions, parent, model = agents
     registry = FuncToolManager()
     agent_names = ("exec", "manage_background_exec", "read_file")
@@ -1458,7 +1534,7 @@ async def test_management_tools_follow_stored_session_scope_without_presets(agen
         data={"subagent": {"scope_id": parent.internal_id}},
     )
     plugin = SubAgentsPlugin(SimpleNamespace(session_mgr=sessions, subagent_mgr=manager), {})
-    caller = Session(parent.adapter_name, parent.session_type, parent.session_id)
+    caller = Session(parent.adapter_name, parent.session_type, parent.peer_id)
     request = LLMRequest(tool_set=ToolSet())
     await plugin.inject_tools(_source_batch(caller, ["text"]), request)
     assert {tool.name for tool in request.tool_set.tools} == SUBAGENT_TOOL_NAMES - {"spawn_agent"}

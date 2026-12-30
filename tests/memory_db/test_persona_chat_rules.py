@@ -121,12 +121,12 @@ async def test_legacy_schema_adds_empty_rules_and_migration_is_idempotent():
             ))
         await migrate_persona_chat_rules(service)
         persona = await service.get_active_persona()
-        assert persona["chat_rules"] == ""
-        assert persona["content"] == "Identity and old rules"
-        assert persona["reference_image_path"] == "selfie_refs/legacy.png"
+        assert persona.chat_rules == ""
+        assert persona.content == "Identity and old rules"
+        assert persona.reference_image_path == "selfie_refs/legacy.png"
         await service.update_persona("legacy", chat_rules="New rules")
         await migrate_persona_chat_rules(service)
-        assert (await service.get_persona("legacy"))["chat_rules"] == "New rules"
+        assert (await service.get_persona("legacy")).chat_rules == "New rules"
     finally:
         await database.dispose()
 
@@ -203,14 +203,14 @@ async def test_existing_global_rules_survive_scoped_column_upgrade():
             ))
         await migrate_persona_chat_rules(service)
         persona = await service.get_active_persona()
-        assert persona["chat_rules"] == "Global"
-        assert persona["private_chat_rules"] == ""
-        assert persona["group_chat_rules"] == ""
+        assert persona.chat_rules == "Global"
+        assert persona.private_chat_rules == ""
+        assert persona.group_chat_rules == ""
         await service.update_persona("existing", private_chat_rules="Private", group_chat_rules="Group")
         await migrate_persona_chat_rules(service)
         persona = await service.get_persona("existing")
-        assert persona["private_chat_rules"] == "Private"
-        assert persona["group_chat_rules"] == "Group"
+        assert persona.private_chat_rules == "Private"
+        assert persona.group_chat_rules == "Group"
     finally:
         await database.dispose()
 

@@ -45,6 +45,18 @@
         "zh": { "name": "高级设置", "hint": "高级提供商配置选项" }
       },
       "fields": {
+        "proxy": {
+          "name": "Proxy URL",
+          "type": "string",
+          "default": "",
+          "hint": "Proxy for model requests, e.g. http://127.0.0.1:7890. Applies only to this provider instance. Leave blank to use the environment settings.",
+          "locales": {
+            "zh": {
+              "name": "代理地址",
+              "hint": "用于模型请求，例如 http://127.0.0.1:7890，仅对当前提供商实例生效。留空时沿用环境设置。"
+            }
+          }
+        },
         "headers": {
           "name": "Custom Headers",
           "type": "json",

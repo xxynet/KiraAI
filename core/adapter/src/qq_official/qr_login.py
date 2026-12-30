@@ -4,11 +4,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
-from core.adapter.qr_login import (
-    QRCodeLoginHandler,
-    QRCodeLoginPollResult,
-    QRCodeLoginStartResult,
-)
+from core.auth import LoginPollResult, QRCodeLoginHandler, QRCodeLoginStartResult
 
 
 class QQOfficialQRCodeLoginHandler(QRCodeLoginHandler):
@@ -47,9 +43,9 @@ class QQOfficialQRCodeLoginHandler(QRCodeLoginHandler):
             expires_in=300,
         )
 
-    async def poll(self) -> QRCodeLoginPollResult:
+    async def poll(self) -> LoginPollResult:
         if not self.task_id or not self.bind_key:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="QR-code login has not been started",
             )
@@ -62,17 +58,17 @@ class QQOfficialQRCodeLoginHandler(QRCodeLoginHandler):
         except (TypeError, ValueError):
             status = 0
         if status == 3:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="expired",
                 message="QR code expired",
             )
         if status != 2:
-            return QRCodeLoginPollResult(status="pending")
+            return LoginPollResult(status="pending")
 
         app_id = str(result.get("bot_appid", "")).strip()
         encrypted_secret = str(result.get("bot_encrypt_secret", "")).strip()
         if not app_id or not encrypted_secret:
-            return QRCodeLoginPollResult(
+            return LoginPollResult(
                 status="error",
                 message="QQ official bot QR login returned incomplete credentials",
             )
@@ -90,7 +86,7 @@ class QQOfficialQRCodeLoginHandler(QRCodeLoginHandler):
             if scanner_openid not in {str(entry) for entry in user_allow_list}:
                 user_allow_list.append(scanner_openid)
             config_patch["user_allow_list"] = user_allow_list
-        return QRCodeLoginPollResult(
+        return LoginPollResult(
             status="confirmed",
             config_patch=config_patch,
         )

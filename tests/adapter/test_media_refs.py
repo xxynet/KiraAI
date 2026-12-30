@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from core.chat.message_elements import Image
+from core.chat.message_utils import MessageChain
 from core.utils import media_refs
 from core.workflow.src.im.message_formatter import MessageFormatter
 from core.workflow.src.im.workflow import DefaultIMWorkflow
@@ -98,7 +99,11 @@ async def test_session_media_store_leaves_no_temporary_file(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_native_mode_does_not_call_vlm_for_incoming_images():
+async def test_native_mode_keeps_each_image_and_its_path(tmp_path, monkeypatch):
+    from core.workflow.src.im.native_content import MessageMediaService
+
+    monkeypatch.setattr("core.utils.path_utils._data_dir", tmp_path)
+
     class NativeConfig:
         @staticmethod
         def get_config(key, default=None):
@@ -108,10 +113,54 @@ async def test_native_mode_does_not_call_vlm_for_incoming_images():
 
     formatter = MessageFormatter(NativeConfig())
 
-    result = await formatter.format_to_text(
-        [Image(PNG_DATA_URL)]
+    jpeg_bytes = image_bytes("JPEG")
+    jpeg_url = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+    chain = MessageChain([Image(PNG_DATA_URL, name="first.png"), Image(jpeg_url, name="second.jpg")])
+    message = SimpleNamespace(
+        message_id="shared-message-id", chain=chain, message_str=await formatter.format_to_text(chain)
     )
 
+    content = await MessageMediaService().build_native_content(message, "adapter:dm:user")
+    resolved = await media_refs.resolve_media_references([{"role": "user", "content": content}])
+    text, first, second = resolved[0]["content"]
+    assert text["text"].replace("\\", "/") == (
+        "[Image attached, file_path: data/temp/first.png]"
+        "[Image attached, file_path: data/temp/second.jpg]"
+    )
+    assert (tmp_path / "temp/first.png").read_bytes() == PNG_BYTES
+    assert (tmp_path / "temp/second.jpg").read_bytes() == jpeg_bytes
+    assert first["image_url"]["url"] == PNG_DATA_URL
+    assert second["image_url"]["url"] == jpeg_url
+
+
+@pytest.mark.asyncio
+async def test_native_mode_redownloads_evicted_image_before_persistence(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr("core.utils.path_utils._data_dir", tmp_path)
+
+    async def download(_url, path):
+        Path(path).write_bytes(PNG_BYTES)
+        return SimpleNamespace(headers={"Content-Type": "image/png"})
+
+    monkeypatch.setattr("core.chat.message_elements.download_file", download)
+    image = Image("https://example.org/photo.png", name="photo.png")
+    await MessageFormatter(Mock()).format_to_text(
+        MessageChain([image]), capabilities={"image_recognition": {"mode": "native"}}
+    )
+    (tmp_path / "temp/photo.png").unlink()
+
+    reference = await media_refs.store_session_media(image, "session", "message")
+    assert (tmp_path / reference["path"]).read_bytes() == PNG_BYTES
+
+
+@pytest.mark.asyncio
+async def test_native_mode_keeps_attachment_marker_on_path_failure():
+    image = Image(PNG_DATA_URL)
+    image.to_path = AsyncMock(side_effect=OSError("unavailable"))
+    result = await MessageFormatter(Mock()).format_to_text(
+        MessageChain([image]), capabilities={"image_recognition": {"mode": "native"}}
+    )
     assert result == "[Image attached]"
 
 
@@ -152,7 +201,7 @@ async def test_stopped_batch_does_not_persist_native_media(monkeypatch):
         session=SimpleNamespace(sid="adapter:dm:user"),
         messages=[
             SimpleNamespace(
-                chain=[Image(PNG_DATA_URL)],
+                chain=MessageChain([Image(PNG_DATA_URL)]),
                 message_str=None,
             )
         ],
@@ -335,18 +384,34 @@ async def test_provider_replies_with_unavailable_historical_image(
     async def events():
         yield event
 
-    create = AsyncMock(return_value=events() if streaming else response)
+    stream = MagicMock()
+    stream.__aiter__.side_effect = events
+    create = AsyncMock(return_value=stream if streaming else response)
     sdk = MagicMock()
     sdk.chat.completions.create = create
     sdk.messages.create = create
-    sdk.__aenter__ = AsyncMock(return_value=sdk)
-    sdk.__aexit__ = AsyncMock(return_value=False)
+    sdk.close = AsyncMock()
     monkeypatch.setattr(client, "_build_client", lambda: sdk)
 
-    if streaming:
-        assert "".join([chunk.delta_text async for chunk in client.chat_stream(request)]) == "reply"
-    else:
-        assert (await client.chat(request)).text_response == "reply"
+    from core.provider import ProviderManager
+
+    manager = object.__new__(ProviderManager)
+    manager.kira_config = {"providers": {}}
+    manager._providers = {}
+    key = ("test", ModelType.LLM, "test")
+    manager._model_clients[key] = client
+    monkeypatch.setattr(manager, "_require_provider_available", lambda _: None)
+    for name in ("chat", "chat_stream"):
+        setattr(client, name, manager._guard_model_call(key, client, getattr(client, name), name))
+    try:
+        if streaming:
+            assert "".join([chunk.delta_text async for chunk in client.chat_stream(request)]) == "reply"
+            stream.__aexit__.assert_awaited_once()
+        else:
+            assert (await client.chat(request)).text_response == "reply"
+    finally:
+        await manager.terminate()
+    sdk.close.assert_awaited_once()
 
     payload = create.await_args.kwargs
     assert payload["messages"][0]["content"] == [{"type": "text", "text": "[image unavailable]"}]
@@ -525,7 +590,6 @@ async def test_image_validation_runs_off_event_loop_for_store_and_resolve(tmp_pa
 @pytest.mark.asyncio
 async def test_native_content_skips_empty_quoted_image_and_keeps_valid_image(tmp_path, monkeypatch):
     from core.chat.message_elements import Reply
-    from core.chat.message_utils import MessageChain
     from core.workflow.src.im.native_content import MessageMediaService
 
     monkeypatch.setattr(media_refs, "get_data_path", lambda: tmp_path)
