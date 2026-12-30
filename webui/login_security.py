@@ -4,15 +4,22 @@ from ipaddress import ip_address, ip_network
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core.config.default import DEFAULT_CONFIG
+
+_SECURITY = DEFAULT_CONFIG["security"]
+_LIMIT = _SECURITY["login_rate_limit"]
+
 
 class LoginRateLimit(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    enabled: bool
-    window_seconds: int = Field(ge=1, le=86400)
-    max_failures: int = Field(ge=1, le=10000)
-    global_enabled: bool
-    global_max_failures: int = Field(ge=1, le=10000)
+    enabled: bool = _LIMIT["enabled"]
+    window_seconds: int = Field(default=_LIMIT["window_seconds"], ge=1, le=86400)
+    max_failures: int = Field(default=_LIMIT["max_failures"], ge=1, le=10000)
+    global_enabled: bool = _LIMIT["global_enabled"]
+    global_max_failures: int = Field(
+        default=_LIMIT["global_max_failures"], ge=1, le=10000
+    )
 
 
 @lru_cache(maxsize=128)
@@ -26,9 +33,22 @@ def _proxy_network(value: str):
 class LoginSecurity(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    login_rate_limit: LoginRateLimit
-    trust_proxy_headers: bool
-    trusted_proxies: list[str] = Field(max_length=128)
+    login_rate_limit: LoginRateLimit = Field(default_factory=LoginRateLimit)
+    trust_proxy_headers: bool = _SECURITY["trust_proxy_headers"]
+    trusted_proxies: list[str] = Field(
+        default=_SECURITY["trusted_proxies"], max_length=128
+    )
+
+    @classmethod
+    def apply_patch(cls, current: dict, patch: dict) -> dict:
+        """Validate the effective policy without persisting implicit defaults."""
+        merged = current | patch
+        limits = patch.get("login_rate_limit")
+        if isinstance(limits, dict) and isinstance(
+            current.get("login_rate_limit"), dict
+        ):
+            merged["login_rate_limit"] = current["login_rate_limit"] | limits
+        return cls.model_validate(merged).model_dump(exclude_unset=True)
 
     @field_validator("trusted_proxies")
     @classmethod

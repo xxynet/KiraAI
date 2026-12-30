@@ -16,6 +16,17 @@ from webui.routes.auth import AuthRoutes
 LIMITS = DEFAULT_CONFIG["security"]["login_rate_limit"]
 
 
+def test_security_defaults_for_empty_and_partial_configuration():
+    defaults = DEFAULT_CONFIG["security"]
+    assert LoginSecurity.model_validate({}).model_dump() == defaults
+    policy = LoginSecurity.model_validate({"login_rate_limit": {"max_failures": 2}})
+    assert policy.login_rate_limit.model_dump() == {
+        **defaults["login_rate_limit"],
+        "max_failures": 2,
+    }
+    assert not policy.trust_proxy_headers
+
+
 def make_routes(token="secret-token"):
     app = FastAPI()
     app.state.access_token = token

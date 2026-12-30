@@ -180,6 +180,23 @@ async def test_valid_log_destination_preserves_existing_contents(routes, tmp_pat
 
 
 @pytest.mark.anyio
+async def test_partial_security_update_preserves_other_settings(routes):
+    config = routes.lifecycle.kira_config
+    security = config["security"]
+    security.update(trust_proxy_headers=True, trusted_proxies=["127.0.0.1"])
+    security["login_rate_limit"]["window_seconds"] = 90
+    expected = deepcopy(security)
+    expected["login_rate_limit"]["max_failures"] = 8
+
+    await routes.update_configuration(
+        {"security": {"login_rate_limit": {"max_failures": 8}}}
+    )
+    await routes.update_configuration({"security": {}})
+    assert config["security"] == expected
+    assert KiraConfig()["security"] == expected
+
+
+@pytest.mark.anyio
 async def test_security_settings_round_trip(routes):
     security = deepcopy(routes.lifecycle.kira_config["security"])
     assert security["trust_proxy_headers"] is False

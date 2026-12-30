@@ -102,7 +102,9 @@ class ConfigRoutes(Routes):
         bot_config = changes.get("bot_config", {})
         try:
             if "security" in changes:
-                LoginSecurity.model_validate(changes["security"])
+                changes["security"] = LoginSecurity.apply_patch(
+                    config.get("security", {}), changes["security"]
+                )
             if "message_history_cleanup" in bot_config:
                 validate_cleanup_config(bot_config["message_history_cleanup"])
             if "subagent" in bot_config:

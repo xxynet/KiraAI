@@ -80,7 +80,7 @@ test('a second navigation settles the first one with stay and waits itself', asy
 })
 
 const configSource = readFileSync(new URL('../src/views/ConfigView.vue', import.meta.url), 'utf8')
-test('saving system settings excludes stale adapter and unmanaged sections', async () => {
+test('saving sends only edited sections and preserves unrelated security settings', async () => {
   const source = configSource.slice(
     configSource.indexOf('async function handleSave('),
     configSource.indexOf('async function requestLeaveDecision('),
@@ -101,7 +101,13 @@ test('saving system settings excludes stale adapter and unmanaged sections', asy
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText, context)
   assert.equal(await context.handleSave(), true)
-  assert.deepEqual(submitted, settings)
+  assert.deepEqual(submitted, { locale: settings.locale })
+
+  context.currentData.value.security = { trusted_proxies: ['10.0.0.1'] }
+  context.modifiedFields.add('security.trusted_proxies')
+  assert.equal(await context.handleSave(), true)
+  assert.deepEqual(submitted, { security: { trusted_proxies: ['10.0.0.1'] } })
+  assert.equal(context.modifiedFields.size, 0)
 })
 
 const guardSource = configSource.slice(

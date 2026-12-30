@@ -1015,8 +1015,12 @@ async function handleSave(): Promise<boolean> {
   saving.value = true
   const snapshot = deepClone(currentData.value)
   try {
-    const { bot_config, models, logging, network, locale, security } = snapshot
-    await saveConfiguration({ bot_config, models, logging, network, locale, security })
+    const changedSections = new Set(
+      allFields.filter(field => modifiedFields.has(field.key)).map(field => field.key.split('.')[0]),
+    )
+    await saveConfiguration(Object.fromEntries(
+      Array.from(changedSections, section => [section, snapshot[section]]),
+    ))
     originalData.value = snapshot
     const allFieldKeys = allFields.map(f => f.key)
     modifiedFields.clear()

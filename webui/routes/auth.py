@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
 
-from core.config.default import DEFAULT_CONFIG, VERSION
+from core.config.default import VERSION
 from core.logging_manager import get_logger
 from webui.frontend_unavailable import frontend_unavailable_response
 from webui.login_security import LoginSecurity
@@ -152,7 +152,7 @@ class AuthRoutes(Routes):
         self.access_token = access_token
         self.dist_dir = dist_dir
         self.disable_auth = disable_auth
-        self._security = LoginSecurity.model_validate(DEFAULT_CONFIG["security"])
+        self._security = LoginSecurity()
         self._login_failures: dict[str, list[float]] = {}
         self._login_global_failures: list[float] = []
 
@@ -498,12 +498,10 @@ class AuthRoutes(Routes):
     def _login_security(self) -> LoginSecurity:
         config = getattr(self.lifecycle, "kira_config", None) or {}
         try:
-            security = LoginSecurity.model_validate(
-                config.get("security", DEFAULT_CONFIG["security"])
-            )
+            security = LoginSecurity.model_validate(config.get("security", {}))
         except ValueError as exc:
             logger.error(f"Invalid login security configuration: {exc}")
-            security = LoginSecurity.model_validate(DEFAULT_CONFIG["security"])
+            security = LoginSecurity()
         if security != self._security:
             self._login_failures.clear()
             self._login_global_failures.clear()
