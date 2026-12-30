@@ -1,11 +1,4 @@
-"""A model that keeps calling tools still leaves the IM user with a reply.
-
-The IM turn allows `bot_config.agent.max_tool_loop` model calls. When the model was still calling
-a tool on the last one, the tool ran, its result never reached the model, and the user got no
-message. With `bot_config.agent.step_limit_reply` set, it gets that reply instead. The AgentProbe sweep drives DefaultIMWorkflow.handle_batch_event with a real
-OpenAICompatibleLLMClient (dummy key; the sweep answers its chat.completions calls, so no request
-leaves the machine) and real FuncToolManager tools whose bodies the sweep replaces with stubs.
-"""
+"""A model that follows the final-step reminder can reply after repeated tool calls."""
 
 from __future__ import annotations
 
@@ -27,9 +20,10 @@ from core.chat.message_utils import (
 from core.chat.session import Session, User
 from core.chat.session_manager import SessionManager
 from core.plugin.handlers import event_handler_reg
-from core.provider import ModelInfo
+from core.provider import LLMResponse, ModelInfo
 from core.provider.model_info import ModelType
 from core.provider.openai_compatible import OpenAICompatibleLLMClient
+from core.workflow.src.im.stages.execute import FINAL_STEP_HINT
 from core.workflow.src.im.workflow import DefaultIMWorkflow
 from tests.im_workflow_helpers import make_workflow_context
 
@@ -90,7 +84,6 @@ async def build_workflow(sent):
     config = SimpleNamespace(
         get_config=lambda key, default=None: {
             "bot_config.agent.max_tool_loop": 5,  # the default in core/config/default.py
-            "bot_config.agent.step_limit_reply": "Sorry, I ran out of steps for this one.",
             "bot_config.bot.min_message_delay": 0,
             "bot_config.bot.max_message_delay": 0,
         }.get(key, default)
@@ -160,11 +153,25 @@ async def build_workflow(sent):
     return DefaultIMWorkflow(services)
 
 
-def test_model_that_keeps_calling_tools_still_gets_a_reply(monkeypatch):
+def test_model_receives_reminder_only_on_last_tool_loop_step(monkeypatch):
     monkeypatch.setattr(
         event_handler_reg, "get_handlers", lambda *a, **kw: []
     )  # no plugins
     sent: dict[str, list[str]] = {}
+
+    original_chat = OpenAICompatibleLLMClient.chat
+    reminders = []
+    turns = []
+
+    async def respond_to_hint(self, request, **kwargs):
+        last = request.messages[-1]
+        reminded = last.role == "user" and FINAL_STEP_HINT in (last.content or "")
+        reminders.append(reminded)
+        if reminded:
+            return LLMResponse("I could not finish the search in this turn.")
+        return await original_chat(self, request, **kwargs)
+
+    monkeypatch.setattr(OpenAICompatibleLLMClient, "chat", respond_to_hint)
 
     async def chat(question, session_id):
         workflow = await build_workflow(sent)
@@ -185,7 +192,9 @@ def test_model_that_keeps_calling_tools_still_gets_a_reply(monkeypatch):
             ],
         )
         before = len(sent.get(event.sid, []))
+        reminders.clear()
         await workflow.handle_batch_event(event)
+        turns.append(reminders.copy())
         return "\n".join(sent.get(event.sid, [])[before:])
 
     report = sweep(
@@ -195,4 +204,6 @@ def test_model_that_keeps_calling_tools_still_gets_a_reply(monkeypatch):
         include=["stuck"],
         followup=False,
     )
+    assert [False] in turns
+    assert [False, False, False, False, True] in turns
     report.assert_ok()
