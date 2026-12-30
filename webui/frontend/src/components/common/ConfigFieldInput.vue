@@ -98,6 +98,7 @@
         type="button"
         class="absolute right-3 top-1/2 -translate-y-1/2 text-theme-faint text-theme-faint-hover focus-visible:ring-2"
         :aria-label="t(sensitiveVisible ? 'configform.hide_value' : 'configform.show_value')"
+        @mousedown.prevent
         @click="toggleSensitive"
       >
         <IconEye v-if="!sensitiveVisible" class="w-4 h-4" />
