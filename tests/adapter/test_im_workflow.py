@@ -320,6 +320,54 @@ async def test_tool_loop_config_fallback_preserves_execution_and_finalization(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("tool_rounds", [0, 4])
+async def test_final_step_hint_only_on_last_allowed_model_call(processor, tool_rounds):
+    from core.agent.func_tool_manager import FuncToolManager
+
+    instance, model = processor
+    services = instance.im_workflow.ctx
+    values = {"bot_config.agent.max_tool_loop": 5}
+    services.config = SimpleNamespace(
+        get_config=lambda key, default=None: values.get(key, default)
+    )
+    services.tool_manager = FuncToolManager()
+    search = AsyncMock(return_value="No results")
+    services.tool_manager.register_tool("search", "", {}, search)
+    reminders = []
+
+    async def chat(request):
+        last = request.messages[-1]
+        reminders.append(
+            last.role == "user" and FINAL_STEP_HINT in (last.content or "")
+        )
+        if len(reminders) <= tool_rounds:
+            return LLMResponse(
+                "",
+                tool_calls=[
+                    {
+                        "id": f"call-{len(reminders)}",
+                        "type": "function",
+                        "function": {"name": "search", "arguments": "{}"},
+                    }
+                ],
+            )
+        return LLMResponse("<msg><text>reply</text></msg>")
+
+    model.chat.side_effect = chat
+    await instance.im_workflow.handle_batch_event(batch())
+
+    assert reminders == [False] * tool_rounds + [tool_rounds == 4]
+    assert search.await_count == tool_rounds
+    services.message_delivery.send_message_chain.assert_awaited_once()
+    assert (
+        services.message_delivery.send_message_chain.await_args.args[1][0].text
+        == "reply"
+    )
+    memory = services.session_manager.update_memory.await_args.args[1]
+    assert all(FINAL_STEP_HINT not in (message.content or "") for message in memory)
+
+
+@pytest.mark.anyio
 async def test_request_stop_does_not_persist_native_media(processor, monkeypatch):
     instance, model = processor
     instance.im_workflow.ctx.session_manager.get_effective_capabilities = AsyncMock(side_effect=lambda *_: {
