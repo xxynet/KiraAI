@@ -1748,6 +1748,8 @@ export default {
     save_error: 'Failed to set the token. Please try again.',
   },
   configform: {
+    show_value: 'Show value',
+    hide_value: 'Hide value',
     invalid_json: 'Invalid JSON',
     expected_type: 'Expected {type}',
     invalid_number: 'Please enter a valid number',
