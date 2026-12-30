@@ -85,15 +85,15 @@ test('saving system settings excludes stale adapter and unmanaged sections', asy
     configSource.indexOf('async function handleSave('),
     configSource.indexOf('async function requestLeaveDecision('),
   )
-  const settings = { bot_config: {}, models: {}, logging: {}, network: {}, locale: { lang: 'en' } }
+  const settings = { bot_config: {}, models: {}, logging: {}, network: {}, locale: { lang: 'en' }, security: { trusted_proxies: ['127.0.0.1'] } }
   let submitted
   const context = {
     saving: { value: false },
     currentData: { value: { ...settings, adapters: { removed: {} }, providers: {} } },
     originalData: {}, modifiedFields: new Set(['locale.lang']),
-    allGroups: [{ fields: [{ key: 'locale.lang' }] }],
+    allGroups: [{ fields: [{ key: 'locale.lang' }, { key: 'security.trusted_proxies' }] }],
     validationErrors: { value: {} }, undoStack: {}, redoStack: {},
-    getNestedValue: data => data.locale.lang,
+    getNestedValue: (data, key) => key.split('.').reduce((obj, part) => obj[part], data),
     validateField() {}, notify() {}, t: key => key, deepClone: structuredClone,
     saveConfiguration: async data => { submitted = structuredClone(data) },
   }

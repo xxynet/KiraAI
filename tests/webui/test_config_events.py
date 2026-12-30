@@ -1,5 +1,6 @@
 import asyncio
 import os
+from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -176,3 +177,41 @@ async def test_valid_log_destination_preserves_existing_contents(routes, tmp_pat
     assert routes.lifecycle.event_bus.event_queue.get_nowait().payload["sections"] == {
         "logging"
     }
+
+
+@pytest.mark.anyio
+async def test_security_settings_round_trip(routes):
+    security = deepcopy(routes.lifecycle.kira_config["security"])
+    assert security["trust_proxy_headers"] is False
+    assert security["trusted_proxies"] == []
+    security.update(
+        trust_proxy_headers=True, trusted_proxies=["127.0.0.1", "fd00::/64"]
+    )
+    security["login_rate_limit"]["max_failures"] = 8
+    response = await routes.update_configuration({"security": security})
+    assert response["configuration"]["security"] == security
+    assert KiraConfig()["security"] == security
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("trusted_proxies", ["*"]),
+        ("trusted_proxies", ["0.0.0.0/0"]),
+        ("trusted_proxies", ["not-an-ip"]),
+        ("trust_proxy_headers", "false"),
+        ("window_seconds", 0),
+        ("max_failures", True),
+        ("global_max_failures", -1),
+    ],
+)
+async def test_invalid_security_settings_rejected(routes, key, value):
+    original = routes.lifecycle.kira_config["security"]
+    security = deepcopy(original)
+    target = security if key in security else security["login_rate_limit"]
+    target[key] = value
+    with pytest.raises(HTTPException) as exc:
+        await routes.update_configuration({"security": security})
+    assert exc.value.status_code == 400
+    assert routes.lifecycle.kira_config["security"] == original

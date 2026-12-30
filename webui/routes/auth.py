@@ -18,9 +18,10 @@ from fastapi.responses import FileResponse, HTMLResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
 
-from core.config.default import VERSION
+from core.config.default import DEFAULT_CONFIG, VERSION
 from core.logging_manager import get_logger
 from webui.frontend_unavailable import frontend_unavailable_response
+from webui.login_security import LoginSecurity
 from webui.models import (
     LoginResponse,
     OnboardingCompleteRequest,
@@ -42,17 +43,6 @@ from webui.utils import (
 
 logger = get_logger("webui", "blue")
 
-# Login-attempt protection: per-client failure budget in a sliding window.
-# The client address comes from request.client: uvicorn's proxy-header handling
-# (enabled by default, trusting 127.0.0.1) supplies the forwarded address for a
-# local reverse proxy. A proxy on another host is not trusted by default, so its
-# clients then share one budget.
-# A per-client budget alone is bypassed by spreading guesses over many
-# addresses, so failures also feed a global budget in the same window. The
-# limiter lives in process memory, which matches the single-worker WebUI.
-LOGIN_FAILURE_LIMIT = 5
-LOGIN_GLOBAL_FAILURE_LIMIT = 30
-LOGIN_FAILURE_WINDOW_SECONDS = 60
 LOGIN_MAX_TRACKED_CLIENTS = 1024
 
 
@@ -162,6 +152,7 @@ class AuthRoutes(Routes):
         self.access_token = access_token
         self.dist_dir = dist_dir
         self.disable_auth = disable_auth
+        self._security = LoginSecurity.model_validate(DEFAULT_CONFIG["security"])
         self._login_failures: dict[str, list[float]] = {}
         self._login_global_failures: list[float] = []
 
@@ -504,71 +495,67 @@ class AuthRoutes(Routes):
     async def get_version(self):
         return VersionResponse(version=VERSION)
 
-    @staticmethod
-    def _login_client_key(request: Request) -> str:
-        client = getattr(request, "client", None)
-        return getattr(client, "host", None) or "unknown"
-
-    @staticmethod
-    def _within_login_window(times: list[float], now: float) -> list[float]:
-        cutoff = now - LOGIN_FAILURE_WINDOW_SECONDS
-        return [at for at in times if at > cutoff]
-
-    def _recent_login_failures(self, client_key: str, now: float) -> list[float]:
-        failures = self._within_login_window(
-            self._login_failures.get(client_key, []), now
-        )
-        if failures:
-            self._login_failures[client_key] = failures
-        else:
-            self._login_failures.pop(client_key, None)
-        return failures
-
-    def _recent_global_failures(self, now: float) -> list[float]:
-        self._login_global_failures = self._within_login_window(
-            self._login_global_failures, now
-        )
-        return self._login_global_failures
-
-    def _record_login_failure(self, client_key: str, now: float) -> None:
-        failures = self._recent_login_failures(client_key, now)
-        failures.append(now)
-        self._login_failures[client_key] = failures
-        self._recent_global_failures(now).append(now)
-        while len(self._login_failures) > LOGIN_MAX_TRACKED_CLIENTS:
-            self._login_failures.pop(next(iter(self._login_failures)))
+    def _login_security(self) -> LoginSecurity:
+        config = getattr(self.lifecycle, "kira_config", None) or {}
+        try:
+            security = LoginSecurity.model_validate(
+                config.get("security", DEFAULT_CONFIG["security"])
+            )
+        except ValueError as exc:
+            logger.error(f"Invalid login security configuration: {exc}")
+            security = LoginSecurity.model_validate(DEFAULT_CONFIG["security"])
+        if security != self._security:
+            self._login_failures.clear()
+            self._login_global_failures.clear()
+            self._security = security
+        return security
 
     async def token_login(self, payload: TokenLoginRequest, request: Request):
-        client_key = self._login_client_key(request)
+        security = self._login_security()
+        limit = security.login_rate_limit
+        client_key = security.client_key(request) if limit.enabled else None
         now = monotonic()
-        failures = self._recent_login_failures(client_key, now)
-        global_failures = self._recent_global_failures(now)
-        blocked_since = None
-        if len(failures) >= LOGIN_FAILURE_LIMIT:
-            blocked_since = failures[0]
-        if len(global_failures) >= LOGIN_GLOBAL_FAILURE_LIMIT:
-            blocked_since = (
-                global_failures[0]
-                if blocked_since is None
-                else max(blocked_since, global_failures[0])
-            )
-        if blocked_since is not None:
-            retry_after = max(
-                1, ceil(blocked_since + LOGIN_FAILURE_WINDOW_SECONDS - now)
-            )
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts",
-                headers={"Retry-After": str(retry_after)},
-            )
+        failures: list[float] = []
+        global_failures: list[float] = []
+        if client_key is not None:
+            cutoff = now - limit.window_seconds
+            failures = [
+                at for at in self._login_failures.get(client_key, []) if at > cutoff
+            ]
+            global_failures = [at for at in self._login_global_failures if at > cutoff]
+            blocked_since = []
+            if len(failures) >= limit.max_failures:
+                blocked_since.append(failures[0])
+            if (
+                limit.global_enabled
+                and len(global_failures) >= limit.global_max_failures
+            ):
+                blocked_since.append(global_failures[0])
+            if blocked_since:
+                retry_after = max(
+                    1, ceil(max(blocked_since) + limit.window_seconds - now)
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed login attempts",
+                    headers={"Retry-After": str(retry_after)},
+                )
         current_token = request.app.state.access_token
         if not _tokens_match(payload.access_token, current_token):
-            self._record_login_failure(client_key, now)
+            if client_key is not None:
+                failures.append(now)
+                self._login_failures[client_key] = failures
+                if limit.global_enabled:
+                    global_failures.append(now)
+                    self._login_global_failures = global_failures
+                if len(self._login_failures) > LOGIN_MAX_TRACKED_CLIENTS:
+                    self._login_failures.pop(next(iter(self._login_failures)))
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid access token",
             )
-        self._login_failures.pop(client_key, None)
+        if client_key is not None:
+            self._login_failures.pop(client_key, None)
         # auth_mode claim lets require_auth reject JWTs issued under the opposite
         # mode after a restart (e.g. a sentinel JWT cached in localStorage from a
         # prior --disable-webui-auth run, when auth is now back on).
