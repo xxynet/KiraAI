@@ -33,6 +33,7 @@ class WebChatService:
             await self._apply_profile(profile)
 
     async def _apply_profile(self, profile) -> None:
+        self.adapter.peer_nickname = profile["peer_nickname"]
         await self.sessions.update_session(
             self.adapter.SID,
             title=profile["nickname"],
@@ -61,6 +62,7 @@ class WebChatService:
         text: str,
         attachments: list[BaseMediaElement] | None = None,
         reply_to: str | None = None,
+        effect: str | None = None,
     ):
         async with self._lock:
             if self._closed:
@@ -111,7 +113,7 @@ class WebChatService:
             if created:
                 try:
                     self.adapter.get_capability(WebChatIMCapability).receive_message(
-                        request_id, chain, profile
+                        request_id, chain, profile, effect=effect
                     )
                 except Exception:
                     logger.exception(

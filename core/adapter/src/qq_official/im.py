@@ -7,6 +7,7 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -71,6 +72,12 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
         "video",
         "emoji",
     ]
+
+    @property
+    def bot(self) -> User | None:
+        robot = getattr(self.adapter.client, "robot", None)
+        uid = getattr(robot, "id", None) or self.adapter.app_id
+        return User(str(uid), getattr(robot, "name", None)) if uid else None
 
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements, emojis={})
@@ -159,6 +166,24 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 if quoted is not None
                 else []
             )
+            if quoted is not None:
+                author = field(quoted, "author")
+                uid = str(
+                    field(author, "member_openid" if is_group else "user_openid")
+                    or field(author, "id")
+                    or ""
+                )
+                name = field(author, "username")
+                if not name and uid:
+                    name = self._parser.nickname(is_group, target_id, author, uid)
+                timestamp = message_timestamp(quoted, 0)
+                prefix = ""
+                if timestamp:
+                    prefix = f"[{datetime.fromtimestamp(timestamp):%Y-%m-%d %H:%M:%S}] "
+                if name:
+                    prefix += f"{name}: "
+                if prefix:
+                    quoted_chain.insert(0, Text(prefix))
             elements.append(
                 Reply(
                     display_id,
@@ -267,7 +292,7 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 or self._parser.is_mentioned(message, self_ids),
                 message_id=display_id or message_id,
                 self_id=robot_id or self.adapter.app_id,
-                bot=User(robot_id or self.adapter.app_id, getattr(robot, "name", None)),
+                bot=self.bot,
                 chain=self._message_chain(message, is_group, target_id),
             ),
             timestamp=int(time.time()),

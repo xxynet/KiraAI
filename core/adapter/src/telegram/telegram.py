@@ -19,6 +19,14 @@ logger = get_logger("tg_adapter", "green")
 
 TELEGRAM_SHUTDOWN_TIMEOUT = 5.0
 
+# filters.ALL also matches edited messages (replied to twice) and channel posts
+# (no from_user, unsupported); keep newly arriving user and business messages only.
+INBOUND_MESSAGE_FILTER = (
+    filters.UpdateType.MESSAGE | filters.UpdateType.BUSINESS_MESSAGE
+)
+# CommandHandler defaults to MESSAGES, which still admits edited messages.
+COMMAND_MESSAGE_FILTER = filters.UpdateType.MESSAGE
+
 
 class _TelegramShutdownCancellationFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
@@ -72,9 +80,13 @@ class TelegramAdapter(BaseAdapter):
         self.message_sender = MessageSender()
         self.im = self.register_capability(IMCapability, TelegramIMCapability(self))
         self._configure_access()
-        self.app.add_handler(CommandHandler("start", self.im._cmd_start))
-        self.app.add_handler(CommandHandler("help", self.im._cmd_help))
-        self.app.add_handler(MessageHandler(filters.ALL, self._on_message))
+        self.app.add_handler(
+            CommandHandler("start", self.im._cmd_start, filters=COMMAND_MESSAGE_FILTER)
+        )
+        self.app.add_handler(
+            CommandHandler("help", self.im._cmd_help, filters=COMMAND_MESSAGE_FILTER)
+        )
+        self.app.add_handler(MessageHandler(INBOUND_MESSAGE_FILTER, self._on_message))
 
     async def start(self) -> None:
         async with self._lifecycle_lock:

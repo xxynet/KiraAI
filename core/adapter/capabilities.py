@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Any
 from .base import AdapterT, AdapterTargetId, BaseCapability
 
 if TYPE_CHECKING:
-    # from core.chat.message_elements import Record
     from core.chat.message_utils import KiraIMSentResult, MessageChain
+    from core.chat.session import User
 
     from .feed import FeedItem, FeedPage, FeedPost, FeedQuery, FeedRef, FeedSearchQuery
     from .message_format_metadata import MessageFormatMetadata
@@ -23,6 +23,11 @@ class IMCapability(BaseCapability[AdapterT]):
             if adapter._legacy_message_types is not None
             else list(getattr(self, "_SUPPORTED_ELEMENTS", []))
         )
+
+    @property
+    def bot(self) -> User | None:
+        """Return the current account identity without I/O, if available."""
+        return None
 
     @abstractmethod
     async def get_message_metadata(self) -> MessageFormatMetadata:

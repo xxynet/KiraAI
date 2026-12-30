@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
 from sqlalchemy import JSON, BigInteger, Boolean, Column, Index, Integer, String, Text
 
 from .db_mgr import Base
@@ -133,12 +137,16 @@ class ChatSessionRecord(Base):
     updated_at = Column(BigInteger, nullable=False)
     data = Column(JSON, nullable=False, server_default="{}")
 
-
-class DatabaseMigration(Base):
-    """Completed data imports, committed atomically with their imported rows."""
-
-    __tablename__ = "database_migrations"
-
-    name = Column(String, primary_key=True, nullable=False)
-    app_version = Column(String, nullable=False)
-    executed_at = Column(BigInteger, nullable=False)
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "session_key": self.session_key,
+            "kind": self.kind or "im",
+            "parent_id": self.parent_id,
+            "title": self.title,
+            "description": self.description,
+            "content": deepcopy(self.content),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "data": deepcopy(self.data),
+        }

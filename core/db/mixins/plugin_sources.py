@@ -39,53 +39,19 @@ class PluginSourceMixin:
                 )
             )
 
-    async def get_plugin_store_source(self, source_id: str) -> dict | None:
+    async def get_plugin_store_source(self, source_id: str) -> PluginStoreSource | None:
         stmt = select(PluginStoreSource).where(PluginStoreSource.id == source_id)
-        row = await self.db.fetch_one(stmt)
-        if row is None:
-            return None
-        item = row["PluginStoreSource"]
-        return {
-            "id": item.id,
-            "name": item.name,
-            "url": item.url,
-            "cache_file": item.cache_file,
-            "updated_at": item.updated_at,
-            "is_current": item.is_current,
-            "created_at": item.created_at,
-        }
+        return await self.db.fetch_scalar(stmt)
 
-    async def get_plugin_store_source_by_url(self, url: str) -> dict | None:
+    async def get_plugin_store_source_by_url(
+        self, url: str
+    ) -> PluginStoreSource | None:
         stmt = select(PluginStoreSource).where(PluginStoreSource.url == url)
-        row = await self.db.fetch_one(stmt)
-        if row is None:
-            return None
-        item = row["PluginStoreSource"]
-        return {
-            "id": item.id,
-            "name": item.name,
-            "url": item.url,
-            "cache_file": item.cache_file,
-            "updated_at": item.updated_at,
-            "is_current": item.is_current,
-            "created_at": item.created_at,
-        }
+        return await self.db.fetch_scalar(stmt)
 
-    async def list_plugin_store_sources(self) -> list[dict]:
+    async def list_plugin_store_sources(self) -> list[PluginStoreSource]:
         stmt = select(PluginStoreSource).order_by(PluginStoreSource.created_at)
-        rows = await self.db.fetch_all(stmt)
-        return [
-            {
-                "id": r["PluginStoreSource"].id,
-                "name": r["PluginStoreSource"].name,
-                "url": r["PluginStoreSource"].url,
-                "cache_file": r["PluginStoreSource"].cache_file,
-                "updated_at": r["PluginStoreSource"].updated_at,
-                "is_current": r["PluginStoreSource"].is_current,
-                "created_at": r["PluginStoreSource"].created_at,
-            }
-            for r in rows
-        ]
+        return await self.db.fetch_scalars(stmt)
 
     async def update_plugin_store_source(
         self,

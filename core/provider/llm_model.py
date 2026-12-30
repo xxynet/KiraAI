@@ -8,6 +8,7 @@ from warnings import warn
 from core.agent.message import OpenAIMessage
 from core.agent.tool import ToolSet
 from core.prompt_manager import Prompt
+from core.provider.token_usage import TokenUsage
 
 # Names of system prompt blocks whose content changes on nearly every request.
 # They sit in the middle of the system prompt, so any change to them invalidates
@@ -184,10 +185,27 @@ class LLMResponse:
     """Whether the model response succeeded or contains an error diagnostic."""
     status: Literal["success", "error"] = "success"
 
+    """Provider state to persist in the assistant message's private metadata."""
+    message_extra: dict = field(default_factory=dict)
+
     def __post_init__(self):
         # Make sure reasoning_content is always string
         if self.reasoning_content is None:
             self.reasoning_content = ""
+
+    @property
+    def usage(self) -> TokenUsage | None:
+        """Return a snapshot of the existing token fields without duplicating state."""
+        usage = TokenUsage(self.input_tokens, self.output_tokens, self.cached_tokens)
+        return usage if usage.has_counts else None
+
+    @usage.setter
+    def usage(self, value: TokenUsage | None) -> None:
+        if value is None:
+            value = TokenUsage()
+        self.input_tokens = value.input_tokens
+        self.output_tokens = value.output_tokens
+        self.cached_tokens = value.cached_tokens
 
 
 @dataclass
@@ -209,8 +227,11 @@ class LLMStreamChunk:
     """Finish reason on the final chunk: stop / tool_calls / content_filter"""
     finish_reason: str = ""
 
-    """Token usage — only populated on the final chunk"""
-    usage: dict | None = None
+    """Cumulative token usage, which may arrive after the finish marker."""
+    usage: TokenUsage | None = None
+
+    """Complete response when available, including provider-specific state."""
+    response: LLMResponse | None = None
 
 
 @dataclass

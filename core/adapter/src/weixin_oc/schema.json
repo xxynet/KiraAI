@@ -15,9 +15,9 @@
     "name": "API Base URL",
     "type": "string",
     "default": "https://ilinkai.weixin.qq.com",
-    "hint": "OpenClaw API address",
+    "hint": "ClawBot API address",
     "locales": {
-      "zh": { "name": "API Base URL", "hint": "OpenClaw API 地址" }
+      "zh": { "name": "API Base URL", "hint": "ClawBot API 地址" }
     }
   },
   "weixin_oc_cdn_base_url": {

@@ -42,11 +42,10 @@ class MemoryScope:
             user_id = str(message.sender.user_id)
             if not user_id or user_id == "unknown":
                 continue
-            if session.session_type == "dm" and user_id != str(session.session_id):
+            if session.session_type == "dm" and user_id != str(session.peer_id):
                 raise MemoryInputError("context_unavailable")
             if session.session_type == "gm" and (
-                not message.group
-                or str(message.group.group_id) != str(session.session_id)
+                not message.group or str(message.group.group_id) != str(session.peer_id)
             ):
                 raise MemoryInputError("context_unavailable")
             sources.append((str(message.message_id), user_id))
@@ -55,7 +54,7 @@ class MemoryScope:
             session.sid,
             adapter.name,
             tuple(sorted({user for _, user in sources})),
-            str(session.session_id) if session.session_type == "gm" else None,
+            str(session.peer_id) if session.session_type == "gm" else None,
             tuple(sources),
         )
 

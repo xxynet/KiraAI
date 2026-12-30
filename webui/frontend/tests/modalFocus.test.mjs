@@ -7,9 +7,10 @@ const source = readFileSync(new URL('../src/components/common/modalFocus.ts', im
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
 const { registerModal } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 
-// Model only DOM focus/inert behavior; no browser or layout engine is started.
+// Model DOM state without a browser or layout engine.
 class Element {
   children = []
+  style = {}
   parent = null
   inert = false
   disabled = false
@@ -86,6 +87,21 @@ test('opening contains focus, wraps Tab, and restores the invoking control', () 
   assert.equal(document.activeElement, opener)
   assert.equal(background.inert, false)
   assert.equal(listeners.size, 0)
+})
+
+test('a modal mounted earlier stacks above the modal that opened it', () => {
+  const { modal } = setup()
+  const auth = modal()
+  const details = modal()
+  const closeDetails = registerModal(details.root, details.panel, () => {})
+  const closeAuth = registerModal(auth.root, auth.panel, () => {})
+  try {
+    assert.ok(Number(auth.root.style.zIndex) > Number(details.root.style.zIndex))
+    assert.equal(document.activeElement, auth.first)
+  } finally {
+    closeAuth()
+    closeDetails()
+  }
 })
 
 test('nested modals receive Escape exclusively and restore parent focus', () => {

@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, TypeVar
 
-from sqlalchemy import event
+from sqlalchemy import Select, event
 from sqlalchemy.engine import Result
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import declarative_base
 
+T = TypeVar("T")
 Base = declarative_base()
 
 
@@ -58,6 +59,10 @@ class DatabaseManager:
 
             @event.listens_for(self.engine.sync_engine, "connect")
             def configure_sqlite(dbapi_connection, _connection_record) -> None:
+                # SQLite lower() only handles ASCII without the ICU extension.
+                dbapi_connection.create_function(
+                    "casefold", 1, lambda value: value.casefold() if value else value
+                )
                 # Apply the lock timeout to every connection, including pool replacements.
                 cursor = dbapi_connection.cursor()
                 try:
@@ -122,6 +127,18 @@ class DatabaseManager:
         async with self.get_session() as session:
             result = await session.execute(statement, params or {})
             return result
+
+    async def fetch_scalar(self, statement: Select[tuple[T]]) -> T | None:
+        """Return the single selected value or entity, or None for no rows."""
+        async with self.get_session() as session:
+            result = await session.execute(statement)
+            return result.scalar_one_or_none()
+
+    async def fetch_scalars(self, statement: Select[tuple[T]]) -> list[T]:
+        """Return all selected values or entities in query order."""
+        async with self.get_session() as session:
+            result = await session.scalars(statement)
+            return list(result.all())
 
     async def fetch_one(
         self,

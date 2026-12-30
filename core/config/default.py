@@ -1,4 +1,4 @@
-VERSION = "v3.4.0"
+VERSION = "v3.5.6"
 
 DEFAULT_CONFIG = {
     "bot_config": {
@@ -40,6 +40,7 @@ DEFAULT_CONFIG = {
             "quality": 95,
             "min_file_size_mb": 1,
         },
+        "image_generation": {"mode": "tool"},
         "capabilities": {
             "image_recognition": {
                 "enabled": True,
@@ -72,7 +73,7 @@ DEFAULT_CONFIG = {
         "default_decision": None,
     },
     "adapters": {},  # ID: Adapter config dict
-    "network": {"pypi_mirror": None, "http_proxy": None},
+    "network": {"pypi_mirror": None, "github_mirror": "auto", "http_proxy": None},
     "telemetry": {"enabled": True, "client_uuid": None, "secret_key": None},
     "database": {"url": None, "echo": False},
     "logging": {

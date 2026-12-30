@@ -13,7 +13,7 @@ from .message_utils import (
     KiraMessageEvent,
     MessageChain,
 )
-from .session import Session, User
+from .session import Session
 
 if TYPE_CHECKING:
     from core.agent.subagent_manager import SubAgentManager
@@ -78,18 +78,17 @@ class SubAgentRoute:
             session,
             content,
             caller_id=caller_id,
+            source="agent" if isinstance(message, SubAgentEvent) else "user",
         )
 
     async def send_message_chain(
         self,
         session: Session,
         chain: MessageChain,
-        *,
-        memory_message: OpenAIMessage | None = None,
-        bot: User | None = None,
     ) -> KiraIMSentResult:
         await self.manager.followup(
             session,
             await self._message(chain),
+            source="user",
         )
         return KiraIMSentResult(message_id=f"input_{uuid4().hex}")

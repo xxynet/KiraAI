@@ -80,6 +80,18 @@ def resolve_model_entry(provider_config: dict, model_id: str, model_type=None):
     return matches[0] if len(matches) == 1 else None
 
 
+def normalize_default_models(providers: dict, models: dict) -> bool:
+    """Normalize default references in place and report whether any changed."""
+    changed = False
+    for key, kind in DEFAULT_MODEL_TYPES.items():
+        if key in models:
+            normalized = resolve_model_reference(providers, models[key], kind)
+            if normalized != models[key]:
+                models[key] = normalized
+                changed = True
+    return changed
+
+
 def resolve_model_reference(providers: dict, reference, model_type=None):
     """Normalize only existing references; preserve missing and ambiguous values."""
     if not isinstance(reference, str) or ":" not in reference:

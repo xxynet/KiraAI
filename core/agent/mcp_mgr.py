@@ -6,13 +6,12 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from fastmcp import Client
-
 from core.chat.message_elements import File, Image, Record
 from core.logging_manager import get_logger
 from core.utils.path_utils import get_config_path
 
 from .func_tool_manager import FuncToolManager
+from .mcp_client import MCPClient
 from .tool import ToolResult
 
 logger = get_logger("mcp_mgr", "orange")
@@ -102,8 +101,8 @@ class MCPManager:
         self.tool_manager = tool_manager
         self.mcp_config: dict = self.load_config()
         self.servers: list[MCPServer] = []
-        # persistent fastmcp clients, one per server id
-        self._clients: dict[str, Client] = {}
+        # Persistent SDK clients, one per server id.
+        self._clients: dict[str, MCPClient] = {}
         self._client_locks: dict[str, asyncio.Lock] = {}
         self._shutting_down = False
 
@@ -218,13 +217,11 @@ class MCPManager:
         return any(s.id == server_id and s.enabled for s in self.servers)
 
     @staticmethod
-    async def _is_client_alive(client: Client) -> bool:
+    async def _is_client_alive(client: MCPClient) -> bool:
         """Probe whether the transport is actually usable.
 
-        fastmcp's Client.is_connected() only reports whether a session object
-        exists; it keeps returning True after the underlying stdio subprocess
-        dies or the socket drops. A ping is the only reliable liveness signal,
-        so it is sent only after a call already failed.
+        A session can outlive a dead subprocess or socket. Send a ping only
+        after a call has failed to distinguish tool errors from transport loss.
         """
         if not client.is_connected():
             return False
@@ -235,7 +232,7 @@ class MCPManager:
 
     async def _get_connected_client(
         self, server: MCPServer, require_active: bool = False
-    ) -> Client:
+    ) -> MCPClient:
         """Return the persistent client for a server, (re)connecting if needed.
 
         The session is held open until close_connection() is called, so tool
@@ -257,7 +254,7 @@ class MCPManager:
                     logger.debug(
                         f"Error closing stale MCP client for {server.name}: {e}"
                     )
-            client = Client(server.to_dict())
+            client = MCPClient(server)
             try:
                 await asyncio.wait_for(client.__aenter__(), timeout=MCP_CONNECT_TIMEOUT)
             except BaseException:

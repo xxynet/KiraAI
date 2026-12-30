@@ -1,6 +1,12 @@
 from dataclasses import dataclass, field
 
 
+@dataclass(frozen=True)
+class AdapterError:
+    message: str
+    traceback: str
+
+
 @dataclass
 class AdapterInfo:
     """Dataclass of adapter info"""
@@ -22,3 +28,5 @@ class AdapterInfo:
 
     """Adapter config dict"""
     config: dict = field(default_factory=dict)
+
+    error: AdapterError | None = None

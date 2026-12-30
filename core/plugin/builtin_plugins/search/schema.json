@@ -30,26 +30,28 @@
         }
       },
       "tavily_key": {
-        "type": "sensitive",
-        "name": "Tavily Key",
-        "default": null,
-        "hint": "Your Tavily key, create one in https://app.tavily.com/home",
+        "type": "list",
+        "sensitive": true,
+        "name": "Tavily API Keys",
+        "default": [],
+        "hint": "Press Enter after each key. The first available key is used. Failures retry the next key. Create keys at https://app.tavily.com/home. Leave empty to disable Tavily.",
         "locales": {
           "zh": {
             "name": "Tavily 密钥",
-            "hint": "你的 Tavily 密钥，在 https://app.tavily.com/home 创建"
+            "hint": "每输入一个密钥按回车确认。优先使用首个可用密钥，失败时依次重试。可在 https://app.tavily.com/home 创建。留空则停用 Tavily。"
           }
         }
       },
       "anysearch_key": {
-        "type": "sensitive",
-        "name": "AnySearch Key",
-        "default": "",
-        "hint": "AnySearch API Key (starts with as_sk_). Leave blank to use anonymous access (1,000 free requests per day, lower rate limit)",
+        "type": "list",
+        "sensitive": true,
+        "name": "AnySearch API Keys",
+        "default": [],
+        "hint": "Press Enter after each key. The first available key is used. Failures retry the next key. Use keys starting with as_sk_ or leave empty for anonymous access (1,000 requests per day, lower rate limit).",
         "locales": {
           "zh": {
             "name": "AnySearch 密钥",
-            "hint": "AnySearch API Key（as_sk_ 开头）。留空则匿名访问（每日 1000 次，限流较低）"
+            "hint": "每输入一个密钥按回车确认。优先使用首个可用密钥，失败时依次重试。密钥以 as_sk_ 开头。留空则匿名访问（每日 1000 次，限流较低）。"
           }
         }
       },
@@ -72,6 +74,19 @@
     "name": "Common Settings",
     "collapsed": false,
     "fields": {
+      "key_cooldown_minutes": {
+        "type": "integer",
+        "name": "API Key Cooldown (minutes)",
+        "default": 5,
+        "minimum": 1,
+        "hint": "How long Tavily and AnySearch skip an invalid, exhausted or rate-limited key before retrying it in priority order. Enter a positive whole number (default 5).",
+        "locales": {
+          "zh": {
+            "name": "密钥冷却时间（分钟）",
+            "hint": "Tavily 和 AnySearch 会暂时跳过失效、额度耗尽或被限流的密钥，冷却结束后按原顺序优先使用。请输入正整数，默认 5 分钟。"
+          }
+        }
+      },
       "max_results": {
         "type": "integer",
         "name": "Max Results",

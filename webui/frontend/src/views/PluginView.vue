@@ -8,7 +8,7 @@
     <div v-if="!taskQueueDismissed && (pluginTasks.length || taskQueueLoadError)" class="relative mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
       <button
         type="button"
-        class="absolute right-3 top-3 rounded p-1 text-theme-faint text-theme-faint-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50"
+        class="absolute right-3 top-3 rounded p-1 text-theme-faint text-theme-faint-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)] disabled:opacity-50"
         :aria-label="$t('plugin.task_queue_close')"
         :title="$t('plugin.task_queue_close')"
         :disabled="clearingPluginTasks"
@@ -20,8 +20,8 @@
       <div class="flex flex-wrap items-center gap-3 pr-8 text-sm">
         <span class="font-medium text-theme-strong">{{ $t('plugin.task_queue_title') }}</span>
         <span class="text-theme-supporting" role="status">{{ $t('plugin.task_queue_summary', taskQueueSummary) }}</span>
-        <button type="button" class="text-status-info hover:underline disabled:opacity-50" :disabled="refreshingPluginTasks" @click="refreshPluginTasks">{{ $t('common.refresh') }}</button>
-        <button v-if="retryablePluginTasks.length" type="button" class="text-status-info hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryFailedTasks">{{ $t('plugin.update_retry_failed') }}</button>
+        <button type="button" class="text-action hover:underline disabled:opacity-50" :disabled="refreshingPluginTasks" @click="refreshPluginTasks">{{ $t('common.refresh') }}</button>
+        <button v-if="retryablePluginTasks.length" type="button" class="text-action hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryFailedTasks">{{ $t('plugin.update_retry_failed') }}</button>
       </div>
       <p v-if="taskQueueLoadError" class="mt-2 text-sm text-status-danger">{{ $t('plugin.task_queue_status_failed') }}</p>
       <p v-if="pluginOperationsBusy" class="mt-2 text-xs text-theme-subtle">{{ $t('plugin.task_queue_busy') }}</p>
@@ -33,9 +33,9 @@
               <IconSpinner v-if="task.status === 'running'" class="h-4 w-4 shrink-0 animate-spin text-status-info" />
               <span class="min-w-0 flex-1 break-words text-theme-strong">{{ $t('plugin.task_operation_' + task.operation) }} · {{ pluginTaskName(task) }}</span>
               <span class="shrink-0 text-theme-subtle">{{ taskStageLabel(task.stage) }}</span>
-              <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-status-info hover:underline" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
+              <button v-if="storeTaskItem(task)" type="button" class="shrink-0 text-action hover:underline" @click="viewStoreInstallTask(task)">{{ $t('pluginStore.install_view_progress') }}</button>
               <button v-if="task.status === 'queued' || (task.status === 'running' && task.operation === 'install' && task.stage !== 'loading')" type="button" class="shrink-0 text-status-danger hover:underline" @click="cancelQueuedTask(task)">{{ $t('plugin.cancel') }}</button>
-              <button v-if="retryablePluginTasks.some(item => item.task_id === task.task_id)" type="button" class="shrink-0 text-status-info hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryPluginTasks([task])">{{ $t('plugin.update_retry') }}</button>
+              <button v-if="retryablePluginTasks.some(item => item.task_id === task.task_id)" type="button" class="shrink-0 text-action hover:underline disabled:opacity-50" :disabled="enqueueingUpdates" @click="retryPluginTasks([task])">{{ $t('plugin.update_retry') }}</button>
             </div>
             <p v-if="task.error" class="mt-1 break-words text-status-danger">{{ task.error }}</p>
             <p v-if="task.status === 'failed' && task.source === 'upload'" class="mt-1 text-theme-subtle">{{ $t('plugin.task_upload_retry') }}</p>
@@ -207,14 +207,17 @@
           <span class="mr-1">+</span>
           <span>{{ $t('plugin.mcp_add') }}</span>
         </button>
+        <UiSearchInput
+          v-model="mcpQuery"
+          compact
+          class="w-full sm:ml-auto sm:w-56"
+          :placeholder="$t('plugin.mcp_search')"
+        />
       </div>
 
-      <div v-if="mcpServersError" class="flex justify-center items-center py-12">
-        <div class="text-center">
-          <IconInfoCircle class="w-16 h-16 text-red-400 mx-auto mb-4" />
-          <p class="text-red-500">{{ mcpServersError }}</p>
-        </div>
-      </div>
+      <PluginDetailState v-if="mcpServersError" :icon="IconWarning" role="alert" class="py-12">
+        <p class="text-status-danger">{{ mcpServersError }}</p>
+      </PluginDetailState>
 
       <div v-else-if="mcpServers.length === 0" class="flex justify-center items-center py-12">
         <div class="text-center">
@@ -223,9 +226,13 @@
         </div>
       </div>
 
+      <PluginDetailState v-else-if="!filteredMcpServers.length" :icon="IconSearch" role="status" class="py-12">
+        {{ $t('plugin.mcp_no_matches') }}
+      </PluginDetailState>
+
       <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div
-          v-for="server in mcpServers"
+          v-for="server in filteredMcpServers"
           :key="server.id"
           class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer transition-shadow"
           @click="openMcpTools(server)"
@@ -292,6 +299,12 @@
           <IconRefresh class="w-4 h-4 mr-1" />
           <span>{{ $t('common.refresh') }}</span>
         </button>
+        <UiSearchInput
+          v-model="skillsQuery"
+          compact
+          class="w-full sm:ml-auto sm:w-56"
+          :placeholder="$t('plugin.skills_search')"
+        />
       </div>
 
       <div v-if="skillsError" class="flex justify-center items-center py-12">
@@ -308,9 +321,13 @@
         </div>
       </div>
 
+      <PluginDetailState v-else-if="!filteredSkills.length" :icon="IconSearch" role="status" class="py-12">
+        {{ $t('plugin.skills_no_matches') }}
+      </PluginDetailState>
+
       <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div
-          v-for="skill in skills"
+          v-for="skill in filteredSkills"
           :key="skill.id"
           class="glass-card rounded-lg shadow p-4 flex flex-col cursor-pointer focus:outline-none"
           role="button"
@@ -321,8 +338,9 @@
           @keydown.space.self.prevent="openSkillDetails(skill)"
         >
           <div class="flex items-start justify-between mb-3">
-            <div>
-              <div class="text-base font-semibold text-theme-high">{{ skill.name || skill.id }}</div>
+            <div class="min-w-0 flex flex-col">
+              <div class="text-base font-semibold text-theme-high break-words">{{ skill.name || skill.id }}</div>
+              <CardTag v-if="skill.plugin_id" class="self-start mt-1" :label="$t('plugin.from_plugin', { plugin: skill.plugin_id })" />
             </div>
             <ToggleSwitch
               class="ml-2"
@@ -348,6 +366,7 @@
                 <IconDownload class="w-3.5 h-3.5 inline-block mr-1" />{{ $t('plugin.skills_export') }}
               </button>
               <button
+                v-if="!skill.plugin_id"
                 type="button"
                 class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
                 :title="$t('plugin.skills_delete')"
@@ -366,85 +385,93 @@
 
     <!-- Scope Tab Content -->
     <div v-show="activeTab === 'scope'">
-      <!-- Warning hint -->
-      <AlertHint type="warning">{{ $t('plugin.scope_warning') }}</AlertHint>
-
       <!-- Loading -->
       <div v-if="scopeLoading" class="flex justify-center items-center py-12">
-        <IconSpinner class="w-8 h-8 text-blue-500 animate-spin" />
+        <IconSpinner class="w-8 h-8 text-[var(--accent-500)] animate-spin" />
       </div>
 
       <!-- Error -->
-      <div v-else-if="scopeError" class="flex justify-center items-center py-12">
-        <div class="text-center">
-          <IconInfoCircle class="w-16 h-16 text-red-400 mx-auto mb-4" />
-          <p class="text-red-500">{{ scopeError }}</p>
-        </div>
-      </div>
+      <PluginDetailState v-else-if="scopeError" :icon="IconWarning" role="alert" class="py-12">
+        <p class="text-status-danger">{{ scopeError }}</p>
+      </PluginDetailState>
 
-      <template v-else>
-        <template v-for="(resources, type) in scopeResources" :key="type">
-          <div v-if="resources.length > 0" class="mb-6">
-            <h4 class="text-sm font-semibold text-theme-body mb-3">{{ $t(scopeSectionLabels[type]) }}</h4>
-            <div v-for="resource in resources" :key="resource.id" class="glass-card rounded-lg shadow p-4 mb-3">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-sm font-medium text-theme-strong">{{ resource.name }}</span>
-                <div class="flex items-center space-x-0.5 flex-shrink-0">
-                  <button
-                    type="button"
-                    class="px-2.5 py-1 text-xs rounded-l-md border transition-colors"
-                    :class="resource.mode === 'global' ? 'bg-status-success-soft text-green-700 dark:text-green-300 border-green-300 dark:border-green-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
-                    @click="onScopeModeChange(resource, 'global')"
-                  >{{ $t('plugin.scope_global') }}</button>
-                  <button
-                    type="button"
-                    class="px-2.5 py-1 text-xs border-t border-b transition-colors"
-                    :class="resource.mode === 'allow' ? 'bg-status-info-soft text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
-                    @click="onScopeModeChange(resource, 'allow')"
-                  >{{ $t('plugin.scope_mode_allow') }}</button>
-                  <button
-                    type="button"
-                    class="px-2.5 py-1 text-xs rounded-r-md border transition-colors"
-                    :class="resource.mode === 'deny' ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 border-red-300 dark:border-red-700' : 'bg-white dark:bg-gray-800 text-theme-subtle border-control hover:bg-gray-50 dark:hover:bg-gray-700'"
-                    @click="onScopeModeChange(resource, 'deny')"
-                  >{{ $t('plugin.scope_mode_deny') }}</button>
-                </div>
-              </div>
-              <div v-if="resource.mode !== 'global'" class="mt-2 pt-2 border-t border-divider-soft">
-                <p class="text-xs text-theme-faint mb-1.5">
-                  {{ resource.mode === 'allow' ? $t('plugin.scope_mode_allow_hint') : $t('plugin.scope_mode_deny_hint') }}
-                </p>
-                <div v-if="scopeSessions.length" class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
-                  <div v-for="s in scopeSessions" :key="s.id" class="flex items-center justify-between py-0.5">
-                    <span class="text-xs text-theme-supporting truncate mr-2">{{ s.title ? `${s.title} | ${s.id}` : s.id }}</span>
-                    <ToggleSwitch
-                      class="ml-2"
-                      :model-value="resource.sessions.has(s.id)"
-                      :width="28"
-                      :height="16"
-                      :aria-label="s.title ? `${s.title} | ${s.id}` : s.id"
-                      @update:model-value="onScopeSessionToggle(resource, s.id)"
-                    />
-                  </div>
-                </div>
-                <p v-else class="text-xs text-theme-supporting">{{ $t('plugin.scope_no_sessions') }}</p>
+      <div v-else-if="hasScopeResources" class="space-y-4">
+        <div class="sticky top-0 z-10 flex items-center gap-3 rounded-xl border border-divider bg-[var(--color-surface)] p-3">
+          <UiSearchInput v-model="scopeQuery" class="flex-1 text-sm sm:max-w-sm" :placeholder="$t('plugin.scope_search')" />
+          <UiButton class="ml-auto inline-flex shrink-0 items-center gap-2 text-sm font-medium" :disabled="savingScope" @click="saveScope">
+            <IconSpinner v-if="savingScope" class="h-4 w-4 animate-spin" aria-hidden="true" />
+            {{ $t('plugin.scope_save_all') }}
+          </UiButton>
+        </div>
+        <p class="flex items-start gap-2 text-sm text-theme-subtle">
+          <IconInfo class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {{ $t('plugin.scope_help') }}
+        </p>
+        <p v-if="!visibleScopeGroups.length" role="status" class="py-10 text-center text-sm text-theme-subtle">
+          {{ $t('plugin.scope_no_matches') }}
+        </p>
+        <section v-for="group in visibleScopeGroups" :key="group.type" class="glass-card rounded-xl">
+          <h4 class="flex items-center gap-2 rounded-t-xl border-b border-divider bg-action-subtle px-4 py-3 text-sm font-semibold text-theme-strong">
+            <component :is="group.icon" class="h-4 w-4 text-action" aria-hidden="true" />
+            {{ $t(group.label) }}
+            <span class="rounded-full border border-control px-2 py-0.5 text-xs font-medium tabular-nums text-theme-supporting">
+              {{ group.resources.length }}
+            </span>
+          </h4>
+          <div v-for="resource in group.resources" :key="resource.id" class="border-b border-divider-soft px-4 py-3 last:border-0">
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <span class="min-w-0 break-all text-sm font-medium text-theme-strong">{{ resource.name }}</span>
+              <div
+                role="group"
+                :aria-label="resource.name"
+                class="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-control bg-gray-50 p-0.5 dark:bg-gray-900"
+              >
+                <button
+                  v-for="option in scopeModes"
+                  :key="option.mode"
+                  type="button"
+                  :aria-pressed="resource.mode === option.mode"
+                  :disabled="savingScope"
+                  class="inline-flex items-center justify-center gap-1 rounded-md border px-1.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3"
+                  :class="resource.mode === option.mode ? option.selected : 'border-transparent text-theme-subtle hover:bg-gray-200 dark:hover:bg-gray-700'"
+                  @click="onScopeModeChange(resource, option.mode)"
+                >
+                  <IconCheck v-if="resource.mode === option.mode" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {{ $t(option.label) }}
+                </button>
               </div>
             </div>
+            <div v-if="resource.mode !== 'global'" class="mt-3 rounded-lg border border-divider-soft bg-gray-50 p-3 dark:bg-gray-900/50">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p class="text-theme-supporting">
+                  {{ $t(resource.mode === 'allow' ? 'plugin.scope_mode_allow_hint' : 'plugin.scope_mode_deny_hint') }}
+                </p>
+                <span class="font-medium" :class="resource.mode === 'allow' ? 'text-blue-700 dark:text-blue-300' : 'text-red-700 dark:text-red-300'">
+                  {{ $t('plugin.scope_selected', { count: resource.sessions.size }) }}
+                </span>
+              </div>
+              <div v-if="scopeSessions.length" class="mt-2 grid max-h-60 grid-cols-1 gap-x-5 overflow-y-auto sm:grid-cols-2">
+                <div v-for="session in scopeSessions" :key="session.id" class="flex items-center justify-between gap-3 px-1 py-2">
+                  <div class="min-w-0">
+                    <p class="break-all text-sm text-theme-body">{{ session.title || session.id }}</p>
+                    <p v-if="session.title" class="break-all text-xs text-theme-subtle">{{ session.id }}</p>
+                  </div>
+                  <ToggleSwitch
+                    :model-value="resource.sessions.has(session.id)"
+                    :color="resource.mode === 'allow' ? 'blue' : 'red'"
+                    :disabled="savingScope"
+                    size="sm"
+                    :aria-label="session.title ? `${session.title} | ${session.id}` : session.id"
+                    @update:model-value="onScopeSessionToggle(resource, session.id)"
+                  />
+                </div>
+              </div>
+              <p v-else class="mt-2 text-xs text-theme-subtle">{{ $t('plugin.scope_no_sessions') }}</p>
+            </div>
           </div>
-        </template>
-
-        <!-- Save button -->
-        <div class="flex justify-end">
-          <button
-            type="button"
-            class="px-5 py-2 bg-[var(--color-button-primary-bg)] hover:bg-[var(--color-button-primary-hover-bg)] dark:bg-[var(--color-button-primary-bright-bg)] dark:hover:bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] rounded-lg text-sm font-medium transition-colors"
-            :disabled="savingScope"
-            @click="saveScope"
-          >
-            {{ $t('plugin.save') }}
-          </button>
-        </div>
-      </template>
+        </section>
+      </div>
+      <PluginDetailState v-else :icon="IconBox" class="py-12">{{ $t('plugin.scope_empty') }}</PluginDetailState>
     </div>
 
     <!-- Plugin Store Tab Content -->
@@ -469,10 +496,8 @@
           <IconRefresh class="w-4 h-4 mr-1" :class="{ 'animate-spin': storeLoading }" />
           <span>{{ $t('common.refresh') }}</span>
         </button>
-        <span v-if="currentStoreSource" class="w-full text-sm text-theme-subtle sm:w-auto sm:ml-1">
-          {{ $t('pluginStore.current_source') }}: <span class="font-medium text-theme-body">{{ currentStoreSource.name }}</span>
-        </span>
-        <div v-if="currentStoreSource && !storeLoading && storePlugins.length > 0" class="flex w-full flex-col gap-3 sm:ml-auto sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+        <GitHubAccountButton />
+        <div v-if="currentStoreSource && !storeLoading && storePlugins.length > 0" class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
           <label class="flex w-full items-center justify-between gap-2 text-sm text-theme-supporting sm:w-auto sm:justify-start">
             <span>{{ $t('pluginStore.category') }}</span>
             <div class="w-32 shrink-0 plugin-store-select">
@@ -530,7 +555,7 @@
 
       <!-- Loading -->
       <div v-else-if="storeLoading" class="flex justify-center items-center py-12">
-        <IconSpinner class="animate-spin h-8 w-8 text-status-info" />
+        <IconSpinner class="animate-spin h-8 w-8 text-action" />
       </div>
 
       <!-- No Plugins Available -->
@@ -575,6 +600,7 @@
           @install="handleStoreInstall(item)"
           @update="handleStoreUpdate(item)"
           @details="openPluginDetails(item)"
+          @comments="openPluginDetails(item, 'comments')"
         />
       </div>
 
@@ -591,7 +617,7 @@
           <button
             v-if="typeof page === 'number'"
             type="button"
-            class="min-w-8 px-2 py-1.5 text-sm font-medium rounded-md border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+            class="min-w-8 px-2 py-1.5 text-sm font-medium rounded-md border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
             :class="page === storePage
               ? 'border-[var(--color-button-primary-bg)] bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] dark:border-[var(--color-button-primary-bright-bg)] dark:bg-[var(--color-button-primary-bright-bg)]'
               : 'border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800'"
@@ -614,110 +640,106 @@
       </nav>
 
       <!-- Plugin Sources Management Modal -->
-      <Modal v-model="sourceManageVisible" content-class="max-w-lg">
-        <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-          <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-            <h3 class="text-lg font-semibold text-theme-strong">{{ $t('pluginStore.source_manage') }}</h3>
-            <button type="button" class="text-theme-faint text-theme-faint-hover" @click="sourceManageVisible = false">
-              <IconClose class="w-6 h-6" />
-            </button>
-          </div>
-          <div class="px-6 py-5 flex-1 overflow-y-auto space-y-4">
-            <p class="text-sm text-theme-subtle">{{ $t('pluginStore.source_manage_desc') }}</p>
-
-            <!-- Existing Sources List -->
-            <div v-if="pluginSources.length > 0" class="space-y-2">
-              <div
-                v-for="src in pluginSources"
-                :key="src.id"
-                class="flex items-center justify-between p-3 rounded-lg border transition-colors"
-                :class="currentStoreSource && currentStoreSource.id === src.id
-                  ? 'border-blue-300 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20'
-                  : 'border-divider bg-gray-50 dark:bg-gray-800'"
+      <Modal v-model="sourceManageVisible" content-class="max-w-lg" :title="$t('pluginStore.source_manage')">
+        <div class="space-y-4 overflow-y-auto px-4 py-5 text-sm sm:px-6">
+          <ul v-if="pluginSources.length" class="space-y-2">
+            <li
+              v-for="(src, index) in pluginSources"
+              :key="src.id"
+              class="flex items-start gap-3 rounded-xl border p-3"
+              :class="isCurrentSource(src) ? 'border-[var(--accent-300)] bg-action-subtle dark:border-[var(--accent-700)]' : 'border-divider'"
+            >
+              <span
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                :class="isCurrentSource(src) ? 'bg-action-soft text-action' : 'bg-gray-100 text-theme-subtle dark:bg-gray-800'"
               >
-                <div class="flex-1 min-w-0 mr-3">
-                  <div class="text-sm font-medium text-theme-high">{{ src.name }}</div>
-                  <div class="text-xs text-theme-subtle truncate">{{ src.url }}</div>
-                </div>
-                <div class="flex items-center space-x-2">
-                  <button
-                    v-if="!currentStoreSource || currentStoreSource.id !== src.id"
-                    type="button"
-                    class="px-2.5 py-1 text-xs font-medium rounded-md border border-blue-300 text-status-info hover:bg-blue-50 dark:border-blue-600 dark:hover:bg-blue-900/30 transition-colors"
-                    @click="switchToSource(src)"
-                  >
-                    {{ $t('pluginStore.switch_source') }}
-                  </button>
-                  <span
-                    v-else
-                    class="px-2.5 py-1 text-xs font-medium rounded-md bg-status-info-soft text-blue-700 dark:text-blue-300"
-                  >
+                <IconServer class="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span class="break-all font-semibold text-theme-strong">{{ src.name }}</span>
+                  <span v-if="isCurrentSource(src)" class="inline-flex items-center gap-1 rounded-full border border-green-300 bg-status-success-soft px-2 py-0.5 text-xs font-medium text-green-800 dark:border-green-700 dark:text-green-300">
+                    <IconCheck class="h-3 w-3" aria-hidden="true" />
                     {{ $t('pluginStore.current_source') }}
                   </span>
                   <button
+                    v-else
                     type="button"
-                    class="px-2.5 py-1 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
-                    @click="removeSource(pluginSources.indexOf(src))"
+                    class="rounded-md bg-action-soft px-2 py-1 text-xs font-medium text-action hover:underline focus-visible:outline-offset-2"
+                    :aria-label="$t('pluginStore.switch_source', { name: src.name })"
+                    @click="switchToSource(src)"
                   >
-                    {{ $t('pluginStore.remove_source') }}
+                    {{ $t('pluginStore.switch_action') }}
                   </button>
                 </div>
+                <p class="mt-1 break-all text-xs leading-5 text-theme-subtle">{{ src.url }}</p>
               </div>
-            </div>
-            <div v-else class="text-center py-4 text-sm text-theme-faint">
-              {{ $t('pluginStore.no_sources') }}
-            </div>
+              <button
+                type="button"
+                class="flex h-8 w-8 shrink-0 self-center items-center justify-center rounded-lg text-theme-subtle transition-colors hover:bg-red-50 hover:text-status-danger focus-visible:outline-offset-2 dark:hover:bg-red-900/30"
+                :title="$t('pluginStore.remove_source', { name: src.name })"
+                :aria-label="$t('pluginStore.remove_source', { name: src.name })"
+                @click="removeSource(index)"
+              >
+                <IconTrash class="h-4 w-4" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          <p v-else class="text-center text-theme-subtle">{{ $t('pluginStore.no_sources') }}</p>
 
-            <!-- Add New Source Form -->
-            <div class="border-t border-divider pt-4">
-              <div class="mb-3">
-                <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_name') }}</label>
-                <UiInput
-                  v-model="newSourceName"
-                  type="text"
-                  :placeholder="$t('pluginStore.source_name_placeholder')"
-                  class="w-full rounded-lg px-3 py-2 transition-colors"
-                />
-              </div>
-              <div class="mb-3">
-                <label class="block text-sm font-medium text-theme-body mb-1">{{ $t('pluginStore.source_url') }}</label>
-                <UiInput
-                  v-model="newSourceUrl"
-                  type="text"
-                  :placeholder="$t('pluginStore.source_url_placeholder')"
-                  class="w-full rounded-lg px-3 py-2 transition-colors"
-                />
-              </div>
+          <button
+            v-if="!showSourceForm"
+            ref="addSourceButton"
+            type="button"
+            class="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-control py-3 font-medium text-action transition-colors hover:bg-action-subtle focus-visible:outline-offset-2"
+            @click="toggleSourceForm(true)"
+          >
+            <IconPlus class="h-4 w-4" aria-hidden="true" />
+            {{ $t('pluginStore.add_source') }}
+          </button>
+          <form v-else class="space-y-3 border-t border-divider pt-4" @submit.prevent="addNewSource">
+            <h4 class="font-semibold text-theme-strong">{{ $t('pluginStore.add_source') }}</h4>
+            <label class="block space-y-1 text-theme-body">
+              <span>{{ $t('pluginStore.source_name') }}</span>
+              <UiInput
+                ref="sourceNameInput"
+                v-model="newSourceName"
+                :disabled="addingSource"
+                :placeholder="$t('pluginStore.source_name_placeholder')"
+                class="w-full rounded-lg px-3 py-2 transition-colors"
+              />
+            </label>
+            <label class="block space-y-1 text-theme-body">
+              <span>{{ $t('pluginStore.source_url') }}</span>
+              <UiInput
+                v-model="newSourceUrl"
+                inputmode="url"
+                :spellcheck="false"
+                :disabled="addingSource"
+                :placeholder="$t('pluginStore.source_url_placeholder')"
+                class="w-full rounded-lg px-3 py-2 transition-colors"
+              />
+            </label>
+            <div class="flex justify-end gap-3 pt-1">
+              <UiButton variant="secondary" :disabled="addingSource" @click="toggleSourceForm(false)">
+                {{ $t('pluginStore.cancel') }}
+              </UiButton>
+              <UiButton type="submit" :disabled="addingSource || !newSourceName.trim() || !newSourceUrl.trim()">
+                {{ $t('pluginStore.add_source') }}
+              </UiButton>
             </div>
-          </div>
-          <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
-            <button
-              type="button"
-              class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-              @click="sourceManageVisible = false"
-            >
-              {{ $t('pluginStore.cancel') }}
-            </button>
-            <button
-              type="button"
-              class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              :disabled="!newSourceName.trim() || !newSourceUrl.trim()"
-              @click="addNewSource"
-            >
-              {{ $t('pluginStore.add_source') }}
-            </button>
-          </div>
+          </form>
         </div>
       </Modal>
     </div>
 
-    <Modal v-model="storeInstallVisible" content-class="max-w-lg">
-      <div v-if="storeInstallTarget" class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('pluginStore.install_details_title') }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="storeInstallVisible = false"><IconClose class="w-6 h-6" /></button>
-        </div>
-        <div class="px-6 py-5 space-y-4 overflow-y-auto">
+    <Modal
+      v-model="storeInstallVisible"
+      content-class="max-w-lg"
+      :title="$t('pluginStore.install_details_title')"
+      footer-class="flex justify-end gap-3 border-t border-divider px-6 py-4"
+    >
+      <div v-if="storeInstallTarget" class="px-6 py-5 space-y-4 overflow-y-auto">
           <div class="flex min-w-0 items-start gap-3">
             <div v-if="storeInstallIcon" class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px]">
               <img :src="storeInstallIcon" :alt="''" class="h-full w-full object-contain" />
@@ -729,40 +751,33 @@
           </div>
           <p v-if="storeInstallTarget.description" class="whitespace-pre-wrap text-sm leading-6 text-theme-supporting">{{ localize(storeInstallTarget, 'description', storeInstallTarget.description) }}</p>
           <div v-if="storeInstallTarget.tags?.length" class="flex flex-wrap gap-1.5">
-            <span v-for="tag in storeInstallTarget.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
+            <span v-for="tag in storeInstallTarget.tags" :key="tag" class="inline-block rounded-full bg-action-soft px-2 py-0.5 text-xs font-medium text-action">{{ tag }}</span>
           </div>
           <dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><dt class="text-theme-subtle">{{ $t('plugin.plugin_id') }}</dt><dd class="mt-1 font-mono break-all text-theme-high">{{ storeInstallTarget.id }}</dd></div>
-            <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-status-info hover:text-blue-700 dark:hover:text-status-info hover:underline">{{ storeInstallRepo }}</a></dd></div>
+            <div v-if="storeInstallRepo" class="sm:col-span-2"><dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt><dd class="mt-1 break-all"><a :href="storeInstallRepo" target="_blank" rel="noopener noreferrer" class="text-action hover:text-[var(--accent-700)] dark:hover:text-action hover:underline">{{ storeInstallRepo }}</a></dd></div>
           </dl>
           <div v-if="storeInstallTask" class="rounded-md border border-divider p-3 text-sm">
             <div class="flex items-center gap-2 text-theme-body"><IconSpinner v-if="storeInstallTask.status === 'running'" class="h-4 w-4 animate-spin text-status-info" /><span>{{ storeInstallStageLabel }}</span></div>
             <p v-if="storeInstallTask.error" class="mt-2 break-words text-status-danger">{{ storeInstallTask.error }}</p>
           </div>
-        </div>
-        <div class="flex justify-end gap-3 border-t border-divider px-6 py-4">
-          <template v-if="storeInstallPending">
-            <button type="button" class="px-4 py-2 border border-red-300 text-status-danger rounded-lg hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50" :disabled="storeInstallTask?.stage === 'loading'" @click="cancelStoreInstall">{{ $t('pluginStore.install_cancel') }}</button>
-            <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('pluginStore.install_silent') }}</button>
-          </template>
-          <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
-          <template v-else>
-            <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
-            <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall">{{ $t('pluginStore.install') }}</button>
-          </template>
-        </div>
       </div>
+      <template #footer>
+        <template v-if="storeInstallPending">
+          <button type="button" class="px-4 py-2 border border-red-300 text-status-danger rounded-lg hover:bg-red-50 dark:border-red-700 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50" :disabled="storeInstallTask?.stage === 'loading'" @click="cancelStoreInstall">{{ $t('pluginStore.install_cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('pluginStore.install_silent') }}</button>
+        </template>
+        <button v-else-if="storeInstallTask" type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.close') }}</button>
+        <template v-else>
+          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="storeInstallVisible = false">{{ $t('plugin.cancel') }}</button>
+          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors" :disabled="installing" @click="startStoreInstall(storeInstallTarget)">{{ $t('pluginStore.install') }}</button>
+        </template>
+      </template>
     </Modal>
 
     <!-- Install Plugin Dialog -->
-    <Modal v-model="installDialogVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.install_add') }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="installDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
-        </div>
+    <Modal v-model="installDialogVisible" content-class="max-w-md" :title="$t('plugin.install_add')">
+      <template #subheader>
         <div class="flex border-b border-divider px-6">
           <button
             type="button"
@@ -781,167 +796,144 @@
             {{ $t('plugin.upload_zip') }}
           </button>
         </div>
-        <div class="px-6 py-5 flex-1 overflow-y-auto">
-          <div v-show="installTab === 'github'">
-            <div class="mb-4">
-              <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.repo_url') }}</label>
-              <UiInput
-                v-model="installForm.repo_url"
-                type="text"
-                placeholder="https://github.com/owner/repo"
-                class="w-full rounded-lg px-3 py-2 transition-colors"
-              />
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-theme-body mb-2">
-                <span>{{ $t('plugin.install_gh_proxy_label') }}</span>
-                <span class="text-xs font-normal text-theme-faint ml-1">{{ $t('plugin.install_optional') }}</span>
-              </label>
-              <CustomSelect
-                v-model="proxyStrategy"
-                :options="proxyStrategyOptions"
-                :placeholder="$t('plugin.proxy_strategy_auto')"
-              />
-            </div>
-            <div v-if="proxyStrategy === 'specific'" class="mt-3">
-              <CustomSelect
-                v-model="selectedProxyUrl"
-                :options="proxySelectOptions"
-                :placeholder="$t('plugin.proxy_select_placeholder')"
-              />
-            </div>
-          </div>
-          <div v-show="installTab === 'upload'">
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.install_upload_label') }}</label>
-            <FileDropzone
-              ref="installDropzoneRef"
-              v-model="uploadFile"
-              accept=".zip"
-              :title-fallback="$t('plugin.upload_hint')"
-              :reselect-fallback="$t('plugin.upload_hint')"
+      </template>
+      <div class="px-6 py-5 flex-1 overflow-y-auto">
+        <div v-show="installTab === 'github'">
+          <div class="mb-4">
+            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.repo_url') }}</label>
+            <UiInput
+              v-model="installForm.repo_url"
+              type="text"
+              placeholder="https://github.com/owner/repo"
+              class="w-full rounded-lg px-3 py-2 transition-colors"
             />
           </div>
         </div>
-        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="installDialogVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="installing" @click="handleInstall">{{ $t('plugin.install') }}</button>
+        <div v-show="installTab === 'upload'">
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.install_upload_label') }}</label>
+          <FileDropzone
+            ref="installDropzoneRef"
+            v-model="uploadFile"
+            accept=".zip"
+            :title-fallback="$t('plugin.upload_hint')"
+            :reselect-fallback="$t('plugin.upload_hint')"
+          />
         </div>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="installDialogVisible = false">{{ $t('plugin.cancel') }}</UiButton>
+        <UiButton :disabled="installing" @click="handleInstall">{{ $t('plugin.install') }}</UiButton>
+      </template>
     </Modal>
 
     <!-- Update Plugin Dialog -->
-    <Modal v-model="updateDialogVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.update') }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="updateDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
-        </div>
-        <div class="px-6 py-5 flex-1 overflow-y-auto">
-          <p class="text-sm text-theme-supporting mb-4">
-            {{ selectedUpdateItems.length === 1 ? $t('plugin.update_confirm', { name: updateItemName(selectedUpdateItems[0]!) }) : $t('plugin.update_batch_confirm', { count: selectedUpdateItems.length }) }}
-          </p>
-          <ul class="mb-4 max-h-40 space-y-2 overflow-y-auto text-sm text-theme-body">
-            <li v-for="item in updateTargetItems" :key="item.plugin_id">
-              <label class="flex cursor-pointer items-start gap-2">
-                <input
-                  v-model="selectedUpdatePluginIds"
-                  type="checkbox"
-                  :value="item.plugin_id"
-                  :disabled="enqueueingUpdates"
-                  class="ui-checkbox mt-0.5"
-                />
-                <span class="min-w-0 break-words">{{ updateItemName(item) }}</span>
-              </label>
-            </li>
-          </ul>
-          <div class="mb-4">
-            <label class="block text-sm font-medium text-theme-body mb-2">
-              <span>{{ $t('plugin.install_gh_proxy_label') }}</span>
-              <span class="text-xs font-normal text-theme-faint ml-1">{{ $t('plugin.install_optional') }}</span>
+    <Modal v-model="updateDialogVisible" content-class="max-w-md" :title="$t('plugin.update')" footer-class="flex justify-end px-6 py-4 border-t border-divider">
+      <div class="px-6 py-5 flex-1 overflow-y-auto">
+        <p class="text-sm text-theme-supporting mb-4">
+          {{ selectedUpdateItems.length === 1 ? $t('plugin.update_confirm', { name: updateItemName(selectedUpdateItems[0]!) }) : $t('plugin.update_batch_confirm', { count: selectedUpdateItems.length }) }}
+        </p>
+        <ul class="max-h-40 space-y-2 overflow-y-auto text-sm text-theme-body">
+          <li v-for="item in updateTargetItems" :key="item.plugin_id">
+            <label class="flex cursor-pointer items-start gap-2">
+              <input
+                v-model="selectedUpdatePluginIds"
+                type="checkbox"
+                :value="item.plugin_id"
+                :disabled="enqueueingUpdates"
+                class="ui-checkbox mt-0.5"
+              />
+              <span class="min-w-0 break-words">{{ updateItemName(item) }}</span>
             </label>
-            <CustomSelect
-              v-model="proxyStrategy"
-              :options="proxyStrategyOptions"
-              :placeholder="$t('plugin.proxy_strategy_auto')"
-            />
-          </div>
-          <div v-if="proxyStrategy === 'specific'">
-            <CustomSelect
-              v-model="selectedProxyUrl"
-              :options="proxySelectOptions"
-              :placeholder="$t('plugin.proxy_select_placeholder')"
-            />
-          </div>
-        </div>
-        <div class="flex justify-end px-6 py-4 border-t border-divider">
-          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="updateDialogVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 ml-2 bg-green-600 dark:bg-green-700 text-white rounded-lg hover:bg-green-700 dark:hover:bg-green-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="enqueueingUpdates || !selectedUpdateItems.length" @click="confirmUpdate">{{ $t('plugin.update') }}</button>
-        </div>
+          </li>
+        </ul>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="updateDialogVisible = false">{{ $t('plugin.cancel') }}</UiButton>
+        <UiButton variant="success" class="ml-2" :disabled="enqueueingUpdates || !selectedUpdateItems.length" @click="submitUpdates(selectedUpdateItems)">{{ $t('plugin.update') }}</UiButton>
+      </template>
     </Modal>
 
     <!-- Plugin Details Dialog -->
     <Modal v-model="pluginDetailsVisible" content-class="max-w-4xl">
-      <div v-if="selectedPlugin" class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full h-[90dvh] flex flex-col overflow-hidden">
-        <div class="flex items-start justify-between px-6 py-4 border-b border-divider">
-          <div class="min-w-0 pr-4">
-            <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.details_title') }}</h3>
-            <p class="mt-1 text-sm text-theme-subtle break-words">
-              {{ localize(selectedPlugin, 'display_name', selectedPlugin.name || selectedPlugin.id) }}
-            </p>
-          </div>
+      <div v-if="selectedPlugin" class="modal-card rounded-lg shadow-xl w-full h-[90dvh] flex flex-col overflow-hidden">
+        <div class="flex items-center justify-between px-6 py-4 border-b border-divider">
+          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.details_title') }}</h3>
           <button type="button" class="flex-shrink-0 text-theme-faint text-theme-faint-hover" :aria-label="$t('plugin.close')" @click="pluginDetailsVisible = false">
             <IconClose class="w-6 h-6" />
           </button>
         </div>
-        <div class="px-6 py-5 flex-1 min-h-0 overflow-y-auto space-y-5">
+        <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-5 [overflow-wrap:anywhere] [&>*]:shrink-0">
+          <div class="flex items-center gap-3">
+            <div class="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl">
+              <img v-if="pluginDetailsIcon && !pluginIconFailed" :src="pluginDetailsIcon" alt="" class="h-full w-full object-contain" @error="pluginIconFailed = true" />
+              <div v-else class="flex h-full w-full items-center justify-center bg-blue-50 text-status-info dark:bg-blue-900/30">
+                <IconPuzzle class="h-7 w-7" aria-hidden="true" />
+              </div>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h4 class="text-xl font-semibold text-theme-strong">
+                {{ localize(selectedPlugin, 'display_name', selectedPlugin.name || selectedPlugin.id) }}
+              </h4>
+              <div v-if="selectedPlugin.version || selectedPlugin.author" class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-theme-subtle">
+                <span v-if="selectedPlugin.version">v{{ selectedPlugin.version }}</span>
+                <span v-if="selectedPlugin.author"><span class="sr-only">{{ $t('plugin.author') }}</span>{{ selectedPlugin.author }}</span>
+              </div>
+            </div>
+            <UiButton
+              v-if="detailsStoreItem?.installed && selectedInstalledPlugin?.repo && pluginUpdates.has(detailsStoreItem.id)"
+              class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
+              variant="success"
+              :disabled="enqueueingUpdates || updatingPlugins.has(detailsStoreItem.id)"
+              @click="handleStoreUpdate(detailsStoreItem, false)"
+            >
+              <template v-if="updatingPlugins.has(detailsStoreItem.id)">
+                <IconSpinner class="h-4 w-4 animate-spin" aria-hidden="true" />
+                {{ queuedPlugins.has(detailsStoreItem.id) ? $t('plugin.update_stage_queued') : $t('plugin.updating') }}
+              </template>
+              <template v-else>{{ $t('plugin.update') }}</template>
+            </UiButton>
+            <UiButton
+              v-else-if="detailsStoreItem && pluginDetailsRepo"
+              class="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium"
+              :variant="detailsStoreItem.installed ? 'secondary' : 'primary'"
+              :disabled="detailsStoreItem.installed || installing || detailsInstalling"
+              @click="startStoreInstall(detailsStoreItem, false)"
+            >
+              <IconSpinner v-if="detailsInstalling" class="h-4 w-4 animate-spin" aria-hidden="true" />
+              <IconDownload v-else-if="!detailsStoreItem.installed" class="h-4 w-4" aria-hidden="true" />
+              {{ detailsInstalling ? $t('pluginStore.installing') : detailsStoreItem.installed ? $t('pluginStore.installed') : $t('pluginStore.install') }}
+            </UiButton>
+          </div>
+
+          <div v-if="pluginDetailsLinks.length" class="flex flex-wrap gap-2">
+            <a
+              v-for="link in pluginDetailsLinks"
+              :key="link.label"
+              :href="link.href"
+              :title="link.href"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 rounded-lg bg-black/5 px-2.5 py-1 text-xs font-medium text-theme-subtle transition-colors hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+            >
+              {{ link.label }}
+              <IconExternalLink class="h-3 w-3" aria-hidden="true" />
+            </a>
+          </div>
+
           <p v-if="localize(selectedPlugin, 'description', selectedPlugin.description)" class="whitespace-pre-wrap text-sm leading-6 text-theme-supporting">
             {{ localize(selectedPlugin, 'description', selectedPlugin.description) }}
           </p>
           <p v-else class="text-sm text-theme-faint">{{ $t('plugin.no_description') }}</p>
 
-          <dl class="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 text-sm">
-            <div>
-              <dt class="text-theme-subtle">{{ $t('plugin.plugin_id') }}</dt>
-              <dd class="mt-1 font-mono break-all text-theme-high">{{ selectedPlugin.id }}</dd>
+          <div v-if="pluginDetailsOpening" class="flex grow flex-col">
+            <div aria-hidden="true" class="flex h-10 items-center gap-6 border-b border-divider px-3 motion-safe:animate-pulse sm:gap-10">
+              <div class="h-4 w-14 rounded bg-gray-200 dark:bg-gray-700" />
+              <div v-for="index in 2" :key="index" class="h-4 w-9 rounded bg-gray-200 dark:bg-gray-700" />
             </div>
-            <div v-if="selectedPlugin.version">
-              <dt class="text-theme-subtle">{{ $t('plugin.version') }}</dt>
-              <dd class="mt-1 text-theme-high">v{{ selectedPlugin.version }}</dd>
-            </div>
-            <div v-if="selectedPlugin.author">
-              <dt class="text-theme-subtle">{{ $t('plugin.author') }}</dt>
-              <dd class="mt-1 text-theme-high">{{ selectedPlugin.author }}</dd>
-            </div>
-            <div v-if="pluginDetailsRepo">
-              <dt class="text-theme-subtle">{{ $t('plugin.repo_url') }}</dt>
-              <dd class="mt-1 break-all">
-                <a :href="pluginDetailsRepo" target="_blank" rel="noopener noreferrer" class="text-status-info hover:text-blue-700 dark:hover:text-status-info hover:underline">
-                  {{ pluginDetailsRepo }}
-                </a>
-              </dd>
-            </div>
-            <div v-if="'category' in selectedPlugin && selectedPlugin.category">
-              <dt class="text-theme-subtle">{{ $t('plugin.category') }}</dt>
-              <dd class="mt-1 text-theme-high">{{ storeCategoryName(selectedPlugin) }}</dd>
-            </div>
-            <div v-if="'core_version' in selectedPlugin && selectedPlugin.core_version">
-              <dt class="text-theme-subtle">{{ $t('plugin.core_version') }}</dt>
-              <dd class="mt-1 text-theme-high">{{ selectedPlugin.core_version }}</dd>
-            </div>
-          </dl>
-
-          <div v-if="selectedPlugin.tags?.length">
-            <p class="text-sm text-theme-subtle">{{ $t('plugin.tags') }}</p>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <span v-for="tag in selectedPlugin.tags" :key="tag" class="inline-block rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-status-info dark:bg-blue-900/30">{{ tag }}</span>
-            </div>
+            <MarkdownPreview class="py-4" :readme="null" loading :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
           </div>
-
-          <div>
-            <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-4 border-b border-divider" @keydown="onPluginDetailsTabKeydown">
+          <div v-else class="flex grow flex-col">
+            <div role="tablist" :aria-label="$t('plugin.details_title')" class="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-divider sm:gap-4" @keydown="onPluginDetailsTabKeydown">
               <button
                 v-for="tab in pluginDetailsTabs"
                 :id="`plugin-details-tab-${tab}`"
@@ -951,169 +943,239 @@
                 :aria-selected="pluginDetailsTab === tab"
                 :aria-controls="`plugin-details-panel-${tab}`"
                 :tabindex="pluginDetailsTab === tab ? 0 : -1"
-                class="px-3 py-2 text-sm font-medium border-b-2 transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                class="px-3 py-2 text-sm font-medium border-b-2 transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
                 :class="pluginDetailsTab === tab ? 'border-[var(--color-tab-active-border)] text-[var(--color-tab-active-text)]' : 'border-transparent text-theme-subtle text-theme-subtle-hover hover:border-gray-300 dark:hover:border-gray-600'"
-                @click="pluginDetailsTab = tab"
+                @click="requestedPluginTab = tab"
               >
-                {{ $t(tab === 'readme' ? 'plugin.readme_title' : 'plugin.components_title') }}
+                {{ $t(pluginDetailsTabLabels[tab]) }}
               </button>
             </div>
-            <div v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="pt-4">
-              <MarkdownPreview v-if="pluginReadmeLoading || pluginReadme" :readme="pluginReadme" :loading="pluginReadmeLoading" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
-              <p v-else class="text-sm text-theme-subtle">{{ $t(selectedPluginInstalled ? 'plugin.no_readme' : 'plugin.store_readme_unavailable') }}</p>
+            <div v-if="pluginDetailsTabs.includes('readme')" v-show="pluginDetailsTab === 'readme'" id="plugin-details-panel-readme" role="tabpanel" aria-labelledby="plugin-details-tab-readme" tabindex="0" class="flex grow flex-col py-4">
+              <MarkdownPreview :readme="pluginReadme" :loading="false" :repo-url="pluginDetailsRepo" :repo-ref="pluginReadmeRef" />
             </div>
-            <div v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="pt-4">
-              <p v-if="pluginComponentsLoading" class="text-sm text-theme-subtle">{{ $t('plugin.status_loading') }}</p>
-              <div v-else-if="pluginComponentsError" class="flex items-center gap-3 text-sm">
+            <div v-show="pluginDetailsTab === 'details'" id="plugin-details-panel-details" role="tabpanel" aria-labelledby="plugin-details-tab-details" tabindex="0" class="flex grow flex-col py-4">
+              <dl class="flex flex-wrap gap-3 text-sm text-theme-subtle">
+                <div class="min-w-0 flex-[1_1_13rem] rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <IconPuzzle class="h-4 w-4 text-action" aria-hidden="true" />
+                    {{ $t('plugin.plugin_id') }}
+                  </dt>
+                  <dd class="select-all break-all font-mono font-medium text-theme-high">{{ selectedPlugin.id }}</dd>
+                </div>
+                <div v-if="'category' in selectedPlugin && selectedPlugin.category" class="min-w-0 flex-[1_1_13rem] rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <IconBox class="h-4 w-4 text-action" aria-hidden="true" />
+                    {{ $t('plugin.category') }}
+                  </dt>
+                  <dd class="break-words font-semibold text-theme-high">{{ storeCategoryName(selectedPlugin) }}</dd>
+                </div>
+                <div v-if="'core_version' in selectedPlugin && selectedPlugin.core_version" class="min-w-0 flex-[1_1_13rem] rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <IconCpu class="h-4 w-4 text-action" aria-hidden="true" />
+                    {{ $t('plugin.core_version') }}
+                  </dt>
+                  <dd class="break-words font-semibold text-theme-high">{{ selectedPlugin.core_version }}</dd>
+                </div>
+                <div v-if="selectedPlugin.tags?.length" class="w-full min-w-0 rounded-xl border border-divider bg-[var(--color-surface-raised)] p-4">
+                  <dt class="mb-2 flex items-center gap-2 text-xs font-medium">
+                    <span class="w-4 text-center font-mono text-sm leading-4 text-action" aria-hidden="true">#</span>
+                    {{ $t('plugin.tags') }}
+                  </dt>
+                  <dd class="flex flex-wrap gap-2">
+                    <span v-for="tag in selectedPlugin.tags" :key="tag" class="max-w-full break-words rounded-full bg-action-soft px-3 py-1 text-xs font-medium text-action">{{ tag }}</span>
+                  </dd>
+                </div>
+              </dl>
+            </div>
+            <div v-if="pluginDetailsTab === 'comments'" id="plugin-details-panel-comments" role="tabpanel" aria-labelledby="plugin-details-tab-comments" tabindex="0" class="flex grow flex-col py-4">
+              <PluginComments :key="selectedPlugin.id" :plugin-id="selectedPlugin.id" />
+            </div>
+            <div v-if="selectedInstalledPlugin" v-show="pluginDetailsTab === 'components'" id="plugin-details-panel-components" role="tabpanel" aria-labelledby="plugin-details-tab-components" tabindex="0" class="flex grow flex-col py-4">
+              <PluginDetailState v-if="pluginComponentsLoading" :icon="IconSpinner" role="status" class="[&>svg]:animate-spin">
+                <p>{{ $t('plugin.status_loading') }}</p>
+              </PluginDetailState>
+              <PluginDetailState v-else-if="pluginComponentsError" :icon="IconWarning" role="alert">
                 <p class="text-status-danger">{{ $t('plugin.components_load_error') }}</p>
-                <button type="button" class="text-status-info hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
-              </div>
-              <p v-else-if="!selectedPluginInstalled" class="text-sm text-theme-subtle">{{ $t('plugin.components_not_installed') }}</p>
-              <PluginComponents v-else :components="pluginComponents" :plugin-id="selectedPlugin.id" />
+                <button type="button" class="text-action hover:underline" @click="loadPluginComponents(selectedPlugin.id, pluginDetailsRequest)">{{ $t('plugin.components_retry') }}</button>
+              </PluginDetailState>
+              <PluginComponents v-else :components="pluginComponents ?? []" :plugin-id="selectedPlugin.id" />
             </div>
           </div>
         </div>
       </div>
     </Modal>
 
-    <Modal v-model="pluginConfigVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <div>
-            <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.config_modal_title') }}</h3>
-            <p class="mt-1 text-sm text-theme-subtle">{{ configPluginName }}</p>
-          </div>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="pluginConfigVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal
+      v-model="pluginConfigVisible"
+      content-class="max-w-md"
+      :title="$t('plugin.config_modal_title')"
+      :description="configPluginName"
+    >
+      <div class="px-6 py-4 flex-1 overflow-y-auto">
+        <div v-if="configLoading" class="flex justify-center items-center py-12">
+          <IconSpinner class="animate-spin h-6 w-6 text-action" />
         </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto">
-          <div v-if="configLoading" class="flex justify-center items-center py-12">
-            <IconSpinner class="animate-spin h-6 w-6 text-status-info" />
-          </div>
-          <div v-else-if="hasPluginConfigFields">
-            <ConfigForm ref="configFormRef" v-model="pluginConfigValues" :schema="pluginConfigSchema" />
-          </div>
-          <div v-else class="text-center py-8 text-theme-faint">
-            <CircleCheck class="mx-auto mb-3 h-10 w-10" />
-            <p>{{ $t('plugin.no_config') }}</p>
-          </div>
+        <div v-else-if="hasPluginConfigFields">
+          <ConfigForm ref="configFormRef" v-model="pluginConfigValues" :schema="pluginConfigSchema" />
         </div>
-        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="pluginConfigVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!hasPluginConfigFields || savingConfig" @click="savePluginConfig">{{ $t('plugin.save') }}</button>
+        <div v-else class="text-center py-8 text-theme-faint">
+          <CircleCheck class="mx-auto mb-3 h-10 w-10" />
+          <p>{{ $t('plugin.no_config') }}</p>
         </div>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="pluginConfigVisible = false">{{ $t('plugin.cancel') }}</UiButton>
+        <UiButton :disabled="!hasPluginConfigFields || savingConfig" @click="savePluginConfig">{{ $t('plugin.save') }}</UiButton>
+      </template>
     </Modal>
 
     <SkillDetails v-model="skillDetailsVisible" :skill="selectedSkill" @saved="loadSkills" />
 
     <!-- Skills Upload Dialog -->
-    <Modal v-model="skillsUploadVisible" content-class="max-w-md">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col" style="max-height: 90vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.skills_upload') }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="skillsUploadVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
-        </div>
-        <div class="px-6 py-5 flex-1 overflow-y-auto">
-          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.skills_upload_label') }}</label>
-          <FileDropzone
-            ref="skillsDropzoneRef"
-            v-model="skillUploadFile"
-            accept=".zip"
-            :title-fallback="$t('plugin.upload_hint')"
-            :reselect-fallback="$t('plugin.upload_hint')"
-          />
-        </div>
-        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="skillsUploadVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="uploadingSkill" @click="handleSkillUpload">{{ $t('plugin.skills_upload_btn') }}</button>
-        </div>
+    <Modal v-model="skillsUploadVisible" content-class="max-w-md" :title="$t('plugin.skills_upload')">
+      <div class="px-6 py-5 flex-1 overflow-y-auto">
+        <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.skills_upload_label') }}</label>
+        <FileDropzone
+          ref="skillsDropzoneRef"
+          v-model="skillUploadFile"
+          accept=".zip"
+          :title-fallback="$t('plugin.upload_hint')"
+          :reselect-fallback="$t('plugin.upload_hint')"
+        />
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="skillsUploadVisible = false">{{ $t('plugin.cancel') }}</UiButton>
+        <UiButton :disabled="uploadingSkill" @click="handleSkillUpload">{{ $t('plugin.skills_upload_btn') }}</UiButton>
+      </template>
     </Modal>
 
     <!-- MCP Config Dialog -->
-    <Modal v-model="mcpDialogVisible" content-class="max-w-4xl">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 95vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ mcpEditMode ? $t('plugin.mcp_edit') : $t('plugin.mcp_add') }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="mcpDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal
+      v-model="mcpDialogVisible"
+      content-class="max-w-4xl"
+      max-height="95vh"
+      :title="mcpEditMode ? $t('plugin.mcp_edit') : $t('plugin.mcp_add')"
+    >
+      <div class="px-6 py-4 flex-1 overflow-y-auto space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_name') }}</label>
+          <UiInput
+            v-model="mcpForm.name"
+            type="text"
+            class="w-full rounded-lg px-3 py-2 transition-colors"
+          />
         </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto space-y-4">
-          <div>
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_name') }}</label>
-            <UiInput
-              v-model="mcpForm.name"
-              type="text"
-              class="w-full rounded-lg px-3 py-2 transition-colors"
-            />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_description') }}</label>
-            <UiTextarea
-              v-model="mcpForm.description"
-              rows="2"
-              class="w-full rounded-lg px-3 py-2 transition-colors resize-none"
-            />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_template') }}</label>
-            <CustomSelect
-              :model-value="mcpTemplate"
-              :options="mcpTemplateOptions"
-              @update:model-value="onMcpTemplateChange"
-            />
-            <p class="mt-1 text-xs text-theme-faint">{{ $t('plugin.mcp_template_hint') }}</p>
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_config') }}</label>
-            <MonacoEditor v-model="mcpConfigJson" language="json" height="300px" />
-          </div>
+        <div>
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_description') }}</label>
+          <UiTextarea
+            v-model="mcpForm.description"
+            rows="2"
+            class="w-full rounded-lg px-3 py-2 transition-colors resize-none"
+          />
         </div>
-        <div class="px-6 py-4 border-t border-divider flex justify-end space-x-3">
-          <button type="button" class="px-4 py-2 border border-control rounded-lg text-theme-body hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" @click="mcpDialogVisible = false">{{ $t('plugin.cancel') }}</button>
-          <button type="button" class="px-4 py-2 bg-[var(--color-button-primary-bg)] dark:bg-[var(--color-button-primary-hover-bg)] text-[var(--color-button-primary-text)] rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] dark:hover:bg-[var(--color-button-primary-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed" :disabled="savingMcp" @click="saveMcpForm">{{ $t('plugin.save') }}</button>
+        <div>
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_template') }}</label>
+          <CustomSelect
+            :model-value="mcpTemplate"
+            :options="mcpTemplateOptions"
+            @update:model-value="onMcpTemplateChange"
+          />
+          <p class="mt-1 text-xs text-theme-faint">{{ $t('plugin.mcp_template_hint') }}</p>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-theme-body mb-2">{{ $t('plugin.mcp_config') }}</label>
+          <MonacoEditor v-model="mcpConfigJson" language="json" height="300px" />
         </div>
       </div>
+      <template #footer>
+        <UiButton variant="secondary" @click="mcpDialogVisible = false">{{ $t('plugin.cancel') }}</UiButton>
+        <UiButton :disabled="savingMcp" @click="saveMcpForm">{{ $t('plugin.save') }}</UiButton>
+      </template>
     </Modal>
 
     <!-- MCP Tools Dialog -->
-    <Modal v-model="mcpToolsDialogVisible" content-class="max-w-2xl">
-      <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl w-full flex flex-col modal-card" style="max-height: 80vh;">
-        <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
-          <h3 class="text-lg font-semibold text-theme-strong">{{ $t('plugin.mcp_tools_title', { name: selectedMcpServer?.name || selectedMcpServer?.id || '' }) }}</h3>
-          <button type="button" class="text-theme-faint text-theme-faint-hover" @click="mcpToolsDialogVisible = false">
-            <IconClose class="w-6 h-6" />
-          </button>
+    <Modal
+      v-model="mcpToolsDialogVisible"
+      content-class="max-w-2xl"
+      max-height="80vh"
+      :title="$t('plugin.mcp_tools_title', { name: selectedMcpServer?.name || selectedMcpServer?.id || '' })"
+    >
+      <div class="px-6 py-4 flex-1 overflow-y-auto">
+        <div v-if="mcpToolsLoading" class="flex justify-center py-8">
+          <IconSpinner class="w-6 h-6 animate-spin text-theme-faint" />
         </div>
-        <div class="px-6 py-4 flex-1 overflow-y-auto">
-          <div v-if="mcpToolsLoading" class="flex justify-center py-8">
-            <IconSpinner class="w-6 h-6 animate-spin text-theme-faint" />
-          </div>
-          <p v-else-if="mcpToolsError" class="text-sm text-red-500">{{ mcpToolsError }}</p>
-          <p v-else-if="mcpTools.length === 0" class="py-4 text-center text-sm text-theme-subtle">{{ $t('plugin.mcp_tools_empty') }}</p>
-          <div v-else class="space-y-3">
-            <p class="text-xs text-theme-faint">{{ $t('plugin.mcp_tool_toggle_hint') }}</p>
-            <div v-for="tool in mcpTools" :key="tool.name" class="rounded-lg border border-divider p-3">
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <code class="text-sm font-medium text-theme-high">{{ tool.name }}</code>
-                  <p v-if="tool.description" class="mt-1 text-sm text-theme-supporting whitespace-pre-wrap">{{ tool.description }}</p>
-                </div>
-                <ToggleSwitch
-                  :model-value="tool.enabled"
-                  :aria-label="$t('plugin.mcp_tool_toggle_label', { name: tool.name })"
-                  @update:model-value="toggleMcpToolItem(tool)"
-                />
+        <p v-else-if="mcpToolsError" class="text-sm text-red-500">{{ mcpToolsError }}</p>
+        <p v-else-if="mcpTools.length === 0" class="py-4 text-center text-sm text-theme-subtle">{{ $t('plugin.mcp_tools_empty') }}</p>
+        <div v-else class="space-y-3">
+          <p class="text-xs text-theme-faint">{{ $t('plugin.mcp_tool_toggle_hint') }}</p>
+          <div v-for="tool in mcpTools" :key="tool.name" class="rounded-lg border border-divider p-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <code class="text-sm font-medium text-theme-high">{{ tool.name }}</code>
+                <p v-if="tool.description" class="mt-1 text-sm text-theme-supporting whitespace-pre-wrap">{{ tool.description }}</p>
               </div>
+              <ToggleSwitch
+                :model-value="tool.enabled"
+                :aria-label="$t('plugin.mcp_tool_toggle_label', { name: tool.name })"
+                @update:model-value="toggleMcpToolItem(tool)"
+              />
             </div>
           </div>
         </div>
       </div>
+    </Modal>
+
+    <Modal
+      v-if="versionWarnings.length"
+      :model-value="true"
+      :title="t('plugin.version_warning_title')"
+      content-class="max-w-lg"
+      :close-disabled="answeringVersionWarning"
+      @close="answerVersionWarning(false)"
+    >
+      <div class="overflow-y-auto px-6 py-5 text-sm text-theme-body">
+        <div class="flex items-center gap-3">
+          <div class="shrink-0 rounded-full bg-status-warning-soft p-3">
+            <IconWarning class="h-6 w-6 text-status-warning" />
+          </div>
+          <p>{{ t('plugin.version_warning', {
+            count: versionWarnings.length,
+            current: versionWarnings[0]?.current_core_version,
+          }) }}</p>
+        </div>
+        <fieldset class="mt-4 min-w-0" :disabled="answeringVersionWarning">
+          <label class="flex cursor-pointer items-center gap-3 py-2">
+            <input
+              type="checkbox"
+              class="ui-checkbox"
+              :checked="selectedWarnings.length === versionWarnings.length"
+              :indeterminate="selectedWarnings.length > 0 && selectedWarnings.length < versionWarnings.length"
+              @change="selectedWarnings = ($event.target as HTMLInputElement).checked ? versionWarnings.map(task => task.confirmation_id) : []"
+            />
+            {{ t('plugin.select_all') }}
+          </label>
+          <label
+            v-for="task in versionWarnings"
+            :key="task.confirmation_id"
+            class="flex cursor-pointer items-center gap-3 border-t border-gray-200 py-3 dark:border-gray-700"
+          >
+            <input v-model="selectedWarnings" type="checkbox" class="ui-checkbox shrink-0" :value="task.confirmation_id" />
+            <span class="min-w-0 flex-1 break-words text-theme-high">
+              {{ pluginTaskName(task) }}
+              <small v-if="mixedOperations">{{ t(task.operation === 'update' ? 'plugin.update' : 'pluginStore.install') }}</small>
+            </span>
+            <span class="max-w-[50%] break-words text-right">{{ t('plugin.version_required', { required: task.required_core_version }) }}</span>
+          </label>
+        </fieldset>
+      </div>
+      <template #footer>
+        <UiButton variant="secondary" :disabled="answeringVersionWarning" @click="answerVersionWarning(false)">
+          {{ t('plugin.skip_all') }}
+        </UiButton>
+        <UiButton variant="danger" :disabled="answeringVersionWarning || !selectedWarnings.length" @click="answerVersionWarning(true)">
+          {{ t(versionAction, { count: selectedWarnings.length }) }}
+        </UiButton>
+      </template>
     </Modal>
 
     <!-- Confirm Modal -->
@@ -1141,30 +1203,35 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleCheck } from '@element-plus/icons-vue'
 import { useLocalized } from '@/composables/useLocalized'
 import { notify } from '@/composables/useNotification'
 import { useTheme } from '@/composables/useTheme'
 import { usePluginMenuStore } from '@/stores/pluginMenu'
+import { IconCpu, IconWarning } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import FileDropzone from '@/components/common/FileDropzone.vue'
-import AlertHint from '@/components/common/AlertHint.vue'
+import UiSearchInput from '@/components/ui/UiSearchInput.vue'
+import PluginComments from '@/components/common/PluginComments.vue'
 import MarkdownPreview from '@/components/common/MarkdownPreview.vue'
 import SkillDetails from '@/components/common/SkillDetails.vue'
-import { fetchStoreReadme, getStoreReadmeRef } from '@/utils/pluginReadme'
+import { fetchStoreReadme, getStoreReadmeRef, parseGitHubRepoUrl } from '@/utils/pluginReadme'
 import PluginComponents from '@/components/common/PluginComponents.vue'
+import PluginDetailState from '@/components/common/PluginDetailState.vue'
+import GitHubAccountButton from '@/components/common/GitHubAccountButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
+import UiButton from '@/components/ui/UiButton.vue'
 
 import {
   getPlugins, getPluginConfig, getPluginReadme, getPluginComponents, updatePluginConfig,
   togglePlugin as apiTogglePlugin, deletePlugin,
   enqueueGithubInstall, enqueueUploadInstall, retryPluginTask,
   reloadPlugin as apiReloadPlugin,
-  checkPluginUpdates, enqueueTaskUpdates, getPluginTasks, cancelPluginTask, clearFinishedPluginTasks,
+  checkPluginUpdates, enqueueTaskUpdates, getPluginTasks, confirmPluginTask, cancelPluginTask, clearFinishedPluginTasks,
 } from '@/api/plugin'
 import {
   getMcpServers, getMcpServerConfig, getMcpServerTools, createMcpServer, updateMcpServerConfig,
@@ -1179,12 +1246,13 @@ import { getScope, updateScope } from '@/api/scope'
 import MonacoEditor from '@/components/common/MonacoEditor.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import CardTag from '@/components/common/CardTag.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import PluginCard from '@/components/common/PluginCard.vue'
 import SubagentsPanel from '@/components/subagents/SubagentsPanel.vue'
 import {
-  IconPuzzle, IconInfoCircle, IconServer, IconUpload, IconRefresh,
-  IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash,
+  IconPuzzle, IconExternalLink, IconServer, IconUpload, IconRefresh,
+  IconLightbulb, IconCog, IconSpinner, IconInfo, IconPackage, IconBox, IconClose, IconSearch, IconDownload, IconTrash, IconPlus, IconCheck,
 } from '@/components/icons'
 import type { PluginComponent, PluginItem, McpServerItem, McpToolItem, PluginStoreSource, PluginStoreItem, PluginUpdateCheckItem, PluginTask, PluginUpdateQueueItem, ScopeEntry, ScopeResponse } from '@/types'
 import { getSources, addSource as apiAddSource, deleteSource as apiDeleteSource, setCurrentSource as apiSetCurrentSource, fetchPluginsFromSource } from '@/api/pluginStore'
@@ -1254,18 +1322,46 @@ let taskPollTimer: ReturnType<typeof setTimeout> | null = null
 let taskPollFailures = 0
 let taskQueueRevision = 0
 let taskQueueMounted = true
-const pluginDetailsTabs = ['readme', 'components'] as const
-const pluginDetailsTab = ref<typeof pluginDetailsTabs[number]>('readme')
-const pluginComponents = ref<PluginComponent[]>([])
+const pluginDetailsTabLabels = {
+  readme: 'plugin.readme_title',
+  details: 'plugin.details_tab',
+  components: 'plugin.components_title',
+  comments: 'pluginComments.title',
+} as const
+type PluginDetailsTab = keyof typeof pluginDetailsTabLabels
+const requestedPluginTab = ref<PluginDetailsTab>('readme')
+const pluginComponents = ref<PluginComponent[] | null>(null)
 const pluginComponentsLoading = ref(false)
 const pluginComponentsError = ref(false)
-const selectedPluginInstalled = computed(() => plugins.value.some(item => item.id === selectedPlugin.value?.id))
+const selectedInstalledPlugin = computed(() => plugins.value.find(item => item.id === selectedPlugin.value?.id))
 const pluginDetailsVisible = ref(false)
 const selectedPlugin = ref<PluginItem | PluginStoreItem | null>(null)
 const pluginReadme = ref<string | null>(null)
-const pluginReadmeLoading = ref(false)
+const pluginDetailsOpening = ref(false)
+const pluginDetailsTabs = computed<PluginDetailsTab[]>(() => {
+  const tabs: PluginDetailsTab[] = []
+  if (pluginReadme.value?.trim()) tabs.push('readme')
+  tabs.push('details')
+  if (selectedInstalledPlugin.value) tabs.push('components')
+  if (!selectedInstalledPlugin.value?.builtin) tabs.push('comments')
+  return tabs
+})
+const pluginDetailsTab = computed(() =>
+  pluginDetailsTabs.value.includes(requestedPluginTab.value) ? requestedPluginTab.value : 'details',
+)
 const pluginReadmeRef = ref('HEAD')
 let pluginDetailsRequest = 0
+const detailsStoreItem = computed(() => {
+  const plugin = selectedPlugin.value
+  return plugin && 'installed' in plugin ? plugin : null
+})
+const detailsInstalling = computed(() => !!detailsStoreItem.value && pendingStoreInstall(detailsStoreItem.value))
+const pluginIconFailed = ref(false)
+const pluginDetailsIcon = computed(() => {
+  const plugin = selectedPlugin.value
+  return isDark.value ? plugin?.icon_dark || plugin?.icon : plugin?.icon
+})
+watch(pluginDetailsIcon, () => { pluginIconFailed.value = false })
 const pluginDetailsRepo = computed(() => {
   const repo = selectedPlugin.value?.repo
   if (!repo) return null
@@ -1276,27 +1372,24 @@ const pluginDetailsRepo = computed(() => {
     return null
   }
 })
-
-// Proxy strategy
-const GH_PROXY_LIST = [
-  'https://gh-proxy.com/',
-  'https://gh-proxy.org/',
-  'https://hk.gh-proxy.org/',
-  'https://cdn.gh-proxy.org/',
-  'https://edgeone.gh-proxy.org/',
-]
-const proxyStrategy = ref<'auto' | 'none' | 'specific'>('auto')
-const selectedProxyUrl = ref(GH_PROXY_LIST[0])
-
-const proxyStrategyOptions = computed(() => [
-  { value: 'auto', label: t('plugin.proxy_strategy_auto') },
-  { value: 'none', label: t('plugin.proxy_strategy_none') },
-  { value: 'specific', label: t('plugin.proxy_strategy_specific') },
-])
-
-const proxySelectOptions = computed(() =>
-  GH_PROXY_LIST.map(url => ({ value: url, label: url }))
-)
+const pluginDetailsLinks = computed(() => {
+  const repo = pluginDetailsRepo.value
+  if (!repo) return []
+  const links = [{ label: t('plugin.source_code'), href: repo }]
+  const github = parseGitHubRepoUrl(repo)
+  const url = new URL(repo)
+  if (github) {
+    url.pathname = `/${github.owner}/${github.name}/issues`
+  } else {
+    const path = url.pathname.replace(/\/+$/, '').replace(/\.git$/, '')
+    if (path.split('/').filter(Boolean).length < 2) return links
+    url.pathname = path + (url.hostname === 'gitlab.com' ? '/-/issues' : '/issues')
+  }
+  url.search = ''
+  url.hash = ''
+  links.push({ label: t('plugin.feedback'), href: url.href })
+  return links
+})
 
 // Plugin Config
 const pluginConfigVisible = ref(false)
@@ -1313,6 +1406,14 @@ const hasPluginConfigFields = computed(() =>
 
 // MCP
 const mcpServers = ref<McpServerItem[]>([])
+const mcpQuery = ref('')
+const filteredMcpServers = computed(() => {
+  const query = mcpQuery.value.trim().toLowerCase()
+  if (!query) return mcpServers.value
+  return mcpServers.value.filter((server) =>
+    [server.name, server.id, server.description, server.type].some(field => field?.toLowerCase().includes(query)),
+  )
+})
 const mcpDialogVisible = ref(false)
 const mcpEditMode = ref(false)
 const mcpEditId = ref<string | null>(null)
@@ -1339,6 +1440,14 @@ const savingMcp = ref(false)
 
 // Skills
 const skills = ref<SkillItem[]>([])
+const skillsQuery = ref('')
+const filteredSkills = computed(() => {
+  const query = skillsQuery.value.trim().toLowerCase()
+  if (!query) return skills.value
+  return skills.value.filter((skill) =>
+    [skill.name, skill.id, skill.description, skill.plugin_id].some(field => field?.toLowerCase().includes(query)),
+  )
+})
 const selectedSkill = ref<SkillItem | null>(null)
 const skillDetailsVisible = ref(false)
 const skillsError = ref<string | null>(null)
@@ -1356,20 +1465,34 @@ type ScopeResource = {
   sessions: Set<string>
 }
 
-const scopeSectionLabels = {
-  mcp: 'plugin.scope_mcp_section',
-  skill: 'plugin.scope_skills_section',
-  subagent: 'plugin.scope_subagents_section',
-}
+const scopeSections = [
+  { type: 'mcp', label: 'plugin.scope_mcp_section', icon: IconServer },
+  { type: 'skill', label: 'plugin.scope_skills_section', icon: IconLightbulb },
+  { type: 'subagent', label: 'plugin.scope_subagents_section', icon: IconCpu },
+] as const
+const scopeModes = [
+  { mode: 'global', label: 'plugin.scope_global', selected: 'border-green-300 bg-status-success-soft text-green-800 dark:border-green-700 dark:text-green-300' },
+  { mode: 'allow', label: 'plugin.scope_mode_allow', selected: 'border-blue-300 bg-status-info-soft text-blue-800 dark:border-blue-700 dark:text-blue-300' },
+  { mode: 'deny', label: 'plugin.scope_mode_deny', selected: 'border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-900/50 dark:text-red-300' },
+] as const
 const scopeLoading = ref(false)
 const scopeError = ref<string | null>(null)
 const scopeSessions = ref<ScopeResponse['sessions']>([])
-const scopeResources = ref<Record<keyof typeof scopeSectionLabels, ScopeResource[]>>({
+const scopeResources = ref<Record<(typeof scopeSections)[number]['type'], ScopeResource[]>>({
   mcp: [],
   skill: [],
   subagent: [],
 })
 const savingScope = ref(false)
+const scopeQuery = ref('')
+const hasScopeResources = computed(() => scopeSections.some(({ type }) => scopeResources.value[type].length))
+const visibleScopeGroups = computed(() => {
+  const query = scopeQuery.value.trim().toLowerCase()
+  return scopeSections.map(section => ({
+    ...section,
+    resources: scopeResources.value[section.type].filter(resource => resource.name.toLowerCase().includes(query)),
+  })).filter(group => group.resources.length)
+})
 
 // Confirm modal state
 const confirmModalRef = ref<InstanceType<typeof ConfirmModal> | null>(null)
@@ -1389,36 +1512,45 @@ function openConfirm(title: string, message: string, buttonText: string, action:
   confirmModalRef.value?.open()
 }
 
-async function openPluginDetails(plugin: PluginItem | PluginStoreItem) {
-  const request = ++pluginDetailsRequest
-  pluginDetailsTab.value = 'readme'
-  pluginComponents.value = []
+function openPluginDetails(plugin: PluginItem | PluginStoreItem, tab: PluginDetailsTab = 'readme') {
+  requestedPluginTab.value = tab
+  pluginIconFailed.value = false
+  selectedPlugin.value = plugin
+  pluginComponents.value = null
   pluginComponentsError.value = false
   pluginComponentsLoading.value = false
-  selectedPlugin.value = plugin
-  pluginDetailsVisible.value = true
+  pluginDetailsOpening.value = true
   pluginReadme.value = null
-  const installedPlugin = plugins.value.find(item => item.id === plugin.id)
+  pluginDetailsVisible.value = true
+  void loadPluginDetailsContent()
+}
+
+async function loadPluginDetailsContent() {
+  const plugin = selectedPlugin.value
+  if (!plugin) return
+  const request = ++pluginDetailsRequest
+  const installedPlugin = selectedInstalledPlugin.value
   const readmeRef = installedPlugin ? 'HEAD' : getStoreReadmeRef('commit_sha' in plugin ? plugin.commit_sha : null)
-  pluginReadmeRef.value = readmeRef
 
   const componentsRequest = installedPlugin && loadPluginComponents(installedPlugin.id, request)
-  pluginReadmeLoading.value = true
   try {
     const readme = installedPlugin
       ? (await getPluginReadme(installedPlugin.id)).data.readme
       : await fetchStoreReadme(pluginDetailsRepo.value, readmeRef)
-    if (request === pluginDetailsRequest) pluginReadme.value = readme
+    if (request === pluginDetailsRequest) {
+      pluginReadmeRef.value = readmeRef
+      pluginReadme.value = readme
+    }
   } catch {
-    // README is optional and must not prevent opening plugin details.
+    if (request === pluginDetailsRequest) pluginReadme.value = null
   } finally {
-    if (request === pluginDetailsRequest) pluginReadmeLoading.value = false
+    if (request === pluginDetailsRequest) pluginDetailsOpening.value = false
   }
   await componentsRequest
 }
 
 async function loadPluginComponents(pluginId: string, request: number) {
-  pluginComponentsLoading.value = true
+  pluginComponentsLoading.value = pluginComponents.value === null || pluginComponentsError.value
   pluginComponentsError.value = false
   try {
     const res = await getPluginComponents(pluginId)
@@ -1431,17 +1563,18 @@ async function loadPluginComponents(pluginId: string, request: number) {
 }
 
 function onPluginDetailsTabKeydown(event: KeyboardEvent) {
-  const index = pluginDetailsTabs.indexOf(pluginDetailsTab.value)
+  const tabs = pluginDetailsTabs.value
+  const index = tabs.indexOf(pluginDetailsTab.value)
   let nextIndex: number
   switch (event.key) {
-    case 'ArrowLeft': nextIndex = (index + pluginDetailsTabs.length - 1) % pluginDetailsTabs.length; break
-    case 'ArrowRight': nextIndex = (index + 1) % pluginDetailsTabs.length; break
+    case 'ArrowLeft': nextIndex = (index + tabs.length - 1) % tabs.length; break
+    case 'ArrowRight': nextIndex = (index + 1) % tabs.length; break
     case 'Home': nextIndex = 0; break
-    case 'End': nextIndex = pluginDetailsTabs.length - 1; break
+    case 'End': nextIndex = tabs.length - 1; break
     default: return
   }
   event.preventDefault()
-  pluginDetailsTab.value = pluginDetailsTabs[nextIndex]!
+  requestedPluginTab.value = tabs[nextIndex]!
   document.getElementById(`plugin-details-tab-${pluginDetailsTab.value}`)?.focus()
 }
 
@@ -1540,12 +1673,15 @@ function openUpdateDialog(items: PluginUpdateQueueItem[]) {
   updateDialogVisible.value = items.length > 0
 }
 
-async function handleUpdatePlugin(plugin: PluginItem, commitSha?: string | null) {
+function handleUpdatePlugin(
+  plugin: PluginItem,
+  commitSha = pluginUpdates.value.get(plugin.id)?.commit_sha ?? null,
+  requireConfirmation = true,
+) {
   if (updatingPlugins.value.has(plugin.id)) return
-  openUpdateDialog([{
-    plugin_id: plugin.id,
-    commit_sha: commitSha === undefined ? pluginUpdates.value.get(plugin.id)?.commit_sha ?? null : commitSha,
-  }])
+  const targets = [{ plugin_id: plugin.id, commit_sha: commitSha }]
+  if (requireConfirmation) openUpdateDialog(targets)
+  else void submitUpdates(targets)
 }
 
 function openBatchUpdate() {
@@ -1586,15 +1722,8 @@ function acceptPluginTasks(tasks: PluginTask[]) {
   scheduleTaskPoll(0)
 }
 
-function resolveGhProxy(): string | undefined {
-  if (proxyStrategy.value === 'specific') return selectedProxyUrl.value
-  if (proxyStrategy.value === 'auto') return 'auto'
-  return undefined
-}
-
-async function confirmUpdate() {
-  if (enqueueingUpdates.value || !selectedUpdateItems.value.length) return
-  const items = selectedUpdateItems.value.map(item => ({ ...item, gh_proxy: resolveGhProxy() }))
+async function submitUpdates(items: PluginUpdateQueueItem[]) {
+  if (enqueueingUpdates.value || !items.length) return
   enqueueingUpdates.value = true
   submittingUpdateIds.value = new Set(items.map(item => item.plugin_id))
   try {
@@ -1615,6 +1744,7 @@ function taskStageLabel(stage: PluginTask['stage']): string {
   if (['queued', 'completed', 'failed', 'cancelled'].includes(stage)) {
     return t('plugin.task_stage_' + stage)
   }
+  if (stage === 'awaiting_confirmation') return t('plugin.task_stage_awaiting_confirmation')
   if (stage === 'extracting') return t('plugin.task_stage_extracting')
   return t('pluginStore.install_stage_' + (stage === 'installing_dependencies' ? 'dependencies' : stage))
 }
@@ -1669,8 +1799,17 @@ async function refreshPluginTasks() {
     pluginTasks.value = response.data
     taskQueueLoadError.value = false
     taskPollFailures = 0
-    if (lostTasks || response.data.some(task => ['completed', 'failed'].includes(task.status) && previous.has(task.task_id) && previous.get(task.task_id) !== task.status)) {
+    const finishedTasks = response.data.filter(task =>
+      ['completed', 'failed'].includes(task.status) && previous.has(task.task_id) && previous.get(task.task_id) !== task.status,
+    )
+    if (lostTasks || finishedTasks.length) {
       await loadPlugins()
+      const selected = selectedPlugin.value
+      if (taskQueueMounted && pluginDetailsVisible.value && selected && selectedInstalledPlugin.value
+        && finishedTasks.some(task => task.status === 'completed'
+          && (task.plugin_id ?? storeTaskItem(task)?.id) === selected.id)) {
+        void loadPluginDetailsContent()
+      }
       for (const task of response.data.filter(task => task.status === 'completed')) {
         if (task.operation === 'update' && task.plugin_id && pluginUpdates.value.get(task.plugin_id)?.commit_sha === task.commit_sha) {
           pluginUpdates.value.delete(task.plugin_id)
@@ -1690,6 +1829,43 @@ async function refreshPluginTasks() {
     scheduleTaskPoll(Math.min(30000, 1500 * 2 ** Math.min(taskPollFailures, 5)))
   } finally {
     refreshingPluginTasks.value = false
+  }
+}
+
+const answeringVersionWarning = ref(false)
+const selectedWarnings = ref<string[]>([])
+const versionWarnings = computed(() => {
+  // Wait for the worker to finish checking the rest of the queue.
+  if (pluginTasks.value.some(task => ['queued', 'running'].includes(task.status) && !task.confirmation_id)) return []
+  return pluginTasks.value.filter((task): task is PluginTask & { confirmation_id: string } => !!task.confirmation_id)
+})
+const mixedOperations = computed(() => versionWarnings.value.some(task => task.operation !== versionWarnings.value[0]?.operation))
+const versionAction = computed(() => {
+  if (mixedOperations.value) return 'plugin.continue_anyway'
+  return versionWarnings.value[0]?.operation === 'update' ? 'plugin.update_anyway' : 'plugin.install_anyway'
+})
+
+watch(versionWarnings, tasks => {
+  const ids = new Set(tasks.map(task => task.confirmation_id))
+  selectedWarnings.value = selectedWarnings.value.filter(id => ids.has(id))
+})
+
+async function answerVersionWarning(approved: boolean) {
+  if (answeringVersionWarning.value || !versionWarnings.value.length) return
+  answeringVersionWarning.value = true
+  const selected = new Set(approved ? selectedWarnings.value : [])
+  try {
+    const results = await Promise.allSettled(versionWarnings.value.map(task =>
+      selected.has(task.confirmation_id)
+        ? confirmPluginTask(task.task_id, task.confirmation_id)
+        : cancelPluginTask(task.task_id),
+    ))
+    acceptPluginTasks(results.flatMap(result => result.status === 'fulfilled' ? [result.value.data] : []))
+    if (results.some(result => result.status === 'rejected')) {
+      notify(t('plugin.version_action_failed'), 'error')
+    }
+  } finally {
+    answeringVersionWarning.value = false
   }
 }
 
@@ -1860,8 +2036,6 @@ function resetInstallForm() {
   uploadFile.value = null
   installDropzoneRef.value?.reset()
   installTab.value = 'github'
-  proxyStrategy.value = 'auto'
-  selectedProxyUrl.value = GH_PROXY_LIST[0]
 }
 
 function openInstallDialog() {
@@ -1885,12 +2059,7 @@ async function handleInstall() {
         installing.value = false
         return
       }
-      const ghProxy = proxyStrategy.value === 'specific'
-        ? selectedProxyUrl.value
-        : proxyStrategy.value === 'auto'
-          ? 'auto'
-          : null
-      const response = await enqueueGithubInstall({ repo_url: repoUrl, gh_proxy: ghProxy })
+      const response = await enqueueGithubInstall({ repo_url: repoUrl })
       acceptPluginTasks([response.data])
     } else {
       if (!uploadFile.value) {
@@ -2290,9 +2459,7 @@ const storeInstallTask = computed(() => pluginTasks.value.find(task => task.task
 const storeInstallPending = computed(() => !!storeInstallTask.value && ['queued', 'running'].includes(storeInstallTask.value.status))
 const storeInstallStageLabel = computed(() => {
   const stage = storeInstallTask.value?.stage
-  if (!stage) return ''
-  if (stage === 'extracting') return taskStageLabel(stage)
-  return t('pluginStore.install_stage_' + (stage === 'installing_dependencies' ? 'dependencies' : stage))
+  return stage ? taskStageLabel(stage) : ''
 })
 
 function storeTaskItem(task: PluginTask): PluginStoreItem | undefined {
@@ -2335,6 +2502,10 @@ const storeInstallRepo = computed(() => {
   }
 })
 const sourceManageVisible = ref(false)
+const showSourceForm = ref(false)
+const addingSource = ref(false)
+const sourceNameInput = ref<InstanceType<typeof UiInput>>()
+const addSourceButton = ref<HTMLButtonElement>()
 const newSourceName = ref('')
 const newSourceUrl = ref('')
 const storeSearchTerm = ref('')
@@ -2478,17 +2649,27 @@ async function loadSourcesFromBackend() {
   }
 }
 
-async function openSourceManage() {
-  await loadSourcesFromBackend()
+async function toggleSourceForm(open: boolean) {
+  showSourceForm.value = open
   newSourceName.value = ''
   newSourceUrl.value = ''
+  await nextTick()
+  if (open) sourceNameInput.value?.focus()
+  else addSourceButton.value?.focus()
+}
+
+async function openSourceManage() {
+  await loadSourcesFromBackend()
+  showSourceForm.value = !pluginSources.value.length
   sourceManageVisible.value = true
+  if (showSourceForm.value) await toggleSourceForm(true)
 }
 
 async function addNewSource() {
   const name = newSourceName.value.trim()
   const url = newSourceUrl.value.trim()
-  if (!name || !url) return
+  if (addingSource.value || !name || !url) return
+  addingSource.value = true
   try {
     const created = await apiAddSource(name, url)
     pluginSources.value.push(created)
@@ -2496,12 +2677,13 @@ async function addNewSource() {
     if (!currentStoreSource.value) {
       await switchToSource(created)
     }
-    newSourceName.value = ''
-    newSourceUrl.value = ''
+    await toggleSourceForm(false)
     notify(t('pluginStore.source_added'), 'success')
   } catch (e: any) {
     const msg = e?.response?.data?.detail || e?.message || ''
     notify(`${t('pluginStore.source_add_error')}${msg ? ': ' + msg : ''}`, 'error')
+  } finally {
+    addingSource.value = false
   }
 }
 
@@ -2583,19 +2765,20 @@ function handleStoreInstall(item: PluginStoreItem) {
   storeInstallVisible.value = true
 }
 
-async function startStoreInstall() {
-  const item = storeInstallTarget.value
-  if (!item?.repo || installing.value || storeInstallTaskId.value) return
+async function startStoreInstall(item: PluginStoreItem | null, trackInModal = true) {
+  if (!item?.repo || item.installed || installing.value || pendingStoreInstall(item)) return
+  if (trackInModal && storeInstallTaskId.value) return
   installing.value = true
   try {
     const response = await enqueueGithubInstall({
       repo_url: item.repo,
       display_name: storePluginName(item),
-      gh_proxy: resolveGhProxy(),
       commit_sha: item.commit_sha,
     })
     acceptPluginTasks([response.data])
-    storeInstallTaskId.value = response.data.task_id
+    if (trackInModal && storeInstallTarget.value === item && !storeInstallTaskId.value) {
+      storeInstallTaskId.value = response.data.task_id
+    }
     notify(t('plugin.task_queued'), 'success')
   } catch (e: any) {
     notify(e?.response?.data?.detail || t('pluginStore.install_failed'), 'error')
@@ -2604,10 +2787,10 @@ async function startStoreInstall() {
   }
 }
 
-async function handleStoreUpdate(item: PluginStoreItem) {
+function handleStoreUpdate(item: PluginStoreItem, requireConfirmation = true) {
   const plugin = plugins.value.find(p => p.id === item.id)
   if (!plugin) return
-  await handleUpdatePlugin(plugin, item.commit_sha)
+  handleUpdatePlugin(plugin, item.commit_sha, requireConfirmation)
 }
 
 onMounted(async () => {

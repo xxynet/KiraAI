@@ -61,6 +61,9 @@ export interface OverviewResponse {
   message_hourly: HourlyMessageCount[]
   message_by_platform: PlatformMessageCount[]
   llm_summary: LLMSummary
+  cache_hit_hourly: CacheHitHourlyPoint[]
+  cache_hit_since_ts: number
+  cache_hit_avg: number | null
 }
 
 export interface HourlyMessageCount {
@@ -94,6 +97,15 @@ export interface LLMSummary {
   by_model: LLMModelStat[]
 }
 
+export interface CacheHitHourlyPoint {
+  hour_ts: number
+  model: string
+  hit_rate: number
+  cached_tokens: number
+  input_tokens: number
+  calls: number
+}
+
 export interface VersionResponse {
   version: string
 }
@@ -125,13 +137,58 @@ export interface ProviderResponse extends ProviderBase {
   type_icon_dark?: string | null
 }
 
-export interface ModelCreateRequest {
-  model_type: string
+export type ModelModality = 'text' | 'image' | 'audio' | 'video' | 'pdf'
+
+export interface ModelCapabilities {
+  reasoning?: boolean
+  tool_call?: boolean
+  structured_output?: boolean
+  temperature?: boolean
+  attachment?: boolean
+  input_modalities?: ModelModality[]
+  output_modalities?: ModelModality[]
+}
+
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'default'
+
+export interface ModelMetadata {
+  family?: string
+  canonical_model_id?: string
+  capabilities?: ModelCapabilities
+  limits?: { context?: number; input?: number; output?: number }
+  reasoning_options?: {
+    toggle?: boolean
+    efforts?: ReasoningEffort[]
+  }
+  pricing?: Partial<Record<'input' | 'output' | 'cache_read' | 'cache_write' | 'reasoning' | 'input_audio' | 'output_audio', number>>
+  release_date?: string
+  last_updated?: string
+  knowledge?: string
+  open_weights?: boolean
+  status?: 'alpha' | 'beta' | 'deprecated'
+}
+
+export interface RemoteModelInfo {
+  id: string
+  name?: string
+  description?: string
+  metadata?: ModelMetadata
+}
+
+export interface ConfiguredModel {
   model_name: string
+  metadata?: ModelMetadata
   config: Record<string, any>
 }
 
+export type ProviderModels = Record<string, Record<string, ConfiguredModel>>
+
+export interface ModelCreateRequest extends ConfiguredModel {
+  model_type: string
+}
+
 export interface ModelUpdateRequest {
+  metadata?: ModelMetadata
   model_name?: string
   config: Record<string, any>
 }
@@ -169,7 +226,13 @@ export interface QRCodeLoginPollResponse {
   message: string
 }
 
+export interface AdapterError {
+  message: string
+  traceback: string
+}
+
 export interface AdapterResponse extends AdapterBase {
+  error: AdapterError | null
   id: string
   platform_display_name: string
   platform_locales: Record<string, Record<string, string>>
@@ -241,6 +304,7 @@ export interface PluginItem {
 
 export interface PluginComponent {
   type: 'tool' | 'tag' | 'hook' | 'page' | 'api' | 'websocket' | 'static' | 'widget' | 'provider' | 'adapter' | 'adapter_capability'
+    | 'skill' | 'subagent' | 'webui_theme'
   name: string
   description: string | Record<string, string>
 }
@@ -257,36 +321,10 @@ export interface PluginInstallGithubRequest {
   commit_sha?: string | null
 }
 
-export interface PluginInstallResult extends PluginItem {
-  warnings: string[]
-}
-
-export interface PluginInstallTask {
-  task_id: string
-  repo_url: string
-  commit_sha?: string | null
-  status: 'installing' | 'completed' | 'failed' | 'cancelled'
-  stage: 'downloading' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
-  plugin_id?: string | null
-  error?: string | null
-  warnings: string[]
-}
-
 export interface PluginUpdateQueueItem {
   plugin_id: string
   gh_proxy?: string | null
   commit_sha?: string | null
-}
-
-export interface PluginUpdateTask {
-  task_id: string
-  plugin_id: string
-  name: string
-  commit_sha?: string | null
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-  stage: 'queued' | 'downloading' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
-  error?: string | null
-  warnings: string[]
 }
 
 export interface PluginTask {
@@ -298,7 +336,10 @@ export interface PluginTask {
   repo_url: string | null
   commit_sha?: string | null
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-  stage: 'queued' | 'downloading' | 'extracting' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
+  required_core_version?: string | null
+  current_core_version?: string | null
+  confirmation_id?: string | null
+  stage: 'awaiting_confirmation' | 'queued' | 'downloading' | 'extracting' | 'installing_dependencies' | 'loading' | 'completed' | 'failed' | 'cancelled'
   error?: string | null
   warnings: string[]
 }
@@ -405,7 +446,7 @@ export interface SessionItem {
   id: string
   adapter_name: string
   session_type: string
-  session_id: string
+  peer_id: string
   title?: string
   description?: string
   capabilities?: SessionCapabilities | null
@@ -455,7 +496,14 @@ export interface ReleaseItem {
   draft: boolean
 }
 
+export interface UpdateNotice {
+  previous_version: string
+  current_version: string
+  updated_at: string
+}
+
 export interface ReleasesResponse {
+  update_tags: string[]
   current_version: string
   releases: ReleaseItem[]
 }
@@ -482,7 +530,7 @@ export interface ScopeResponse {
   mcp_scopes: Record<string, ScopeEntry>
   skill_scopes: Record<string, ScopeEntry>
   subagent_scopes: Record<string, ScopeEntry>
-  sessions: { id: string; adapter: string; type: string; session_id: string; title: string }[]
+  sessions: { id: string; adapter: string; type: string; peer_id: string; title: string }[]
   mcp_servers: { id: string; name: string; enabled: boolean }[]
   skills: { name: string; enabled: boolean }[]
   subagent_presets: { id: string; name: string; enabled: boolean }[]

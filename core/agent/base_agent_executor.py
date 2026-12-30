@@ -11,10 +11,12 @@ from asyncio import (
 )
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import count
+from time import perf_counter
 from typing import Generic, Literal, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError
@@ -27,9 +29,11 @@ from core.provider import (
     LLMModelClient,
     LLMRequest,
     LLMResponse,
+    LLMStreamChunk,
     ModelInfo,
     ProviderAPIError,
 )
+from core.provider.token_usage import TokenUsage
 from core.utils.media_refs import MEDIA_REF_TYPE
 
 from .config import AgentExecutionConfig
@@ -47,6 +51,9 @@ class BaseAgentExecutionContext:
 
     messages: list[OpenAIMessage] = field(default_factory=list)
     new_messages: list[OpenAIMessage] = field(default_factory=list)
+    current_model: ModelInfo | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         self.messages[:] = [
@@ -73,6 +80,15 @@ class AgentStepResult:
     assistant_message: OpenAIMessage | None = None
 
 
+@dataclass
+class AgentStreamDelta:
+    """Provisional model delta; only a completed step commits it to history."""
+
+    chunk: LLMStreamChunk
+    model: ModelInfo
+    step_index: int
+
+
 ContextT = TypeVar("ContextT", bound=BaseAgentExecutionContext)
 AgentExecutorState = Literal["idle", "running", "stopping", "done"]
 
@@ -87,6 +103,7 @@ class _AgentRunState:
     abort_requested: Event = field(default_factory=Event)
     step_index: int = 0
     model: ModelInfo | None = None
+    streaming: bool = False
 
 
 class BaseAgentExecutor(Generic[ContextT]):
@@ -430,8 +447,22 @@ class BaseAgentExecutor(Generic[ContextT]):
         on_result is reserved for the start() task driver. The context and optional
         request are supplied when constructing the executor.
         """
+        async with aclosing(self._run_session(streaming=False)) as iterator:
+            async for result in iterator:
+                yield result
+
+    async def run_stream(self) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
+        """Yield model deltas and completed agent steps."""
+        async with aclosing(self._run_session(streaming=True)) as iterator:
+            async for result in iterator:
+                yield result
+
+    async def _run_session(
+        self, *, streaming: bool
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         ctx = self.context
         run_state = self._begin_run()
+        run_state.streaming = streaming
         iterator = self._iterate_run(ctx, run_state)
         try:
             async for result in iterator:
@@ -446,7 +477,7 @@ class BaseAgentExecutor(Generic[ContextT]):
         self,
         ctx: ContextT,
         run_state: _AgentRunState,
-    ) -> AsyncIterator[AgentStepResult]:
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         iterator = None
         if ctx.new_messages is self._last_turn_messages:
             # Keep caller-added inputs while leaving previous results intact.
@@ -456,6 +487,9 @@ class BaseAgentExecutor(Generic[ContextT]):
                 iterator = self._run(ctx, run_state)
                 last_step = None
                 async for result in iterator:
+                    if isinstance(result, AgentStreamDelta):
+                        yield result
+                        continue
                     last_step = result
                     if result.is_final:
                         run_state.accepting_steering = False
@@ -482,7 +516,9 @@ class BaseAgentExecutor(Generic[ContextT]):
                 ) or not self._queued_messages:
                     return
                 message = self._queued_messages.popleft()
+                streaming = run_state.streaming
                 run_state = self._create_run_state()
+                run_state.streaming = streaming
                 ctx.new_messages = []
                 run_state.pending_messages.append(message)
                 self._run_state = run_state
@@ -500,7 +536,7 @@ class BaseAgentExecutor(Generic[ContextT]):
         self,
         ctx: ContextT,
         run_state: _AgentRunState,
-    ) -> AsyncIterator[AgentStepResult]:
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         request = run_state.request
         model_group = run_state.model_group
         config = run_state.config
@@ -555,6 +591,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                 if run_state.abort_requested.is_set():
                     return
                 run_state.model = model.model
+                ctx.current_model = model.model
                 provider_name = model.model.provider_name
                 model_name = model.model.model_name
                 try:
@@ -562,7 +599,75 @@ class BaseAgentExecutor(Generic[ContextT]):
                     await self.hooks.on_llm_request(ctx, request)
                     if run_state.abort_requested.is_set():
                         return
-                    llm_resp = await model.chat(request)
+                    if not run_state.streaming:
+                        llm_resp = await model.chat(request)
+                    else:
+                        started = perf_counter()
+                        text_parts: list[str] = []
+                        reasoning_parts: list[str] = []
+                        tool_fragments: dict[int, dict] = {}
+                        complete_tools: list[dict] = []
+                        usage = TokenUsage()
+                        final_received = False
+                        fallback_response = None
+                        async with aclosing(model.chat_stream(request)) as stream:
+                            async for chunk in stream:
+                                if run_state.abort_requested.is_set():
+                                    return
+                                text_parts.append(chunk.delta_text)
+                                reasoning_parts.append(chunk.delta_reasoning)
+                                for fragment in chunk.tool_calls_delta:
+                                    if "index" not in fragment:
+                                        complete_tools.append(deepcopy(fragment))
+                                        continue
+                                    tool = tool_fragments.setdefault(
+                                        fragment["index"],
+                                        {
+                                            "id": "",
+                                            "type": "function",
+                                            "function": {"name": "", "arguments": ""},
+                                        },
+                                    )
+                                    if fragment.get("id"):
+                                        tool["id"] = fragment["id"]
+                                    function = fragment.get("function") or {}
+                                    tool["function"]["name"] += (
+                                        function.get("name") or ""
+                                    )
+                                    tool["function"]["arguments"] += (
+                                        function.get("arguments") or ""
+                                    )
+                                if chunk.usage is not None:
+                                    usage = usage.merge(chunk.usage)
+                                final_received |= chunk.is_final
+                                if chunk.response is not None:
+                                    fallback_response = chunk.response
+                                yield AgentStreamDelta(
+                                    chunk=chunk,
+                                    model=model.model,
+                                    step_index=step_index,
+                                )
+                                if run_state.abort_requested.is_set():
+                                    return
+                        if not final_received:
+                            raise ProviderAPIError(
+                                "LLM stream ended without a final chunk"
+                            )
+                        # Read through EOF: usage can arrive after the finish marker.
+                        if fallback_response is not None:
+                            llm_resp = fallback_response
+                        else:
+                            llm_resp = LLMResponse(
+                                text_response="".join(text_parts),
+                                reasoning_content="".join(reasoning_parts),
+                                tool_calls=complete_tools
+                                + [
+                                    tool_fragments[index]
+                                    for index in sorted(tool_fragments)
+                                ],
+                                time_consumed=perf_counter() - started,
+                            )
+                            llm_resp.usage = usage
                     if model_idx > 0:
                         llm_logger.info(
                             f"[{sid}] Successfully switched to model: {model_name} ({provider_name})"
@@ -653,6 +758,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                     role="assistant",
                     content=assistant_content,
                     reasoning_content=reasoning,
+                    _extra=llm_resp.message_extra,
                 )
                 self._append_messages(ctx, run_state, msg)
                 yield AgentStepResult(
@@ -692,6 +798,7 @@ class BaseAgentExecutor(Generic[ContextT]):
                 content=assistant_content,
                 tool_calls=answered_tool_calls,
                 reasoning_content=reasoning,
+                _extra=llm_resp.message_extra,
             )
             tool_msgs = self._build_tool_messages(llm_resp.tool_results)
             self._append_messages(ctx, run_state, msg, *tool_msgs)

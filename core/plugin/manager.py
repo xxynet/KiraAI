@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import copy
 import importlib
@@ -11,15 +12,15 @@ import sys
 import types
 import uuid
 from collections.abc import Callable
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from core.adapter import AdapterManager
 from core.adapter.base import BaseAdapter, BaseCapability
+from core.agent.skills_mgr import SkillInfo, SkillsManager, select_unique_skills
 from core.agent.subagent_presets import (
     PluginSubAgentRegistration,
     validate_preset_scope,
@@ -27,7 +28,7 @@ from core.agent.subagent_presets import (
 from core.agent.subagent_presets import (
     SubAgentPreset as StoredSubAgentPreset,
 )
-from core.config import VERSION, ConfigError
+from core.config import ConfigError
 from core.config.config_field import BaseConfigField, SectionField, build_fields
 from core.logging_manager import get_logger
 from core.provider import BaseProvider
@@ -35,7 +36,6 @@ from core.provider.model_migration import (
     migrate_model_select_fields,
     write_migrated_model_config,
 )
-from core.tag import BaseTag, tag_registry
 from core.utils.path_utils import (
     get_config_path,
     get_data_path,
@@ -45,11 +45,15 @@ from core.utils.tool_utils import BaseTool
 
 from . import registry
 from .base import BasePlugin
+from .component_bindings import PluginComponentBindings
 from .components import PluginComponents
-from .handlers import event_handler_reg
 from .metadata import PluginInfo
 from .plugin_context import PluginContext
-from .plugin_installer import install_requirements
+from .plugin_installer import (
+    check_core_version,
+    cleanup_plugin_downloads,
+    install_requirements,
+)
 from .subagent import SubAgentPreset
 
 if TYPE_CHECKING:
@@ -62,21 +66,6 @@ PLUGIN_DATA_DIR = get_data_path() / "plugin_data"
 PLUGIN_CONFIG_DIR = get_config_path() / "plugins"
 PLUGIN_STATE_FILE = get_config_path() / "plugins.json"
 BUILTIN_PLUGINS_DIR = Path(__file__).parent / "builtin_plugins"
-
-
-def _build_tag_inst(
-    tag_name: str, tag_description: str, func: Callable, tag_parent: str | None = "msg"
-):
-    class TagInst(BaseTag):
-        name = tag_name
-        description = tag_description
-        parent = tag_parent
-
-        async def handle(self, value: str, **kwargs) -> Any:
-            res = await func(value, **kwargs)
-            return res
-
-    return TagInst()
 
 
 def _compare_versions(current: str, latest: str) -> bool:
@@ -102,6 +91,7 @@ class PluginManager:
         self.plugin_enabled: dict[str, bool] = {}
         self._web_app = None
         self._web_bindings = None
+        self.component_bindings = PluginComponentBindings(self)
 
         self._load_plugin_state()
 
@@ -268,7 +258,7 @@ class PluginManager:
         return bool(manifest.get("uninstallable", False))
 
     def get_plugin_id_for_module(self, module_name: str) -> str | None:
-        return registry._module_to_plugin.get(module_name)
+        return registry.get_plugin_id_for_module(module_name)
 
     def get_plugin_schema(self, name: str) -> list[BaseConfigField]:
         return registry._plugin_schemas.get(name, [])
@@ -428,6 +418,83 @@ class PluginManager:
             f"No {kind} class inheriting from {names} found in {module.__name__}"
         )
 
+    def _load_plugin_skills(
+        self, plugin_id: str, relative_path: str
+    ) -> list[SkillInfo]:
+        """Read one explicit skill or its immediate children, isolating failures."""
+        directory = self._resolve_plugin_component_dir(plugin_id, relative_path)
+        single = os.path.lexists(directory / "SKILL.md")
+        candidates = [directory] if single else sorted(directory.iterdir())
+        loaded = []
+        for path in candidates:
+            try:
+                if not single and not path.is_dir():
+                    continue
+                if path.resolve(strict=True) != path:
+                    raise ValueError("Skill directory must not be a link")
+                markdown = path / "SKILL.md"
+                if not single and not os.path.lexists(markdown):
+                    continue
+                if markdown.resolve(strict=True) != markdown or not markdown.is_file():
+                    raise ValueError(
+                        "Expected a regular SKILL.md inside the skill directory"
+                    )
+                skill = SkillsManager.parse_skill_info(path)
+                if skill is None:
+                    continue
+                if (
+                    skill.name.startswith("_")
+                    or "/" in skill.name
+                    or "\\" in skill.name
+                ):
+                    raise ValueError(f"Invalid plugin skill name: {skill.name!r}")
+                skill.plugin_id = plugin_id
+                loaded.append(skill)
+            except Exception:
+                logger.exception(
+                    f"Failed to load skill from plugin '{plugin_id}' at {path}"
+                )
+        return loaded
+
+    async def register_plugin_skill(
+        self, plugin_id: str, relative_path: str
+    ) -> list[SkillInfo]:
+        owner = self.plugin_instances.get(plugin_id)
+        if owner is None:
+            raise RuntimeError(f"Plugin '{plugin_id}' is not loaded")
+        manager = self.ctx.skills_mgr
+
+        skills = await asyncio.to_thread(
+            self._load_plugin_skills, plugin_id, relative_path
+        )
+        if self.plugin_instances.get(plugin_id) is not owner:
+            raise RuntimeError(
+                f"Plugin '{plugin_id}' was unloaded during skill registration"
+            )
+        with manager.skills_lock:
+            registered = select_unique_skills(skills, manager.skills_info)
+            for skill in registered:
+                manager.apply_enabled(skill)
+            manager.skills_info = manager.skills_info + registered
+        if registered:
+            comp = registry._ensure_components(plugin_id)
+            for skill in registered:
+                comp.register_skill(skill)
+        return [replace(skill) for skill in registered]
+
+    async def unregister_plugin_skill(self, plugin_id: str, name: str) -> bool:
+        comp = registry._plugin_components.get(plugin_id)
+        if comp is None:
+            return False
+        skill = comp.unregister_skill(name)
+        if skill is None:
+            return False
+        manager = self.ctx.skills_mgr
+        with manager.skills_lock:
+            before = len(manager.skills_info)
+            manager.skills_info = [s for s in manager.skills_info if s is not skill]
+            return len(manager.skills_info) != before
+
     def _subagent_preset_store(self):
         manager = getattr(self.ctx, "subagent_mgr", None)
         if manager is None:
@@ -561,6 +628,7 @@ class PluginManager:
         removed = self.ctx.provider_mgr.unregister_provider_type(
             provider_format, metadata["class"]
         )
+        await self.ctx.provider_mgr.wait_for_client_cleanup()
         logger.info(
             f"Unregistered Provider format {provider_format} from plugin {plugin_id}"
         )
@@ -680,77 +748,13 @@ class PluginManager:
         return dict(comp.tools) if comp else {}
 
     def _register_plugin_tools_for(self, plugin_id: str) -> None:
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        plugin_instance = self.plugin_instances.get(plugin_id)
-        tool_names: list[str] = []
-        for tool_name, meta in comp.tools.items():
-            func = comp.tool_funcs.get(tool_name)
-            if not func:
-                continue
-            bound_func = func
-            if plugin_instance is not None and hasattr(plugin_instance, func.__name__):
-                bound_func = getattr(plugin_instance, func.__name__)
-            self.ctx.tool_mgr.register_tool(
-                name=tool_name,
-                description=meta.get("description", ""),
-                parameters=meta.get("parameters") or {},
-                func=bound_func,
-            )
-            tool_names.append(tool_name)
-        if tool_names:
-            logger.info(
-                f"Registered {len(tool_names)} tools from {plugin_id}: {tool_names}"
-            )
+        self.component_bindings.register_declared(plugin_id, "tool")
 
-    def _register_plugin_hooks_for(self, plugin_id: str):
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        plugin_instance = self.plugin_instances.get(plugin_id)
-        for hook in comp.hooks:
-            bound_handler = hook.handler
-            if (
-                plugin_instance is not None
-                and bound_handler is not None
-                and hasattr(plugin_instance, bound_handler.__name__)
-            ):
-                candidate = getattr(plugin_instance, bound_handler.__name__)
-                if candidate is not None:
-                    bound_handler = candidate
-            hook.handler = bound_handler
-            event_handler_reg.register(hook)
-        if comp.hooks:
-            logger.info(f"Registered {len(comp.hooks)} hooks from {plugin_id}")
+    def _register_plugin_hooks_for(self, plugin_id: str) -> None:
+        self.component_bindings.register_declared(plugin_id, "hook")
 
     def _register_plugin_tags_for(self, plugin_id: str) -> None:
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        plugin_instance = self.plugin_instances.get(plugin_id)
-        tag_names: list[str] = []
-        for tag_meta in comp.tags:
-            tag_name = tag_meta["name"]
-            func = comp.tag_funcs.get(tag_name)
-            if not func:
-                continue
-            bound_func = func
-            if plugin_instance is not None and hasattr(plugin_instance, func.__name__):
-                bound_func = getattr(plugin_instance, func.__name__)
-            tag_registry.register(
-                _build_tag_inst(
-                    tag_name,
-                    tag_meta["description"],
-                    bound_func,
-                    tag_meta.get("parent", "msg"),
-                )
-            )
-            tag_names.append(tag_name)
-        if tag_names:
-            logger.info(
-                f"Registered {len(tag_names)} tags from {plugin_id}: {tag_names}"
-            )
+        self.component_bindings.register_declared(plugin_id, "tag")
 
     def register_plugin_tools(self) -> None:
         for plugin_id in registry._plugin_components:
@@ -805,6 +809,8 @@ class PluginManager:
             comp.adapter_capabilities.clear()
         if not comp:
             return
+        for skill in list(comp.skills):
+            await self.unregister_plugin_skill(plugin_id, skill.name)
         for preset_id in list(comp.subagents):
             try:
                 await self.unregister_plugin_subagent(plugin_id, preset_id)
@@ -857,33 +863,7 @@ class PluginManager:
 
     def _cleanup_plugin_registration(self, plugin_id: str) -> None:
         self.clear_plugin_webui_theme(plugin_id)
-        comp = registry._plugin_components.get(plugin_id)
-        if not comp:
-            return
-        # clean up tool registration
-        if self.ctx and getattr(self.ctx, "tool_mgr", None):
-            for tool_name in list(comp.tools.keys()):
-                try:
-                    self.ctx.tool_mgr.unregister_tool(tool_name)
-                except Exception as e:
-                    logger.error(
-                        f"Failed to unregister tool {tool_name} for plugin {plugin_id}: {e}"
-                    )
-
-        # clean up hook registration
-        for hook in comp.hooks:
-            event_handler_reg.del_handler(hook)
-
-        # clean up tag registration
-        for tag in comp.tags:
-            tag_registry.unregister(tag.get("name"))
-
-        # Widget declarations are module-level metadata, just like API and page
-        # declarations.  Keep them across disable/enable so init_plugin() can
-        # make them available again without re-importing the plugin module.
-
-        # clean up FastAPI routes (API routes, page routes, static mounts)
-        self._remove_plugin_routes(plugin_id)
+        self.component_bindings.cleanup(plugin_id)
 
     def _load_plugin_config_from_file(self, plugin_id: str) -> dict[str, Any]:
         PLUGIN_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -948,6 +928,7 @@ class PluginManager:
         self.plugin_dir.mkdir(parents=True, exist_ok=True)
         self.plugin_data_dir.mkdir(parents=True, exist_ok=True)
 
+        await asyncio.to_thread(cleanup_plugin_downloads)
         await self._discover_builtin_plugins()
         await self._discover_user_plugins()
 
@@ -1021,6 +1002,13 @@ class PluginManager:
                     f"Plugin {plugin_id} still failed after dependency install"
                 )
 
+    def _record_initialization_error(self, plugin_id: str, message: str) -> None:
+        logger.error(message)
+        info = self.get_plugin_info(plugin_id)
+        if info is not None:
+            info.status = "error"
+            info.error = message
+
     async def init_plugin(self, plugin_id: str | None = None):
         if plugin_id is None:
             for pid in list(registry._plugin_classes.keys()):
@@ -1062,7 +1050,9 @@ class PluginManager:
         try:
             instance = plugin_cls(self.ctx, cfg)
         except Exception as e:
-            logger.error(f"Failed to instantiate plugin {plugin_id}: {e}")
+            self._record_initialization_error(
+                plugin_id, f"Failed to instantiate plugin {plugin_id}: {e}"
+            )
             self.clear_plugin_webui_theme(plugin_id)
             return
         self.plugin_instances[plugin_id] = instance
@@ -1071,11 +1061,13 @@ class PluginManager:
             await instance.initialize()
             initialized = True
         except BaseException as e:
-            logger.error(f"Failed to initialize plugin {plugin_id}: {e}")
             self.plugin_instances.pop(plugin_id, None)
-            await self._cleanup_plugin_runtime_components(plugin_id)
+            await self._cleanup_plugin_components(plugin_id)
             if not isinstance(e, Exception):
                 raise
+            self._record_initialization_error(
+                plugin_id, f"Failed to initialize plugin {plugin_id}: {e}"
+            )
         if initialized:
             self._register_plugin_tools_for(plugin_id)
             self._register_plugin_hooks_for(plugin_id)
@@ -1087,6 +1079,10 @@ class PluginManager:
                 bindings.register_pages(plugin_id)
                 bindings.register_static(plugin_id)
             self._register_plugin_widgets_for(plugin_id)
+            info = self.get_plugin_info(plugin_id)
+            if info is not None:
+                info.error = None
+                info.status = "ready"
 
     async def terminate(self, plugin_id: str | None = None):
         """Terminate a specific plugin if plugin_id is given, terminate all if not given"""
@@ -1231,29 +1227,6 @@ class PluginManager:
         await self.init()
 
     @staticmethod
-    def _check_core_version(core_version_spec: str) -> str | None:
-        """Check if the current KiraAI version satisfies the given specifier string.
-
-        Returns None if compatible, or an error message string if not.
-        """
-        try:
-            spec = SpecifierSet(core_version_spec, prereleases=True)
-        except InvalidSpecifier:
-            return f"Invalid core_version specifier: {core_version_spec}"
-
-        current = VERSION.lstrip("v")
-        try:
-            ver = Version(current)
-        except InvalidVersion:
-            return f"Cannot parse current KiraAI version: {VERSION}"
-
-        if ver not in spec:
-            return (
-                f"Requires KiraAI {core_version_spec}, but current version is {VERSION}"
-            )
-        return None
-
-    @staticmethod
     def _build_plugin_info(
         plugin_id: str,
         manifest: dict,
@@ -1326,16 +1299,11 @@ class PluginManager:
         # Check core_version compatibility
         core_version_spec = manifest.get("core_version")
         if core_version_spec:
-            error = self._check_core_version(str(core_version_spec))
+            error = check_core_version(str(core_version_spec))
             if error:
-                registry._plugin_load_errors[plugin_id] = {
-                    "manifest": manifest,
-                    "error": error,
-                }
-                registry._plugin_infos[plugin_id].error = error
-                registry._plugin_infos[plugin_id].status = "error"
-                logger.warning(f"Plugin {plugin_id} skipped: {error}")
-                return None
+                logger.warning(
+                    f"Loading plugin {plugin_id} despite version mismatch: {error}"
+                )
 
         schema_fields: list[BaseConfigField] = []
         if schema_path.exists():
@@ -1429,8 +1397,11 @@ class PluginManager:
         """
         Dynamically load and initialize a single plugin from the given directory.
 
-        Safe to call at runtime (e.g. after installing a new plugin). If the
-        plugin was already loaded, it is terminated and reloaded cleanly.
+        Newly installed plugins can be loaded directly at runtime. To reload
+        an existing plugin, first call `await self.prepare_plugin_reload(plugin_id)`
+        to clean up its runtime registrations before this method replaces its
+        component records.
+
         Returns the plugin_id on success, or None if loading failed.
 
         When *auto_install* is True and the import fails with ModuleNotFoundError,

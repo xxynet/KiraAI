@@ -22,7 +22,8 @@ if not errorlevel 1 (
 echo [1/4] Testing pip mirrors...
 
 set "MIRROR_URL="
-set "BEST_SPEED=0"
+set "BEST_SPEED=-1"
+set "REACHABLE_MIRRORS="
 
 for %%M in (
     "pypi.org|https://pypi.org/simple/"
@@ -80,35 +81,45 @@ if errorlevel 1 (
 )
 
 echo [4/4] Installing dependencies...
-if defined MIRROR_URL (
-    set "MIRROR=-i !MIRROR_URL!"
-) else (
+if not defined MIRROR_URL (
     echo   All mirrors unreachable, using default PyPI.
-    set "MIRROR=-i https://pypi.org/simple/"
+    set "MIRROR_URL=https://pypi.org/simple/"
 )
 
 if "!USE_UV!"=="1" (
-    uv pip install --python ".\venv\Scripts\python.exe" --upgrade pip !MIRROR!
+    uv pip install --python ".\venv\Scripts\python.exe" --upgrade pip -i "!MIRROR_URL!"
 ) else (
-    python -m pip install --upgrade pip !MIRROR!
+    python -m pip install --upgrade pip -i "!MIRROR_URL!"
 )
-if errorlevel 1 (
-    echo Failed to upgrade pip.
-    pause
-    exit /b 1
+if errorlevel 1 echo Warning: Failed to upgrade pip. Continuing with dependency installation.
+
+call :install_requirements "!MIRROR_URL!"
+if not errorlevel 1 goto :install_done
+
+for %%M in (!REACHABLE_MIRRORS!) do (
+    if /i not "%%M"=="!MIRROR_URL!" (
+        echo   Retrying dependency installation with %%M
+        call :install_requirements "%%M"
+        if not errorlevel 1 goto :install_done
+    )
 )
 
+echo   Retrying dependency installation with !MIRROR_URL!
+call :install_requirements "!MIRROR_URL!"
+if not errorlevel 1 goto :install_done
+
+echo Failed to install dependencies.
+pause
+exit /b 1
+
+:install_requirements
 if "!USE_UV!"=="1" (
-    uv pip install --python ".\venv\Scripts\python.exe" -r requirements.txt !MIRROR!
+    uv pip install --python ".\venv\Scripts\python.exe" -r requirements.txt -i "%~1"
 ) else (
-    python -m pip install -r requirements.txt !MIRROR!
+    python -m pip install -r requirements.txt -i "%~1"
 )
-if errorlevel 1 (
-    echo Failed to install dependencies.
-    pause
-    exit /b 1
-)
-goto :install_done
+if errorlevel 1 exit /b 1
+exit /b 0
 
 :test_mirror
 set "T=" & set "SPEED=" & set "HTTP=" & set "OK=" & set "SPEED_INT="
@@ -116,6 +127,7 @@ for /f "tokens=1-3" %%A in ('curl -s -o NUL -r 0-32767 -w "%%{http_code} %%{time
 if "!HTTP!"=="200" set "OK=1"
 if "!HTTP!"=="206" set "OK=1"
 if defined OK (
+    set "REACHABLE_MIRRORS=!REACHABLE_MIRRORS! !URL!"
     for /f "tokens=1 delims=." %%S in ("!SPEED!") do set "SPEED_INT=%%S"
     if not defined SPEED_INT set "SPEED_INT=0"
     call :parse_ms "!T!" MS

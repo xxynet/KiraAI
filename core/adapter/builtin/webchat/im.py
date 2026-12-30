@@ -15,7 +15,12 @@ class WebChatIMCapability(IMCapability):
     _SUPPORTED_ELEMENTS = ["text", "img", "record", "video", "file", "sticker", "reply"]
 
     def receive_message(
-        self, message_id: str, chain: MessageChain, profile: dict
+        self,
+        message_id: str,
+        chain: MessageChain,
+        profile: dict,
+        *,
+        effect: str | None = None,
     ) -> None:
         """Publish a regular direct-message event; plugins own its reply strategy."""
         timestamp = int(time.time())
@@ -28,13 +33,18 @@ class WebChatIMCapability(IMCapability):
                     message_id=message_id,
                     self_id="webchat",
                     timestamp=timestamp,
-                    bot=User("webchat", profile["peer_nickname"]),
+                    bot=self.bot,
                     sender=User("admin", profile["nickname"]),
                     chain=chain,
+                    extra={"webchat_effect": effect} if effect else None,
                     is_mentioned=True,
                 ),
             )
         )
+
+    @property
+    def bot(self) -> User | None:
+        return User("webchat", self.adapter.peer_nickname)
 
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements)

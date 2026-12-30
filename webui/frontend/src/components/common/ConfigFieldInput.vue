@@ -4,8 +4,18 @@
       {{ label }}
     </label>
 
+    <OptionPicker
+      v-if="isMultiSelectLike(field.type) && (field.source === 'session' || field.source === 'model')"
+      multiple
+      :model-value="(value as string[]) ?? []"
+      :options="multiOptions"
+      :title="field.source === 'model' ? t('configuration.select_model') : t('config.select_session')"
+      :allow-custom="!!field.allow_custom"
+      @update:model-value="update($event)"
+    />
+
     <CustomMultiSelect
-      v-if="isMultiSelectLike(field.type)"
+      v-else-if="isMultiSelectLike(field.type)"
       :modelValue="(value as string[]) ?? []"
       :options="multiOptions"
       :allow-custom="!!field.allow_custom"
@@ -17,16 +27,16 @@
     <CustomSelect
       v-else-if="hasOptions(field)"
       :model-value="value ?? ''"
-      :options="optionsFor(field).map((opt: any) => ({ value: opt, label: String(opt) }))"
+      :options="optionsFor(field).map((opt: any) => ({ value: opt, label: localize(field, `option.${opt}`, String(opt)) }))"
       :placeholder="hint || 'Select...'"
       @update:model-value="update($event)"
     />
 
-    <CustomSelect
+    <OptionPicker
       v-else-if="isModelSelectLike(field.type)"
       :model-value="value ?? ''"
       :options="modelOptions || []"
-      :placeholder="t('configuration.select_model')"
+      :title="t('configuration.select_model')"
       @update:model-value="update($event)"
     />
 
@@ -38,11 +48,11 @@
       @update:model-value="update($event)"
     />
 
-    <CustomSelect
+    <OptionPicker
       v-else-if="isSessionSelectLike(field.type)"
       :model-value="value ?? ''"
       :options="sessionOptions || []"
-      :placeholder="t('config.select_session')"
+      :title="t('config.select_session')"
       @update:model-value="update($event)"
     />
 
@@ -66,15 +76,31 @@
       @blur="commitNumber"
     />
 
-    <div v-else-if="field.type === 'sensitive'" class="relative">
+    <div v-else-if="field.type === 'sensitive' || isListLike(field.type)" class="relative">
+      <TagInput
+        v-if="isListLike(field.type)"
+        :modelValue="listValue"
+        :masked="field.sensitive && !sensitiveVisible"
+        :placeholder="hint"
+        :style="field.sensitive ? { '--tag-input-end-padding': '2.5rem' } : undefined"
+        @update:modelValue="update($event)"
+      />
       <UiInput
+        v-else
         :type="sensitiveVisible ? 'text' : 'password'"
         :model-value="value ?? ''"
         class="w-full rounded-lg px-3 py-2 pr-10 transition-colors"
         :placeholder="hint"
         @update:model-value="update($event)"
       />
-      <button type="button" class="absolute right-3 top-1/2 -translate-y-1/2 text-theme-faint text-theme-faint-hover focus:outline-none" @click="toggleSensitive">
+      <button
+        v-if="field.type === 'sensitive' || field.sensitive"
+        type="button"
+        class="absolute right-3 top-1/2 -translate-y-1/2 text-theme-faint text-theme-faint-hover focus-visible:ring-2"
+        :aria-label="t(sensitiveVisible ? 'configform.hide_value' : 'configform.show_value')"
+        @mousedown.prevent
+        @click="toggleSensitive"
+      >
         <IconEye v-if="!sensitiveVisible" class="w-4 h-4" />
         <IconEyeOff v-else class="w-4 h-4" />
       </button>
@@ -88,13 +114,6 @@
         @update:modelValue="updateMonacoDraft($event)"
       />
     </div>
-
-    <TagInput
-      v-else-if="isListLike(field.type)"
-      :modelValue="(value as string[]) ?? []"
-      :placeholder="hint"
-      @update:modelValue="update($event)"
-    />
 
     <UiTextarea
       v-else-if="isTextareaLike(field.type)"
@@ -155,6 +174,7 @@ import {
   optionsFor,
 } from '@/utils/configFieldTypes'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import OptionPicker from '@/components/common/OptionPicker.vue'
 import CustomMultiSelect from '@/components/common/CustomMultiSelect.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import TagInput from '@/components/common/TagInput.vue'
@@ -190,6 +210,10 @@ const { localize } = useLocalized()
 const draft = ref('')
 const lastSynced = ref('')
 const sensitiveVisible = ref(false)
+const listValue = computed(() => {
+  if (Array.isArray(props.value)) return props.value
+  return typeof props.value === 'string' && props.value.trim() ? [props.value] : []
+})
 
 const isInfo = computed(() => isInfoLike(props.field?.type))
 

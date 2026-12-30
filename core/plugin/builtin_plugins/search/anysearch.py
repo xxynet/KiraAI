@@ -7,6 +7,11 @@ import httpx
 
 from core.plugin import logger
 
+from .utils import ApiKeyPool
+
+# https://www.anysearch.com/docs/api-endpoints/v1-search#error-codes
+_KEY_COOLDOWN_STATUSES = {401, 402, 403, 429}
+
 
 class AnySearchClient:
     """Asynchronous client for the AnySearch API."""
@@ -14,13 +19,14 @@ class AnySearchClient:
     def __init__(
         self,
         base_url: str,
-        api_key: str = "",
+        api_key: str | list[str] | None = None,
         timeout: float = 60.0,
         auto_key_path: Path | None = None,
         http_client: httpx.AsyncClient | None = None,
+        key_cooldown_minutes: int = ApiKeyPool.DEFAULT_COOLDOWN_MINUTES,
     ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._api_key = api_key
+        self._api_keys = ApiKeyPool(api_key, key_cooldown_minutes)
         self._auto_key_path = auto_key_path
         self._auto_key = ""
         self._http_client = http_client
@@ -29,11 +35,11 @@ class AnySearchClient:
 
     @property
     def has_credentials(self) -> bool:
-        return bool(self._api_key or self._auto_key)
+        return bool(self._api_keys or self._auto_key)
 
     async def initialize(self) -> None:
         """Load a previously issued anonymous API key, if available."""
-        if not self._api_key and self._auto_key_path:
+        if not self._api_keys and self._auto_key_path:
             self._auto_key = await asyncio.to_thread(self._read_auto_key)
 
     async def close(self) -> None:
@@ -60,7 +66,7 @@ class AnySearchClient:
             "Content-Type": "application/json",
             "X-Anysearch-Client": "kiraai/1.0.0",
         }
-        key = api_key or self._api_key or self._auto_key
+        key = api_key or self._auto_key
         if key:
             headers["Authorization"] = f"Bearer {key}"
         return headers
@@ -116,13 +122,34 @@ class AnySearchClient:
         payload: dict | None = None,
         params: Sequence[tuple[str, str]] | None = None,
     ) -> dict:
+        if not self._api_keys:
+            return await self._request_once(method, path, payload, params, None)
+
+        result = {"error": "AnySearch 所有密钥均在冷却中，请稍后重试"}
+        for key in self._api_keys.available():
+            result = await self._request_once(method, path, payload, params, key)
+            if "error" not in result:
+                break
+            logger.warning("AnySearch request failed: %s", result["error"])
+        return result
+
+    async def _request_once(
+        self,
+        method: str,
+        path: str,
+        payload: dict | None,
+        params: Sequence[tuple[str, str]] | None,
+        key: str | None,
+    ) -> dict:
         try:
-            response = await self._send(method, path, payload, params)
+            response = await self._send(method, path, payload, params, key)
         except httpx.TimeoutException:
             return {"error": "AnySearch 请求超时，请稍后重试"}
         except httpx.HTTPError as exc:
             return {"error": f"AnySearch 网络错误：{exc}"}
 
+        if key and response.status_code in _KEY_COOLDOWN_STATUSES:
+            self._api_keys.cooldown(key)
         try:
             body = response.json()
         except ValueError:
@@ -134,7 +161,7 @@ class AnySearchClient:
                 "error": f"AnySearch 无效响应（HTTP {response.status_code}）：非 JSON 对象"
             }
 
-        if response.status_code >= 400 and body.get("code", 0) != 0:
+        if not key and response.status_code >= 400 and body.get("code", 0) != 0:
             auto_key = self._extract_auto_key(body.get("message", ""))
             if auto_key:
                 await self._save_auto_key(auto_key)

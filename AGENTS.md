@@ -19,18 +19,19 @@ Version is defined in `core/config/default.py`.
 python main.py                    # Run the application
 python main.py --env dev          # Dev mode (enables API docs + access logs)
 python -m pytest tests/ -v        # Run all tests
-python -m pytest tests/test_config_loader.py -v  # Run a single test file
+python -m pytest tests/core/test_config_loader.py -v  # Run a single test file
 ruff format --check .             # Check Python code formatting
 ruff check .                      # Run Ruff linter
 ```
 
-### Frontend (Node.js 18+, Vue 3 + Vite)
+### Frontend (Node.js 22.22.2+ or 24.15+, Vue 3 + Vite)
 
 ```bash
 cd webui/frontend
 npm install --registry=https://registry.npmjs.org/
 npm run dev      # Dev server on :3000, proxies /api → :5267
 npm run build    # Type-check (vue-tsc) + build → webui/static/dist/
+npm run lint:css # Stylelint gate for src/assets CSS
 npm test         # Unit tests incl. i18n parity, only when webui/frontend changed
 ```
 
@@ -44,6 +45,8 @@ docker-compose up
 
 - Always use the full project name `KiraAI` when referring to this project, including in documentation, comments, etc. Do not shorten it to `Kira`.
 - WebUI changes involving new or modified localizable text must include corresponding i18n updates (sync both CN and EN translation files under `webui/frontend/src/i18n/`).
+- For WebUI changes, check `webui/frontend/src/components/ui/`, `webui/frontend/src/components/common/`, and comparable screens first. Reuse existing components for matching interactions, including form controls, search, selection, dialogs, actions, and feedback.
+- Use shared props, variants, slots, and theme tokens to keep sizing, colors, focus, keyboard behavior, and disabled states consistent. Do not recreate an existing component with raw HTML and one-off styles. If a capability is missing, extend the shared component when the behavior is reusable and keep feature-specific behavior local.
 - PR body **must** strictly follow `.github/PULL_REQUEST_TEMPLATE.md` — read it before every `gh pr create`, fill every required section, and never freestyle the body.
 - Before submitting a PR, verify locally that `ruff format --check .` and `ruff check .` pass without errors.
 - Always check `core/utils/` for existing reusable interfaces before writing new ones.

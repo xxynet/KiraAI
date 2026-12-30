@@ -32,6 +32,11 @@ class TagSet:
                 if lst[i].name in tag_names:
                     lst.pop(i)
 
+    def unregister_instance(self, tag: BaseTag) -> None:
+        """Remove only the installed object, preserving same-name replacements."""
+        target = self._root_tags if tag.parent is None else self._tags
+        target[:] = [installed for installed in target if installed is not tag]
+
     def get(self, name: str) -> BaseTag | None:
         for t in self._tags:
             if t.name == name:

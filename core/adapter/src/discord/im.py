@@ -117,6 +117,11 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
         "video",
     ]
 
+    @property
+    def bot(self) -> User | None:
+        user = self.adapter.bot.user if self.adapter.bot else None
+        return User(str(user.id), user.display_name) if user else None
+
     async def get_message_metadata(self) -> MessageFormatMetadata:
         return MessageFormatMetadata(self._supported_elements, emojis={})
 
@@ -248,9 +253,7 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
                 is_mentioned=is_mentioned,
                 message_id=str(message.id),
                 self_id=str(self.adapter.bot.user.id),
-                bot=User(
-                    str(self.adapter.bot.user.id), self.adapter.bot.user.display_name
-                ),
+                bot=self.bot,
                 chain=message_chain,
                 raw_message={"id": str(message.id), "content": message.content},
             ),
@@ -287,9 +290,7 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
                 is_mentioned=True,
                 message_id=str(message.id),
                 self_id=str(self.adapter.bot.user.id),
-                bot=User(
-                    str(self.adapter.bot.user.id), self.adapter.bot.user.display_name
-                ),
+                bot=self.bot,
                 chain=message_chain,
                 raw_message={"id": str(message.id), "content": message.content},
             ),
@@ -308,7 +309,11 @@ class DiscordIMCapability(IMCapability["DiscordAdapter"]):
             ref = message.reference
             ref_msg = ref.resolved
             if isinstance(ref_msg, discord.Message):
-                replied_text = ref_msg.content or ""
+                sender = ref_msg.author.display_name or str(ref_msg.author.id)
+                date = ref_msg.created_at.astimezone()
+                replied_text = (
+                    f"[{date:%Y-%m-%d %H:%M:%S}] {sender}: {ref_msg.content or ''}"
+                )
                 elements.append(Reply(str(ref_msg.id), replied_text))
             elif ref.message_id:
                 elements.append(Reply(str(ref.message_id)))

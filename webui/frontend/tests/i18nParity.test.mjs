@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { createParser } from '@intlify/message-compiler'
+import { CompileErrorCodes, createParser } from '@intlify/message-compiler'
 import ts from 'typescript'
 
 /**
@@ -131,8 +131,8 @@ test('repeated placeholders across plural branches compare as a set', () => {
 test('placeholder names follow Vue I18n compiler semantics', () => {
   assert.equal(placeholders('{user-id}'), 'user-id')
   assert.equal(placeholders('{a$b}'), 'a$b')
-  assert.throws(() => placeholders('{user.name}'), /Unterminated closing brace/)
-  assert.throws(() => placeholders('{$id}'), /Invalid token in placeholder/)
+  assert.throws(() => placeholders('{user.name}'), { code: CompileErrorCodes.INVALID_TOKEN_IN_PLACEHOLDER })
+  assert.throws(() => placeholders('{$id}'), { code: CompileErrorCodes.INVALID_TOKEN_IN_PLACEHOLDER })
   // A hyphenated name that only exists in one locale must be reported.
   assert.notEqual(placeholders('{user-id} items'), placeholders('items'))
 })

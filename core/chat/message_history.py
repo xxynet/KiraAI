@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 import weakref
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -35,13 +35,50 @@ from core.chat.message_elements import (
     Video,
 )
 from core.chat.message_utils import MessageChain
+from core.chat.session import Session
 from core.db.service import DatabaseService
 from core.logging_manager import get_logger
-from core.utils.media_refs import MEDIA_ROOT_NAME
+from core.utils.media_refs import MEDIA_ROOT_NAME, collect_media_reference_paths
 from core.utils.network import download_file
 from core.utils.path_utils import get_data_path, is_within_directory
 
 logger = get_logger("message_history", "cyan")
+
+
+def collect_archive_media_paths(value: object) -> set[str]:
+    """Collect archive references from both message chains and model memory."""
+    paths = collect_media_reference_paths(value)
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            if item.get("file_type") == "archive" and isinstance(item.get("file"), str):
+                paths.add(item["file"])
+            pending.extend(
+                child for child in item.values() if isinstance(child, (dict, list))
+            )
+    return {
+        path
+        for path in paths
+        if re.fullmatch(rf"{MEDIA_ROOT_NAME}/archive/[0-9a-f]{{64}}", path)
+    }
+
+
+def _remove_archive_media(paths: set[str]) -> None:
+    """Delete only the selected, unreferenced files inside the archive root."""
+    data_root = get_data_path().resolve()
+    root = data_root / MEDIA_ROOT_NAME / "archive"
+    if root.is_symlink() or not is_within_directory(data_root, root):
+        return
+    for relative in paths:
+        if not re.fullmatch(rf"{MEDIA_ROOT_NAME}/archive/[0-9a-f]{{64}}", relative):
+            continue
+        target = data_root / relative
+        if target.is_symlink() or not is_within_directory(root, target):
+            continue
+        target.unlink(missing_ok=True)
 
 
 def _archive_media(file: str, file_type: str, archive_root: Path | None = None) -> str:
@@ -90,7 +127,9 @@ def _archive_media(file: str, file_type: str, archive_root: Path | None = None) 
                 digest.update(data)
                 output.write(data)
         target = root / digest.hexdigest()
-        os.replace(temporary, target)
+        # Publish immutable content without replacing files held by active readers.
+        with suppress(FileExistsError):
+            os.link(temporary, target)
         return (
             target.name
             if archive_root is not None
@@ -369,10 +408,48 @@ class MessageHistoryService:
         self.db = db
         self.session_manager = session_manager
         self._archive_gate = asyncio.Lock()
-        self._archive_tasks: set[asyncio.Task] = set()
+        self._archive_tasks: set[asyncio.Future] = set()
+        self._uploaded_media: dict[str, set[str]] = {}
         self._incoming_records: dict[int, tuple[weakref.ReferenceType, str]] = {}
 
-    async def record_incoming_safely(self, message, session_id, platform):
+    @asynccontextmanager
+    async def attachment_upload(self, session_id: Session | str, chain):
+        """Protect uploaded media until submission, including queued agent inputs."""
+        session_id = str(session_id)
+        completed = asyncio.get_running_loop().create_future()
+        async with self._archive_gate:
+            if await self.session_manager.get_session(session_id) is None:
+                raise ValueError("The attachment session no longer exists")
+            self._archive_tasks.add(completed)
+        task = asyncio.create_task(serialize_message_chain(chain))
+        try:
+            try:
+                archived = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+            yield archived
+            self._uploaded_media.setdefault(session_id, set()).update(
+                collect_archive_media_paths(archived)
+            )
+        finally:
+            if not completed.done():
+                completed.set_result(None)
+            self._archive_tasks.discard(completed)
+
+    async def retained_archive_media(self) -> set[str]:
+        """Inspect all live archive owners while the caller holds maintenance gates."""
+        retained = set().union(*self._uploaded_media.values())
+        async with self.db.stream_message_chains() as chains:
+            async for chain in chains:
+                retained.update(collect_archive_media_paths(chain))
+        for session in await self.session_manager.get_sessions():
+            retained.update(collect_archive_media_paths(session.content))
+        return retained
+
+    async def record_incoming_safely(
+        self, message, session_id: Session | str, platform
+    ):
         """Preserve message processing when incoming archival fails."""
         try:
             return await self.record_incoming(message, session_id, platform)
@@ -416,7 +493,10 @@ class MessageHistoryService:
                 if reference() is not None
             }
 
-    async def record_incoming(self, message, session_id: str, platform: str) -> str:
+    async def record_incoming(
+        self, message, session_id: Session | str, platform: str
+    ) -> str:
+        session_id = str(session_id)
         cached = self._incoming_records.get(id(message))
         if cached is not None and cached[0]() is message:
             return cached[1]
@@ -460,7 +540,7 @@ class MessageHistoryService:
 
     async def record_outgoing(
         self,
-        session_id: str,
+        session_id: Session | str,
         chain,
         *,
         platform: str,
@@ -468,6 +548,7 @@ class MessageHistoryService:
         llm_message_id: str | None = None,
         sender_name: str | None = None,
     ) -> str:
+        session_id = str(session_id)
         snapshot = copy.deepcopy(chain)
         return await self._persist_chain(
             snapshot,
@@ -498,10 +579,15 @@ class MessageHistoryService:
         )
 
     async def on_session_deleted(self, event) -> None:
-        await self.delete_session_messages(event.payload["session"])
+        await self.delete_session_messages(
+            event.payload["session"], old_memory=event.payload.get("old_memory")
+        )
 
-    async def delete_session_messages(self, session_id: str) -> None:
+    async def delete_session_messages(
+        self, session_id: Session | str, *, old_memory=None
+    ) -> None:
         """Delete a session's archive after its outstanding archive writes finish."""
+        session_id = str(session_id)
 
         async def remove() -> None:
             async with self._archive_gate:
@@ -509,7 +595,20 @@ class MessageHistoryService:
                     await asyncio.gather(
                         *tuple(self._archive_tasks), return_exceptions=True
                     )
+                candidates = set(self._uploaded_media.get(session_id, set()))
+                if session_id.startswith("subagent:"):
+                    candidates.update(collect_archive_media_paths(old_memory))
+                    async with self.db.stream_message_chains(session_id) as chains:
+                        async for chain in chains:
+                            candidates.update(collect_archive_media_paths(chain))
                 await self.db.delete_session_message_records(session_id)
+                self._uploaded_media.pop(session_id, None)
+                if candidates:
+                    async with self.session_manager.maintenance():
+                        retained = await self.retained_archive_media()
+                        await asyncio.to_thread(
+                            _remove_archive_media, candidates - retained
+                        )
                 # Keep live receive identities so a buffered message cannot be re-archived.
 
         task = asyncio.create_task(remove())
@@ -525,7 +624,7 @@ class MessageHistoryService:
         self,
         internal_message_id: str | None = None,
         *,
-        session_id: str | None = None,
+        session_id: Session | str | None = None,
         platform_message_id: str | int | None = None,
         self_id: str | None = None,
         direction: str | None = None,
@@ -540,6 +639,8 @@ class MessageHistoryService:
         If multiple records match, return the most recently archived one, using
         the internal record ID to break ties in archive time.
         """
+        if session_id is not None:
+            session_id = str(session_id)
         record = await self.db.get_message_record(
             internal_message_id=internal_message_id,
             session_id=session_id,
@@ -555,7 +656,7 @@ class MessageHistoryService:
         self,
         internal_message_id: str | None = None,
         *,
-        session_id: str | None = None,
+        session_id: Session | str | None = None,
         platform_message_id: str | int | None = None,
         self_id: str | None = None,
         direction: str | None = None,
@@ -574,6 +675,8 @@ class MessageHistoryService:
         keyword optionally matches visible text by case-insensitive literal substring
         before pagination; it never matches storage paths or routing metadata.
         """
+        if session_id is not None:
+            session_id = str(session_id)
         page = await self.db.list_message_records(
             session_id,
             internal_message_id=internal_message_id,
@@ -588,7 +691,7 @@ class MessageHistoryService:
 
     async def search_messages(
         self,
-        session_id: str,
+        session_id: Session | str,
         *,
         query: str,
         author: str | None = None,
@@ -599,6 +702,7 @@ class MessageHistoryService:
         cursor: str | None = None,
     ) -> MessageHistoryPage:
         """Match every whitespace-separated term across retained visible message text."""
+        session_id = str(session_id)
         if not isinstance(query, str) or not query.strip() or len(query) > 200:
             raise ValueError(
                 "query must contain 1 to 200 characters, including a non-whitespace term"
@@ -618,13 +722,14 @@ class MessageHistoryService:
 
     async def read_messages(
         self,
-        session_id: str,
+        session_id: Session | str,
         *,
         message_id: str | None = None,
         before: int = 10,
         after: int = 10,
     ) -> dict:
         """Return chronological archive snapshots around an internal message ID."""
+        session_id = str(session_id)
         return await self.db.read_message_records(
             session_id,
             message_id=message_id,
@@ -646,13 +751,14 @@ class MessageHistoryService:
 
     async def list_messages(
         self,
-        session_id: str,
+        session_id: Session | str,
         *,
         cursor: str | None = None,
         limit: int = 50,
         llm_message_id: str | None = None,
     ) -> MessageHistoryPage:
         """Return typed history records for one session, optionally linked to memory."""
+        session_id = str(session_id)
         page = await self.db.list_message_records(
             session_id,
             cursor=cursor,
@@ -663,7 +769,7 @@ class MessageHistoryService:
 
     async def get_messages_by_llm_message_id(
         self,
-        session_id: str,
+        session_id: Session | str,
         llm_message_id: str,
         *,
         cursor: str | None = None,
@@ -686,19 +792,31 @@ class MessageHistoryService:
         return None
 
     async def list_sessions(
-        self, session_id: str | None = None
+        self, session_id: Session | str | None = None
     ) -> list[MessageHistorySession]:
         """List retained-message counts for one routing SID, or all sessions when omitted."""
+        if session_id is not None:
+            session_id = str(session_id)
         return [
             MessageHistorySession(**row)
             for row in await self.db.list_message_sessions(session_id=session_id)
         ]
 
     async def link_incoming_messages(
-        self, session_id: str, llm_message_id: str, message_ids: list[str]
+        self, session_id: Session | str, llm_message_id: str, message_ids: list[str]
     ) -> None:
         """Persist source links in the database without adding reverse links to memory."""
+        session_id = str(session_id)
         await self.db.link_message_records(session_id, llm_message_id, message_ids)
+
+    async def link_outgoing(
+        self, session_id: Session | str, llm_message_id: str, history_id: str
+    ) -> None:
+        """Link one outgoing archive record to the assistant message that produced it."""
+        session_id = str(session_id)
+        await self.db.link_message_records(
+            session_id, llm_message_id, [history_id], direction="outgoing"
+        )
 
     async def initialize(self):
         await self.db.mark_pending_messages_unknown()

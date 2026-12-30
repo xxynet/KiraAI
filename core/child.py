@@ -93,6 +93,13 @@ def run_child(args: argparse.Namespace) -> None:
     if args.disable_webui_auth:
         logger.info("WebUI authentication disabled")
 
+    from core.version import record_startup_version
+
+    try:
+        record_startup_version()
+    except (OSError, ValueError):
+        logger.exception("Failed to record KiraAI startup version")
+
     from core.launcher import KiraLauncher
 
     launcher = KiraLauncher(

@@ -4,15 +4,18 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from core.persona.persona_manager import PersonaManager
 from core.plugin.handlers import EventType, event_handler_reg
-from core.provider import LLMModelClient, LLMRequest
+from core.provider import LLMModelClient, LLMRequest, LLMResponse
 from core.utils.media_refs import session_media_scope
 
 from .base_agent_executor import (
     AgentStepResult,
+    AgentStreamDelta,
     BaseAgentExecutionContext,
     BaseAgentExecutor,
 )
@@ -65,6 +68,23 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
     async def on_llm_request(
         self, ctx: SubAgentExecutionContext, request: LLMRequest
     ) -> None:
+        # Preserve interrupted calls in history, but send only answered calls to models.
+        answered = set()
+        for index in range(len(request.messages) - 1, -1, -1):
+            message = request.messages[index]
+            if message.role == "tool":
+                answered.add(message.tool_call_id)
+                continue
+            if message.tool_calls and message.extra.get("tool_status"):
+                calls = [
+                    call for call in message.tool_calls if call.get("id") in answered
+                ]
+                if len(calls) != len(message.tool_calls):
+                    request.messages[index] = message.model_copy(
+                        update={"tool_calls": calls}
+                    )
+            answered.clear()
+
         if self.config.instruction_source in {"persona", "mixed"}:
             original = self._persona_message
             system = await self._refresh_persona(ctx)
@@ -140,6 +160,18 @@ class SubAgentExecutionHooks(AgentExecutionHooks[SubAgentExecutionContext]):
         ]
         return manager.build_skills_prompt(skills).to_string() if skills else None
 
+    async def on_llm_response(
+        self, ctx: SubAgentExecutionContext, response: LLMResponse
+    ) -> bool:
+        if response.status == "success" and ctx.current_model is not None:
+            # Record the latest call before an interrupted tool can skip the step result.
+            usage = response.usage
+            ctx.event.agent_session.data["subagent"]["context_usage"] = {
+                "used": usage.total_tokens if usage else None,
+                "limit": ctx.current_model.metadata.limits.context,
+            }
+        return False
+
     async def on_tool_call(self, ctx: ToolCallContext) -> None:
         for handler in event_handler_reg.get_handlers(EventType.ON_TOOL_CALL):
             await handler.exec_handler(ctx)
@@ -184,6 +216,9 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
             [SubAgentExecutionContext, BaseException | None], Awaitable[None]
         ],
         on_turn_start: Callable[[], Awaitable[list[LLMModelClient] | None]],
+        on_delta: Callable[[AgentStreamDelta], Awaitable[None]] | None = None,
+        on_tool_update: Callable[[LLMResponse, str | None, str | None], Awaitable[None]]
+        | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -194,10 +229,104 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
             or SubAgentToolExecutor(context),
             **kwargs,
         )
+        self.on_delta = on_delta
+        self.on_tool_update = on_tool_update
         self.semaphore = semaphore
         self.on_turn_end = on_turn_end
         self.on_turn_start = on_turn_start
         context.event._on_stop = self.abort
+
+    async def _execute_tools(
+        self,
+        ctx: SubAgentExecutionContext,
+        response: LLMResponse,
+        run_state: _AgentRunState,
+    ) -> None:
+        """Attach subagent presentation updates to the shared tool execution."""
+
+        started: dict[str, float] = {}
+
+        async def updated(call_id: str, status: str) -> None:
+            if status == "running":
+                started[call_id] = perf_counter()
+            if self.on_tool_update is not None:
+                await self.on_tool_update(response, call_id, status)
+
+        if self.on_tool_update is not None:
+            await self.on_tool_update(response, None, None)
+        execution = asyncio.create_task(
+            self.tool_executor.execute_tools(
+                response,
+                tool_set=run_state.request.tool_set,
+                config=run_state.config.tool_config,
+                on_tool_call=partial(self._await_tool_call_hook, ctx, run_state),
+                on_tool_result=partial(self.hooks.on_tool_result, ctx),
+                on_tool_update=updated,
+                should_stop=run_state.abort_requested.is_set,
+            )
+        )
+        stopped = asyncio.create_task(run_state.abort_requested.wait())
+        cancelled = False
+        try:
+            done, _ = await asyncio.wait(
+                {execution, stopped}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stopped in done and not execution.done():
+                execution.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await execution
+            else:
+                await execution
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            execution.cancel()
+            stopped.cancel()
+            await asyncio.gather(execution, stopped, return_exceptions=True)
+            if cancelled or run_state.abort_requested.is_set():
+                answered = {item.get("tool_call_id") for item in response.tool_results}
+                for call in response.tool_calls:
+                    call_id = call["id"]
+                    if call_id in answered:
+                        continue
+                    content = (
+                        f"aborted by user after {perf_counter() - started[call_id]:.1f}s"
+                        if call_id in started
+                        else "aborted by user before execution"
+                    )
+                    response.tool_results.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "name": call["function"]["name"],
+                            "content": content,
+                        }
+                    )
+                    await updated(call_id, "stopped")
+
+    async def _run_background(
+        self, ctx: SubAgentExecutionContext, run_state: _AgentRunState
+    ) -> AgentStepResult | None:
+        if self.on_delta is None:
+            return await super()._run_background(ctx, run_state)
+        run_state.streaming = True
+        iterator = self._iterate_run(ctx, run_state)
+        last_step = None
+        try:
+            async for item in iterator:
+                if isinstance(item, AgentStreamDelta):
+                    await self.on_delta(item)
+                else:
+                    last_step = item
+                    if self.on_result is not None:
+                        await self.on_result(item)
+            return last_step
+        finally:
+            try:
+                await iterator.aclose()
+            finally:
+                self._release_run(run_state)
 
     @staticmethod
     def _append_messages(
@@ -205,6 +334,9 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         run_state: _AgentRunState,
         *messages: OpenAIMessage,
     ) -> None:
+        if (turn := ctx.event.extra.get("turn")) is not None:
+            for message in messages:
+                message.extra["subagent_turn"] = turn
         BaseAgentExecutor._append_messages(ctx, run_state, *messages)
         for message in messages:
             if message.role == "user":
@@ -214,7 +346,7 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
         self,
         ctx: SubAgentExecutionContext,
         run_state: _AgentRunState,
-    ) -> AsyncIterator[AgentStepResult]:
+    ) -> AsyncIterator[AgentStreamDelta | AgentStepResult]:
         async with session_media_scope():
             error = None
             iterator = None
@@ -241,6 +373,8 @@ class SubAgentExecutor(BaseAgentExecutor[SubAgentExecutionContext]):
                     yield step
             except BaseException as exc:
                 error = exc
+                if self.on_delta is not None:
+                    self._apply_steering(ctx, run_state)
                 raise
             finally:
                 for pending in (slot, stopped):

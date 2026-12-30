@@ -8,13 +8,14 @@ from core.chat.message_utils import KiraMessageBatchEvent, KiraMessageEvent
 from core.chat.session_buffer import SessionBufferManager
 
 if TYPE_CHECKING:
+    from core.chat.session import Session
     from core.event_bus import EventBus
 
 
 async def publish_buffered_messages(
     buffers: SessionBufferManager,
     event_bus: EventBus,
-    sid: str,
+    sid: Session | str,
     *,
     extra_event: KiraMessageEvent | None = None,
     filter_fn: Callable[[KiraMessageEvent], bool] | None = None,

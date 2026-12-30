@@ -19,31 +19,13 @@ class StickerMixin:
         async with self.db.transaction() as session:
             session.add(Sticker(id=sticker_id, desc=desc, path=path, extra=extra))
 
-    async def get_sticker(self, sticker_id: str) -> dict | None:
+    async def get_sticker(self, sticker_id: str) -> Sticker | None:
         stmt = select(Sticker).where(Sticker.id == sticker_id)
-        row = await self.db.fetch_one(stmt)
-        if row is None:
-            return None
-        item = row["Sticker"]
-        return {
-            "id": item.id,
-            "desc": item.desc,
-            "path": item.path,
-            "extra": item.extra,
-        }
+        return await self.db.fetch_scalar(stmt)
 
-    async def list_stickers(self) -> list[dict]:
+    async def list_stickers(self) -> list[Sticker]:
         stmt = select(Sticker).order_by(Sticker.id)
-        rows = await self.db.fetch_all(stmt)
-        return [
-            {
-                "id": r["Sticker"].id,
-                "desc": r["Sticker"].desc,
-                "path": r["Sticker"].path,
-                "extra": r["Sticker"].extra,
-            }
-            for r in rows
-        ]
+        return await self.db.fetch_scalars(stmt)
 
     async def update_sticker(
         self,

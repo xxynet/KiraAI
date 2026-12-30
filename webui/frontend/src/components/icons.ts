@@ -62,6 +62,10 @@ export const IconSun = svgIcon(
 )
 
 // ── Actions ───────────────────────────────────────────────────────────
+export const IconFilter = svgIcon(
+  '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h18l-7 8v6l-4 2v-8L3 4Z" />',
+)
+
 export const IconSearch = svgIcon(
   '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />',
 )
@@ -109,10 +113,6 @@ export const IconCheck = svgIcon(
 // ── Status & Feedback ─────────────────────────────────────────────────
 export const IconInfo = svgIcon(
   '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />',
-)
-
-export const IconInfoCircle = svgIcon(
-  '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M12 6a9 9 0 11-9 9 9 9 0 019-9z" />',
 )
 
 export const IconWarning = svgIcon(
@@ -224,6 +224,10 @@ export const IconGlobe = svgIcon(
 // ── Settings & Configuration ──────────────────────────────────────────
 export const IconCog = svgIcon(
   '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />',
+)
+
+export const IconWrench = svgIcon(
+  '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 6.5a6 6 0 0 1-7.8 7.7l-7 7a2.4 2.4 0 0 1-3.4-3.4l7-7A6 6 0 0 1 17.5 3l-4 4 3.5 3.5z" />',
 )
 
 export const IconSliders = svgIcon(

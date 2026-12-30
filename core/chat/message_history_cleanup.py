@@ -6,11 +6,15 @@ import asyncio
 import contextlib
 import re
 import time
+from typing import TYPE_CHECKING
 
 from core.config.default import DEFAULT_CONFIG
 from core.logging_manager import get_logger
 from core.utils.media_refs import MEDIA_ROOT_NAME
 from core.utils.path_utils import get_data_path, is_within_directory
+
+if TYPE_CHECKING:
+    from core.event_bus import EventBus, SystemEvent
 
 logger = get_logger("message_history_cleanup", "cyan")
 
@@ -42,19 +46,25 @@ def validate_cleanup_config(value: dict) -> dict:
 
 
 class MessageHistoryCleanup:
-    def __init__(self, history, config) -> None:
+    def __init__(self, history, config, *, event_bus: EventBus | None = None) -> None:
         self.history = history
         self.config = config
         self._changed = asyncio.Event()
         self._stopping = False
         self._task = None
         self._run_lock = asyncio.Lock()
+        if event_bus is not None:
+            event_bus.subscribe("config_changed", self._on_config_changed)
 
     def start(self) -> None:
         if self._task is not None and not self._task.done():
             return
         self._stopping = False
         self._task = asyncio.create_task(self.run(), name="message_history_cleanup")
+
+    async def _on_config_changed(self, event: SystemEvent) -> None:
+        if "bot_config" in event.payload["sections"]:
+            self.notify_config_changed()
 
     def notify_config_changed(self) -> None:
         self._changed.set()
@@ -142,26 +152,9 @@ class MessageHistoryCleanup:
                 max_messages_per_session=settings["max_messages_per_session"],
                 protected=protected,
             )
-            retained = set()
-            async with self.history.db.stream_message_chains() as chains:
-                async for chain in chains:
-                    # Collect references from all nested message components.
-                    pending = [chain]
-                    while pending:
-                        item = pending.pop()
-                        if isinstance(item, list):
-                            pending.extend(item)
-                        elif isinstance(item, dict):
-                            if item.get("file_type") == "archive" and isinstance(
-                                item.get("file"), str
-                            ):
-                                retained.add(item["file"])
-                            pending.extend(
-                                value
-                                for value in item.values()
-                                if isinstance(value, (dict, list))
-                            )
-            removed, freed = await asyncio.to_thread(self._cleanup_media, retained)
+            async with self.history.session_manager.maintenance():
+                retained = await self.history.retained_archive_media()
+                removed, freed = await asyncio.to_thread(self._cleanup_media, retained)
             result.update(deleted_files=removed, freed_bytes=freed)
             return result
 

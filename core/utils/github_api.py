@@ -1,9 +1,11 @@
 import asyncio
 import hashlib
+from contextlib import asynccontextmanager
 
 import httpx
 
 from core.logging_manager import get_logger
+from core.utils.github import GitHubConnection, GitHubError, get_github_connection
 from core.utils.network import test_url_speed
 
 logger = get_logger("gh_api", "cyan")
@@ -17,13 +19,50 @@ GH_PROXY_LIST = [
 ]
 
 
-def _github_client_kwargs(timeout: float, proxy: str | None) -> dict:
-    # GitHub returns 301 after a repository transfer. Treat it as the
-    # documented redirect rather than surfacing it as a release-fetch error.
-    client_kwargs: dict = {"timeout": timeout, "follow_redirects": True}
-    if proxy:
-        client_kwargs["proxy"] = proxy
-    return client_kwargs
+@asynccontextmanager
+async def _release_client(proxy: str | None):
+    """Use the shared GitHub login for release metadata when available."""
+    headers = {}
+    try:
+        account = await get_github_connection().current()
+    except GitHubError as exc:
+        if exc.code != "disconnected":
+            logger.warning(
+                "GitHub authorization unavailable [%s], fetching releases anonymously: %s",
+                exc.code,
+                exc,
+                exc_info=True,
+            )
+    else:
+        if account.user and account.access_token:
+            headers["Authorization"] = f"Bearer {account.access_token}"
+    # HTTPX follows repository transfers and strips authorization across origins.
+    async with httpx.AsyncClient(
+        timeout=10.0, follow_redirects=True, proxy=proxy, headers=headers
+    ) as client:
+        yield client
+
+
+async def _get_release_metadata(client: httpx.AsyncClient, url: str) -> httpx.Response:
+    response = await client.get(url)
+    if (
+        response.status_code in (401, 403)
+        and "Authorization" in response.request.headers
+    ):
+        try:
+            GitHubConnection.check_response(response)
+        except GitHubError as exc:
+            if exc.code in ("disconnected", "permission"):
+                logger.warning(
+                    "GitHub rejected release authorization (%s): %s",
+                    response.status_code,
+                    exc,
+                )
+                # Retry public metadata once and keep subsequent pages anonymous.
+                del client.headers["Authorization"]
+                response = await client.get(url)
+    response.raise_for_status()
+    return response
 
 
 def parse_github_url(url: str) -> tuple[str, str]:
@@ -56,12 +95,9 @@ async def get_latest_release(owner: str, repo: str, proxy: str | None = None):
     'tarball_url', 'zipball_url', 'body'])
     """
     url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
-    client_kwargs = _github_client_kwargs(10.0, proxy)
-
-    async with httpx.AsyncClient(**client_kwargs) as client:
+    async with _release_client(proxy) as client:
         try:
-            resp = await client.get(url)
-            resp.raise_for_status()
+            resp = await _get_release_metadata(client, url)
         except httpx.HTTPError as e:
             logger.error(f"Failed to get latest release: {e}")
             return None
@@ -96,16 +132,13 @@ async def get_all_releases(
     max_pages — safety cap to avoid excessive pagination
     """
     releases: list[dict] = []
-    client_kwargs = _github_client_kwargs(10.0, proxy)
-
-    async with httpx.AsyncClient(**client_kwargs) as client:
+    async with _release_client(proxy) as client:
         for page in range(1, max_pages + 1):
             url = (
                 f"https://api.github.com/repos/{owner}/{repo}/releases"
                 f"?per_page={per_page}&page={page}"
             )
-            resp = await client.get(url)
-            resp.raise_for_status()
+            resp = await _get_release_metadata(client, url)
 
             data = resp.json()
             if not data:
@@ -145,11 +178,8 @@ async def get_release_assets(
     Raises httpx.HTTPError on network or API failures.
     """
     url = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}"
-    client_kwargs = _github_client_kwargs(10.0, proxy)
-
-    async with httpx.AsyncClient(**client_kwargs) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
+    async with _release_client(proxy) as client:
+        resp = await _get_release_metadata(client, url)
 
     data = resp.json()
     assets: list[dict] = [

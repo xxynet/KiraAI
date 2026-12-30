@@ -9,6 +9,7 @@ import httpx
 from openai import (
     NOT_GIVEN,
     AsyncOpenAI,
+    DefaultAsyncHttpxClient,
 )
 
 from core.agent.message import provider_message_dict
@@ -22,8 +23,14 @@ from core.provider import (
     TTSModelClient,
 )
 from core.provider.llm_model import LLMRequest, LLMResponse, LLMStreamChunk
-from core.provider.openai_compatible import build_llm_default_headers
-from core.utils.media_refs import resolve_media_references
+from core.provider.openai_compatible import (
+    build_llm_default_headers,
+    proxy_url,
+)
+from core.provider.token_usage import (
+    TokenUsage,
+    extract_openai_usage,
+)
 
 logger = get_logger("provider", "purple")
 
@@ -41,14 +48,26 @@ class DeepSeekLLMClient(LLMModelClient):
       - Disables temperature when thinking mode is enabled (DeepSeek ignores it)
     """
 
-    def __init__(self, model: ModelInfo):
+    def __init__(self, model: ModelInfo) -> None:
         super().__init__(model)
+        self.client: AsyncOpenAI | None = None
+
+    async def initialize(self) -> None:
+        self.client = self._build_client()
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.close()
 
     def _build_client(self) -> AsyncOpenAI:
         """Create an AsyncOpenAI client from provider config."""
+        proxy = proxy_url(self.model.provider_config)
         return AsyncOpenAI(
+            http_client=DefaultAsyncHttpxClient(proxy=proxy) if proxy else None,
             api_key=self.model.provider_config.get("api_key", ""),
-            base_url=self.model.provider_config.get("base_url", ""),
+            base_url=(self.model.provider_config.get("base_url") or "").strip()
+            or "https://api.deepseek.com",
             default_headers=build_llm_default_headers(self.model.provider_config),
         )
 
@@ -60,6 +79,7 @@ class DeepSeekLLMClient(LLMModelClient):
         model_config = self.model.model_config or {}
         thinking_enabled = model_config.get("thinking_enabled", True)
         reasoning_effort = model_config.get("reasoning_effort", "high")
+        timeout = model_config.get("timeout")
         section_advanced = model_config.get("section_advanced") or {}
         user_extra_body = section_advanced.get("extra_body")
 
@@ -80,10 +100,13 @@ class DeepSeekLLMClient(LLMModelClient):
             "tool_choice": request.tool_choice
             if request.tool_choice != "none"
             else NOT_GIVEN,
+            "timeout": timeout if timeout is not None else NOT_GIVEN,
         }
 
         if thinking_enabled:
-            kwargs["reasoning_effort"] = reasoning_effort
+            kwargs["reasoning_effort"] = (
+                "high" if reasoning_effort == "default" else reasoning_effort
+            )
         else:
             temperature = section_advanced.get("temperature")
             kwargs["temperature"] = temperature if temperature is not None else 1
@@ -95,19 +118,15 @@ class DeepSeekLLMClient(LLMModelClient):
         return kwargs
 
     async def chat(self, request: LLMRequest, **kwargs) -> LLMResponse:
-        async with self._build_client() as client:
-            messages = await resolve_media_references(request.messages)
-            request_kwargs = self._build_request_kwargs(
-                request, messages=messages, **kwargs
-            )
+        request_kwargs = self._build_request_kwargs(request, **kwargs)
 
-            start_time = time.perf_counter()
-            response = await client.chat.completions.create(**request_kwargs)
-            if not isinstance(getattr(response, "choices", None), list):
-                raise ProviderAPIError(
-                    f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
-                )
-            end_time = time.perf_counter()
+        start_time = time.perf_counter()
+        response = await self.client.chat.completions.create(**request_kwargs)
+        if not isinstance(getattr(response, "choices", None), list):
+            raise ProviderAPIError(
+                f"Invalid OpenAI-compatible API response ({type(response).__name__}): {response!r}"
+            )
+        end_time = time.perf_counter()
 
         llm_resp = LLMResponse("")
         llm_resp.time_consumed = round(end_time - start_time, 2)
@@ -136,48 +155,40 @@ class DeepSeekLLMClient(LLMModelClient):
             llm_resp.text_response = content
             llm_resp.reasoning_content = reasoning_content
 
-            if response.usage:
-                llm_resp.input_tokens = response.usage.prompt_tokens
-                llm_resp.output_tokens = response.usage.completion_tokens
-                # DeepSeek cache hit tokens
-                llm_resp.cached_tokens = getattr(
-                    response.usage, "prompt_cache_hit_tokens", None
-                )
+            llm_resp.usage = extract_openai_usage(getattr(response, "usage", None))
 
         return llm_resp
 
     async def chat_stream(
         self, request: LLMRequest, **kwargs
     ) -> AsyncGenerator[LLMStreamChunk, None]:
-        async with self._build_client() as client:
-            messages = await resolve_media_references(request.messages)
-            request_kwargs = self._build_request_kwargs(
-                request, messages=messages, stream=True, **kwargs
-            )
-            request_kwargs["stream_options"] = {"include_usage": True}
+        request_kwargs = self._build_request_kwargs(request, stream=True, **kwargs)
+        request_kwargs.setdefault("stream_options", {"include_usage": True})
 
-            stream = await client.chat.completions.create(**request_kwargs)
-            if not hasattr(stream, "__aiter__"):
-                raise ProviderAPIError(
-                    f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
-                )
+        stream = await self.client.chat.completions.create(**request_kwargs)
+        if not hasattr(stream, "__aiter__"):
+            raise ProviderAPIError(
+                f"Invalid OpenAI-compatible API response ({type(stream).__name__}): {stream!r}"
+            )
+        async with stream:
+            usage = TokenUsage()
+            emitted_usage = usage
             async for event in stream:
                 if not isinstance(getattr(event, "choices", None), list):
                     raise ProviderAPIError(
                         f"Invalid OpenAI-compatible API response ({type(event).__name__}): {event!r}"
                     )
+                event_usage = extract_openai_usage(getattr(event, "usage", None))
+                if event_usage is not None:
+                    usage = usage.merge(event_usage)
+
                 # Usage-only event (sent by OpenAI API after the final choice chunk)
                 if not event.choices:
-                    if event.usage:
+                    if event_usage is not None:
+                        emitted_usage = usage
                         yield LLMStreamChunk(
                             is_final=True,
-                            usage={
-                                "input_tokens": event.usage.prompt_tokens,
-                                "output_tokens": event.usage.completion_tokens,
-                                "cached_tokens": getattr(
-                                    event.usage, "prompt_cache_hit_tokens", None
-                                ),
-                            },
+                            usage=usage,
                         )
                     continue
 
@@ -218,14 +229,27 @@ class DeepSeekLLMClient(LLMModelClient):
                 if finish_reason:
                     chunk.is_final = True
                     chunk.finish_reason = finish_reason
+                    if usage.has_counts:
+                        chunk.usage = usage
+                        emitted_usage = usage
 
                 yield chunk
 
+            if usage != emitted_usage:
+                yield LLMStreamChunk(usage=usage)
 
-async def _post_audio_tool(model: ModelInfo, tool: str, **kwargs) -> httpx.Response:
+
+async def _post_audio_tool(
+    model: ModelInfo,
+    tool: str,
+    *,
+    http_client: httpx.AsyncClient,
+    **kwargs,
+) -> httpx.Response:
     provider_config = model.provider_config or {}
-    model_config = model.model_config or {}
-    base_url = httpx.URL(provider_config.get("base_url") or "https://api.deepseek.com")
+    base_url = httpx.URL(
+        (provider_config.get("base_url") or "").strip() or "https://api.deepseek.com"
+    )
     path = base_url.path.rstrip("/")
     if not path.endswith("/v1"):
         path += "/v1"
@@ -239,8 +263,7 @@ async def _post_audio_tool(model: ModelInfo, tool: str, **kwargs) -> httpx.Respo
             raise ValueError("DeepSeek API key is required")
         headers["Authorization"] = f"Bearer {api_key}"
 
-    async with httpx.AsyncClient(timeout=model_config.get("timeout", 120)) as client:
-        response = await client.post(url, headers=headers, **kwargs)
+    response = await http_client.post(url, headers=headers, **kwargs)
     try:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
@@ -267,6 +290,21 @@ def _read_asr_file(path: str) -> bytes:
 
 
 class DeepSeekSTTClient(STTModelClient):
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(
+            proxy=proxy_url(self.model.provider_config),
+            timeout=(self.model.model_config or {}).get("timeout", 120),
+        )
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
+
     async def health_check(self) -> None:
         sample = BytesIO()
         with wave.open(sample, "wb") as wav:
@@ -298,7 +336,10 @@ class DeepSeekSTTClient(STTModelClient):
             raise ValueError("DeepSeek ASR requires 16-bit PCM WAV or Ogg Opus audio")
 
         response = await _post_audio_tool(
-            self.model, "asr", files={"file": (filename, audio, mime)}
+            self.model,
+            "asr",
+            http_client=self.client,
+            files={"file": (filename, audio, mime)},
         )
         result = response.json()
         if not isinstance(result, dict) or not isinstance(result.get("text"), str):
@@ -307,6 +348,21 @@ class DeepSeekSTTClient(STTModelClient):
 
 
 class DeepSeekTTSClient(TTSModelClient):
+    def __init__(self, model: ModelInfo) -> None:
+        super().__init__(model)
+        self.client: httpx.AsyncClient | None = None
+
+    async def initialize(self) -> None:
+        self.client = httpx.AsyncClient(
+            proxy=proxy_url(self.model.provider_config),
+            timeout=(self.model.model_config or {}).get("timeout", 120),
+        )
+
+    async def terminate(self) -> None:
+        if self.client is not None:
+            client, self.client = self.client, None
+            await client.aclose()
+
     async def text_to_speech(self, text: str, **kwargs) -> Record:
         if not text.strip():
             raise ValueError("DeepSeek TTS requires non-empty text")
@@ -320,7 +376,9 @@ class DeepSeekTTSClient(TTSModelClient):
             ),
             "format": "wav",
         }
-        response = await _post_audio_tool(self.model, "tts", json=payload)
+        response = await _post_audio_tool(
+            self.model, "tts", http_client=self.client, json=payload
+        )
         if not _is_wav(response.content):
             raise ProviderAPIError("DeepSeek TTS response did not contain WAV audio")
 

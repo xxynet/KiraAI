@@ -1,9 +1,9 @@
 import time
-from dataclasses import asdict
 from uuid import uuid4
 
 from fastapi import Depends, HTTPException, Response
 
+from core.db.models import PluginStoreSource
 from core.plugin.store import (
     CACHE_TTL_SECONDS,
     PluginStore,
@@ -68,20 +68,19 @@ class PluginStoreRoutes(Routes):
         payload: PluginStoreFetchRequest,
         response: Response,
     ) -> list[PluginStoreItemResponse]:
-        source: StoreSource | None = (
+        source: StoreSource | PluginStoreSource | None = (
             StoreSource(url=payload.url) if payload.url else None
         )
 
         # If source_id is provided, look up URL from DB
-        if payload.source_id and self.lifecycle and self.lifecycle.db_service:
-            record = await self.lifecycle.db_service.get_plugin_store_source(
+        if payload.source_id and self.lifecycle.db_service:
+            source = await self.lifecycle.db_service.get_plugin_store_source(
                 payload.source_id
             )
-            if not record:
+            if source is None:
                 raise HTTPException(
                     status_code=404, detail="Plugin store source not found"
                 )
-            source = StoreSource.from_record(record)
 
         if source is None or not source.url:
             raise HTTPException(
@@ -89,9 +88,7 @@ class PluginStoreRoutes(Routes):
             )
 
         try:
-            db_service = (
-                getattr(self.lifecycle, "db_service", None) if self.lifecycle else None
-            )
+            db_service = getattr(self.lifecycle, "db_service", None)
             fetched = await PluginStore(source).fetch(
                 force_refresh=payload.force_refresh,
                 persist_cache=bool(source.id and db_service),
@@ -132,20 +129,20 @@ class PluginStoreRoutes(Routes):
     # ---- Plugin Store Source CRUD ----
 
     async def list_plugin_sources(self) -> list[PluginStoreSourceItem]:
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
         sources = await self.lifecycle.db_service.list_plugin_store_sources()
         return [
-            PluginStoreSourceItem(**asdict(StoreSource.from_record(record)))
-            for record in sources
+            PluginStoreSourceItem.model_validate(source, from_attributes=True)
+            for source in sources
         ]
 
     async def create_plugin_source(
         self, payload: PluginStoreSourceCreateRequest
     ) -> PluginStoreSourceItem:
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
@@ -179,20 +176,18 @@ class PluginStoreRoutes(Routes):
             )
 
         created = await db.get_plugin_store_source(source_id)
-        return PluginStoreSourceItem(**asdict(StoreSource.from_record(created)))
+        return PluginStoreSourceItem.model_validate(created, from_attributes=True)
 
     async def set_current_source(self, source_id: str):
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
 
         db = self.lifecycle.db_service
-        record = await db.get_plugin_store_source(source_id)
-        if not record:
+        source = await db.get_plugin_store_source(source_id)
+        if source is None:
             raise HTTPException(status_code=404, detail="Plugin store source not found")
-
-        source = StoreSource.from_record(record)
 
         # Set this source as current
         await db.update_plugin_store_source(source_id, is_current=True)
@@ -210,17 +205,17 @@ class PluginStoreRoutes(Routes):
         return {"success": True}
 
     async def delete_plugin_source(self, source_id: str):
-        if not self.lifecycle or not self.lifecycle.db_service:
+        if not self.lifecycle.db_service:
             raise HTTPException(
                 status_code=503, detail="Database service not available"
             )
 
         db = self.lifecycle.db_service
-        record = await db.get_plugin_store_source(source_id)
-        if not record:
+        source = await db.get_plugin_store_source(source_id)
+        if source is None:
             raise HTTPException(status_code=404, detail="Plugin store source not found")
 
-        await PluginStore(StoreSource.from_record(record)).delete_cache()
+        await PluginStore(source).delete_cache()
 
         await db.delete_plugin_store_source(source_id)
         return {"success": True}

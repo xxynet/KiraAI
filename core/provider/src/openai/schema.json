@@ -18,6 +18,19 @@
         "zh": { "name": "API 密钥", "hint": "你的 API 密钥" }
       }
     },
+    "endpoint": {
+      "name": "Default LLM Endpoint",
+      "type": "string",
+      "default": "v1/chat",
+      "options": ["v1/chat", "v1/responses"],
+      "hint": "Used by language models that follow the provider settings.",
+      "locales": {
+        "zh": {
+          "name": "默认 LLM 端点",
+          "hint": "选择“跟随提供商配置”的语言模型将使用此端点。"
+        }
+      }
+    },
     "section_advanced": {
       "type": "section",
       "name": "Advanced Settings",
@@ -27,6 +40,18 @@
         "zh": { "name": "高级设置", "hint": "高级配置选项" }
       },
       "fields": {
+        "proxy": {
+          "name": "Proxy URL",
+          "type": "string",
+          "default": "",
+          "hint": "Proxy for model requests, e.g. http://127.0.0.1:7890. Applies only to this provider instance. Leave blank to use the environment settings.",
+          "locales": {
+            "zh": {
+              "name": "代理地址",
+              "hint": "用于模型请求，例如 http://127.0.0.1:7890，仅对当前提供商实例生效。留空时沿用环境设置。"
+            }
+          }
+        },
         "headers": {
           "name": "Custom Headers",
           "type": "json",
@@ -43,7 +68,36 @@
     }
   },
   "model_config": {
+    "decision": {
+      "timeout": {
+        "name": "Timeout",
+        "type": "integer",
+        "default": 30,
+        "min": 1,
+        "hint": "Request timeout in seconds. The model must support /v1/decisions.",
+        "locales": {
+          "zh": { "name": "超时", "hint": "请求超时秒数。模型须支持 /v1/decisions 接口。" }
+        }
+      }
+    },
     "llm": {
+      "endpoint": {
+        "name": "Endpoint",
+        "type": "string",
+        "default": "inherit",
+        "options": ["inherit", "v1/chat", "v1/responses"],
+        "hint": "Follow the provider settings or select an endpoint for this model.",
+        "locales": {
+          "en": {
+            "option.inherit": "Follow provider settings"
+          },
+          "zh": {
+            "name": "端点",
+            "hint": "跟随提供商配置，或为此模型单独选择端点。",
+            "option.inherit": "跟随提供商配置"
+          }
+        }
+      },
       "timeout": {
         "name": "Timeout",
         "type": "integer",
@@ -123,6 +177,43 @@
       }
     },
     "tts": {
+      "voice_name": {
+        "name": "Voice",
+        "type": "string",
+        "default": "",
+        "hint": "Enter a supported voice, such as alloy or nova. Some providers reject an empty voice. The voice field in Extra Body overrides this value.",
+        "locales": {
+          "zh": {
+            "name": "音色（voice）",
+            "hint": "填写服务商支持的音色名称，例如 alloy 或 nova。留空可能导致合成失败。自定义请求体中的 voice 会覆盖此设置。"
+          }
+        }
+      },
+      "response_format": {
+        "name": "Audio Format",
+        "type": "string",
+        "default": "mp3",
+        "options": ["mp3", "opus", "aac", "flac", "wav"],
+        "hint": "Choose a format supported by your provider (default: mp3). The response_format field in Extra Body overrides this selection.",
+        "locales": {
+          "zh": {
+            "name": "音频格式",
+            "hint": "请选择服务商支持的格式，默认为 mp3。自定义请求体中的 response_format 会覆盖此选择。"
+          }
+        }
+      },
+      "send_stream_parameter": {
+        "name": "Send Stream Parameter",
+        "type": "switch",
+        "default": false,
+        "hint": "Send stream=true for streaming speech requests if your provider requires it. An explicit stream value in Extra Body takes precedence.",
+        "locales": {
+          "zh": {
+            "name": "发送流式请求参数",
+            "hint": "如果服务商要求，开启后会在流式语音合成请求中发送 stream=true。自定义请求体中显式设置的 stream 值优先。"
+          }
+        }
+      },
       "section_advanced": {
         "type": "section",
         "name": "Advanced Settings",
@@ -136,11 +227,11 @@
             "name": "Extra Body",
             "type": "json",
             "default": {},
-            "hint": "Additional fields merged into the request body (JSON object)",
+            "hint": "Default speech parameters as a JSON object. Matching fields override the settings above.",
             "locales": {
               "zh": {
                 "name": "自定义请求体",
-                "hint": "合并到请求体中的额外字段（JSON 对象）"
+                "hint": "语音合成的默认附加参数（JSON 对象）。同名字段会覆盖上方设置。"
               }
             }
           }

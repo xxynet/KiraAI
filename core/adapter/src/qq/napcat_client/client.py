@@ -16,6 +16,23 @@ from .utils import QQMessageChain
 logger = get_logger("napcat", "blue")
 
 
+_MEDIA_TIMEOUT = 120.0
+_MEDIA_SEGMENTS = {"image", "record", "video", "file"}
+
+
+def _response_timeout(action: str, params: dict) -> float:
+    if action in {"upload_group_file", "upload_private_file"}:
+        return _MEDIA_TIMEOUT
+    if action in {"send_group_msg", "send_private_msg", "send_msg"}:
+        message = params.get("message")
+        if isinstance(message, list) and any(
+            isinstance(segment, dict) and segment.get("type") in _MEDIA_SEGMENTS
+            for segment in message
+        ):
+            return _MEDIA_TIMEOUT
+    return 10.0
+
+
 def _detect_headers_kwarg() -> str:
     """Detect which keyword name ``websockets.connect`` accepts for request headers.
 
@@ -521,7 +538,7 @@ class NapCatWebSocketClient:
         return resp
 
     async def send_action(
-        self, action: str, params: dict, timeout: float = 10.0
+        self, action: str, params: dict, timeout: float | None = None
     ) -> dict:
         """发送API请求并等待响应"""
         # Fail before the wait, not after it: an exhausted reconnect leaves
@@ -552,13 +569,17 @@ class NapCatWebSocketClient:
             logger.error("send_action 失败： 登录成功事件未触发")
             raise asyncio.TimeoutError("等待登录成功事件超时")
 
+        action = action.replace("/", "")
+        if timeout is None:
+            timeout = _response_timeout(action, params)
+
         echo = str(uuid.uuid4())
 
         # 创建Future来等待响应
         future = asyncio.Future()
         self.response_futures[echo] = future
 
-        message = {"action": action.replace("/", ""), "params": params, "echo": echo}
+        message = {"action": action, "params": params, "echo": echo}
 
         try:
             if self.websocket is None:

@@ -22,7 +22,7 @@
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.name') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.adapter_name') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.session_type') }}</th>
-            <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.session_id') }}</th>
+            <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.peer_id') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.message_count') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.history.count') }}</th>
             <th class="px-6 py-3 text-left text-xs font-medium text-theme-subtle uppercase tracking-wider">{{ $t('sessions.actions') }}</th>
@@ -35,7 +35,7 @@
                 <button
                   v-if="hasChildren"
                   type="button"
-                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-theme-subtle hover:text-gray-700 dark:hover:text-gray-200 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-theme-subtle hover:text-gray-700 dark:hover:text-gray-200 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-500)]"
                   :aria-expanded="expanded"
                   :aria-label="$t(expanded ? 'sessions.collapse_children' : 'sessions.expand_children', { name: getDisplayTitleSource(session) })"
                   :title="$t(expanded ? 'sessions.collapse_children' : 'sessions.expand_children', { name: getDisplayTitleSource(session) })"
@@ -59,10 +59,10 @@
             </td>
             <td class="px-6 py-4">
               <div class="flex items-center gap-2 max-w-48">
-                <div class="min-w-0 truncate text-sm text-theme-subtle font-mono" :title="session.session_id || session.id">{{ session.session_id || session.id }}</div>
+                <div class="min-w-0 truncate text-sm text-theme-subtle font-mono" :title="session.peer_id || session.id">{{ session.peer_id || session.id }}</div>
                 <button
                   type="button"
-                  class="session-copy-button shrink-0 text-theme-faint hover:text-blue-600 dark:hover:text-blue-300 transition-colors"
+                  class="session-copy-button shrink-0 text-theme-faint hover:text-[var(--accent-600)] dark:hover:text-[var(--accent-300)] transition-colors"
                   :title="$t('sessions.copy_session_id')"
                   :aria-label="$t('sessions.copy_session_id')"
                   @click="copySessionId(session)"
@@ -76,8 +76,8 @@
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-theme-subtle">{{ session.history_count || 0 }}</td>
             <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-              <button class="text-status-info hover:text-blue-900 dark:hover:text-status-info mr-3" @click="showHistory(session)">{{ $t('sessions.history.view') }}</button>
-              <button class="text-status-info hover:text-blue-900 dark:hover:text-status-info mr-3" @click="editSession(session)">{{ $t('sessions.edit') }}</button>
+              <button class="text-action hover:text-[var(--accent-900)] dark:hover:text-action mr-3" @click="showHistory(session)">{{ $t('sessions.history.view') }}</button>
+              <button class="text-action hover:text-[var(--accent-900)] dark:hover:text-action mr-3" @click="editSession(session)">{{ $t('sessions.edit') }}</button>
               <button class="text-amber-600 hover:text-amber-900 dark:hover:text-amber-600 mr-3" @click="handleClear(session)">{{ $t('sessions.clear') }}</button>
               <button class="text-status-danger hover:text-red-900 dark:hover:text-status-danger" @click="handleDelete(session)">{{ $t('sessions.delete') }}</button>
             </td>
@@ -97,7 +97,7 @@
     content-class="max-w-4xl"
     content-style="max-height: 95vh;"
   >
-    <div class="bg-white dark:bg-gray-900 rounded-lg shadow-xl flex flex-col max-h-[95vh] modal-card">
+    <div class="rounded-lg shadow-xl flex flex-col max-h-[95vh] modal-card">
       <div class="flex justify-between items-center px-6 py-4 border-b border-divider">
         <div class="flex-1 min-w-0">
           <h3 class="text-lg font-semibold text-theme-strong">{{ $t('sessions.modal_title') }}</h3>
@@ -123,11 +123,10 @@
         </div>
         <div v-if="editingChatSession" class="mb-4">
           <div class="block text-sm font-medium text-theme-body mb-2">{{ $t('sessions.llm_model') }}</div>
-          <CustomSelect
+          <OptionPicker :title="t('configuration.select_model')"
             v-model="sessionModel"
             :options="sessionModelOptions"
             :disabled="saving"
-            height="42px"
           />
           <p v-if="modelsLoadFailed" class="text-xs text-theme-subtle mt-2">{{ $t('sessions.llm_models_load_failed') }}</p>
           <p v-else-if="sessionModel && sessionModel === savedSessionModel && savedModelUnavailable" class="text-xs text-theme-subtle mt-2">
@@ -213,6 +212,7 @@ import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, ChatDotRound, ChatLineRound } from '@element-plus/icons-vue'
 import { notify } from '@/composables/useNotification'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { getSessions, getSession, updateSession, deleteSession } from '@/api/session'
 import { getConfiguration } from '@/api/config'
 import { getProviders } from '@/api/provider'
@@ -220,6 +220,8 @@ import MonacoEditor from '@/components/common/MonacoEditor.vue'
 import Modal from '@/components/common/Modal.vue'
 import SessionHistory from '@/components/sessions/SessionHistory.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import OptionPicker from '@/components/common/OptionPicker.vue'
+import { modelPickerOptions, type PickerOption } from '@/components/common/pickerOptions'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
@@ -242,7 +244,8 @@ const editingChatSession = ref(false)
 const sessionModel = ref('')
 const savedSessionModel = ref('')
 const modelsLoadFailed = ref(false)
-const availableModels = ref<{ value: string; label: string }[]>([])
+const savedProviderName = ref('')
+const availableModels = ref<PickerOption[]>([])
 const savedModelUnavailable = computed(() =>
   Boolean(savedSessionModel.value) && !availableModels.value.some(option => option.value === savedSessionModel.value),
 )
@@ -250,7 +253,12 @@ const sessionModelOptions = computed(() => {
   const options = [{ value: '', label: t('sessions.llm_model_default') }, ...availableModels.value]
   if (savedModelUnavailable.value) {
     const reference = savedSessionModel.value
-    options.push({ value: reference, label: modelsLoadFailed.value ? reference : t('sessions.llm_model_unavailable', { model: reference }) })
+    const label = modelsLoadFailed.value
+      ? t('configuration.models_load_failed')
+      : savedProviderName.value
+        ? `${savedProviderName.value} · ${t('configuration.model_missing')}`
+        : t('configuration.provider_missing')
+    options.push({ value: reference, label })
   }
   return options
 })
@@ -334,36 +342,11 @@ async function loadSessions() {
 }
 
 function resolveSessionId(session: SessionItem): string {
-  return session.id || session.session_id || ''
+  return session.id || session.peer_id || ''
 }
 
 function getSessionIdentifier(session: SessionItem): string {
-  return session.id || [session.adapter_name, session.session_type, session.session_id].filter(Boolean).join(':')
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      // Fall back for browsers or embedded contexts that deny Clipboard API access.
-    }
-  }
-
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-
-  try {
-    return document.execCommand('copy')
-  } finally {
-    textarea.remove()
-  }
+  return session.id || [session.adapter_name, session.session_type, session.peer_id].filter(Boolean).join(':')
 }
 
 async function copySessionId(session: SessionItem) {
@@ -381,7 +364,7 @@ async function copySessionId(session: SessionItem) {
 }
 
 function getDisplayTitleSource(session: SessionItem): string {
-  return session.title || session.session_id || session.adapter_name || ''
+  return session.title || session.peer_id || session.adapter_name || ''
 }
 
 function getDisplayTitle(session: SessionItem): string {
@@ -439,14 +422,14 @@ async function editSession(session: SessionItem) {
     sessionDescription.value = data.description || ''
     editingChatSession.value = data.kind === 'im'
     sessionModel.value = savedSessionModel.value = data.llm_model || ''
-    modelsLoadFailed.value = editingChatSession.value && !providersRes
-    availableModels.value = (providersRes?.data || []).flatMap(provider => {
+    modelsLoadFailed.value = editingChatSession.value && !Array.isArray(providersRes?.data)
+    const providers = Array.isArray(providersRes?.data) ? providersRes.data : []
+    const savedProvider = providers.find(provider => provider.id === savedSessionModel.value.split(':', 1)[0])
+    savedProviderName.value = savedProvider?.name || savedProvider?.id || ''
+    availableModels.value = providers.flatMap(provider => {
       const providerName = provider.name || provider.id
       const providerLabel = provider.status === 'inactive' ? `${providerName} · ${t('provider.inactive')}` : providerName
-      return Object.entries<{ model_name?: string }>(provider.model_config.llm || {}).map(([id, model]) => ({
-        value: `${provider.id}:${id}`,
-        label: `${model.model_name || id} (${providerLabel})`,
-      }))
+      return modelPickerOptions(provider, provider.model_config.llm || {}, providerLabel)
     })
     const globalCapabilities = configRes.data.configuration.bot_config?.capabilities as SessionCapabilities | undefined
     capabilityMode.value = data.capabilities ? 'custom' : 'global'

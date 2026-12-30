@@ -2,7 +2,7 @@
   <section ref="editorRef" class="space-y-3" aria-labelledby="sidebar-layout-title" @dragstart.prevent>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h4 id="sidebar-layout-title" class="text-sm font-medium text-theme-body">{{ $t('settings.sidebar_layout_title') }}</h4>
-      <button type="button" class="text-sm text-status-info hover:underline" @click="resetLayout">
+      <button type="button" class="text-sm text-action hover:underline" @click="resetLayout">
         {{ $t('settings.sidebar_layout_reset') }}
       </button>
     </div>
@@ -23,7 +23,7 @@
           v-if="entry.type === 'group' && (index === 0 || visibleEntries[index - 1]?.type === 'item')"
           data-sidebar-ungrouped-drop
           class="p-3 border border-dashed border-control rounded-lg text-xs text-center text-theme-subtle"
-          :class="{ 'bg-blue-50 dark:bg-blue-900/20': dragged?.type === 'item' }"
+          :class="{ 'bg-action-subtle': dragged?.type === 'item' }"
         >{{ $t('settings.sidebar_layout_drop_top_level') }}</div>
         <SidebarLayoutItem
           v-if="entry.type === 'item' && itemMap.has(entry.id)"
@@ -90,13 +90,13 @@
         v-if="!hasGroups"
         data-sidebar-ungrouped-drop
         class="p-3 border border-dashed border-control rounded-lg text-xs text-center text-theme-subtle"
-        :class="{ 'bg-blue-50 dark:bg-blue-900/20': dragged?.type === 'item' }"
+        :class="{ 'bg-action-subtle': dragged?.type === 'item' }"
       >{{ $t('settings.sidebar_layout_drop_top_level') }}</div>
       <div
         v-else
         data-sidebar-group-end
         class="p-3 border border-dashed border-control rounded-lg text-xs text-center text-theme-subtle"
-        :class="{ 'bg-blue-50 dark:bg-blue-900/20': dragged?.type === 'group' }"
+        :class="{ 'bg-action-subtle': dragged?.type === 'group' }"
       >{{ $t('settings.sidebar_layout_drop_group_end') }}</div>
     </div>
     <ConfirmModal

@@ -41,19 +41,8 @@ class SubAgentTool(BaseTool):
             self.source.sid, ensure_session=True
         )
 
-    def _disabled_agent_tools(self) -> set[str]:
-        agent_plugin = self.ctx.get_plugin_inst("agent")
-        return (
-            agent_plugin.get_disabled_tool_names()
-            if agent_plugin is not None
-            else set()
-        )
-
     def _custom_tools(self, names: list[str], preset_id: str | None = None) -> ToolSet:
-        disabled_tools = self._disabled_agent_tools()
         pool = self.ctx.tool_mgr.build_tool_set()
-        if disabled_tools:
-            pool.remove(*disabled_tools)
         selected = []
         private_names = {
             tool.name
@@ -61,10 +50,10 @@ class SubAgentTool(BaseTool):
         }
         server_map = self.ctx.mcp_mgr.get_tool_server_map() if self.ctx.mcp_mgr else {}
         for name in names:
-            if name in private_names or name in disabled_tools:
+            if name in private_names:
                 continue
             tool = self.parent_tools.get(name)
-            if tool is None:
+            if tool is None or self.ctx.tool_mgr.is_withdrawn(tool):
                 tool = pool.get(name)
             if name in SUBAGENT_TOOL_NAMES:
                 raise ValueError(f"Unknown or unavailable child tool: {name}")

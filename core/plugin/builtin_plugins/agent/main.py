@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import json
 import os
 import posixpath
 import re
@@ -21,38 +20,26 @@ from core.agent.workspace import (
 )
 from core.chat import KiraMessageBatchEvent, MessageChain
 from core.chat.message_elements import Image, Record, Text
-from core.plugin import BasePlugin, Priority, logger, on, register
+from core.plugin import BasePlugin, Priority, logger, on
 from core.prompt_manager import Prompt
 from core.provider import LLMRequest
 from core.utils.common_utils import desc_img, speech_to_text
 from core.utils.image_compression import compress_image_file
 from core.utils.media_refs import store_session_media
-from core.utils.path_utils import get_config_path, get_data_path
+from core.utils.path_utils import get_data_path
 
-from .file_access import get_full_access_sessions, is_data_files_session_allowed
+from .file_access import (
+    get_full_access_sessions,
+    is_extra_path_allowed,
+    is_shared_file_session_allowed,
+)
+from .posix_shell import run_posix_shell_command
+from .tools import AGENT_TOOLS
 from .windows_shell import run_windows_shell_command
-
-PLUGIN_ID = "agent"
-# Plugin id used before this plugin was renamed from "file" to "agent"
-LEGACY_PLUGIN_ID = "file"
 
 # Session permission modes, mirroring the chat adapters
 ALLOW_LIST = "allow_list"
 DENY_LIST = "deny_list"
-
-# Flat pre-section config keys mapped to their (section, key) location. Only keys
-# the plugin ever read are listed; "extra_paths" held a nested object instead, so
-# it is reshaped separately.
-LEGACY_KEY_LOCATIONS = {
-    "enabled_tools": ("tools", "enabled_tools"),
-    "allowed_sessions": ("file_access", "session_list"),
-    "allowed_exec_sessions": ("exec_access", "session_list"),
-    "exec_deny_list": ("exec_access", "command_deny_list"),
-    "exec_timeout": ("exec_access", "timeout"),
-    "background_exec_timeout": ("exec_access", "background_timeout"),
-    "background_exec_wait_seconds": ("exec_access", "background_wait_seconds"),
-}
-LEGACY_EXTRA_PATH_KEYS = ("extra_read_paths", "extra_write_paths")
 
 restricted_paths = [
     "~/.ssh/",
@@ -135,16 +122,6 @@ readable_audio_extensions = {
     ".slac",
 }
 
-ALL_TOOL_NAMES = [
-    "read_file",
-    "write_file",
-    "edit_file",
-    "list_files",
-    "grep",
-    "search_files",
-    "exec",
-    "manage_background_exec",
-]
 PROCESS_TERMINATION_GRACE_SECONDS = 5
 
 
@@ -188,8 +165,6 @@ class AgentPlugin(BasePlugin):
         self._background_notice_tasks: set[asyncio.Task] = set()
 
     async def initialize(self) -> None:
-        self._migrate_legacy_config()
-
         file_access = self._config_section("file_access")
         exec_access = self._config_section("exec_access")
 
@@ -209,6 +184,14 @@ class AgentPlugin(BasePlugin):
         self.allowed_read_paths = ("data/files", "data/temp", "data/skills")
         self.allowed_write_paths = ("data/files", "data/temp")
 
+        enabled = self._config_section("tools").get("enabled_tools")
+        if enabled is not None:
+            enabled = set(enabled)
+        for tool_cls in AGENT_TOOLS:
+            key = "exec" if tool_cls.name == "manage_background_exec" else tool_cls.name
+            if enabled is None or key in enabled:
+                self.ctx.register_tool(tool_cls(self))
+
     def _config_section(self, key: str) -> dict:
         """Return a config section, empty when it is missing or malformed."""
         section = self.plugin_cfg.get(key)
@@ -217,14 +200,6 @@ class AgentPlugin(BasePlugin):
         if not isinstance(section, dict):
             logger.warning(f"Invalid {key} section in plugin config; using defaults")
             return {}
-        return section
-
-    def _config_section_for_write(self, key: str) -> dict:
-        """Return a config section to write into, creating it when needed."""
-        section = self.plugin_cfg.get(key)
-        if not isinstance(section, dict):
-            section = {}
-            self.plugin_cfg[key] = section
         return section
 
     def _permission_mode(self, section: dict, label: str) -> str:
@@ -296,119 +271,6 @@ class AgentPlugin(BasePlugin):
             session_id, self.exec_permission_mode, self.exec_sessions
         )
 
-    def _migrate_legacy_config(self) -> bool:
-        """Inherit and reshape plugin config that was written in an older layout.
-
-        Two older layouts can be on disk. ``file.json`` was written while this
-        plugin was still called ``file``, and it holds flat keys. An intermediate
-        build of the rename could also have written those flat keys into
-        ``agent.json``. Both are folded into the current sectioned layout: the
-        legacy file's values win over the freshly generated schema defaults, the
-        legacy file is deleted once, and only once, the migrated config is safely
-        on disk, which keeps later WebUI edits authoritative.
-        """
-        changed = False
-        legacy_path = get_config_path() / "plugins" / f"{LEGACY_PLUGIN_ID}.json"
-        legacy_cfg = self._read_legacy_config(legacy_path)
-        if legacy_cfg is not None:
-            self.plugin_cfg.update(legacy_cfg)
-            changed = True
-
-        if self._reshape_flat_config():
-            changed = True
-
-        if not changed:
-            return False
-
-        if not self._persist_config():
-            # Keep the legacy file so the settings are never lost on a failed write
-            if legacy_cfg is not None:
-                logger.error(
-                    f"Kept {legacy_path.name}: migrated settings could not be persisted "
-                    f"to the {PLUGIN_ID} plugin config"
-                )
-            else:
-                logger.error(f"Failed to write the reshaped {PLUGIN_ID} plugin config")
-            return False
-
-        if legacy_cfg is not None:
-            try:
-                legacy_path.unlink()
-            except OSError as e:
-                logger.warning(
-                    f"Failed to remove migrated legacy config {legacy_path}: {e}"
-                )
-            logger.info(
-                f"Migrated {len(legacy_cfg)} setting(s) from {legacy_path.name} "
-                f"into the {PLUGIN_ID} plugin config"
-            )
-        return True
-
-    @staticmethod
-    def _read_legacy_config(legacy_path: Path) -> dict | None:
-        """Read a legacy config file, or return None when there is nothing usable."""
-        if not legacy_path.exists():
-            return None
-
-        try:
-            with legacy_path.open("r", encoding="utf-8") as f:
-                legacy_cfg = json.load(f)
-        except Exception as e:
-            logger.error(f"Failed to read legacy plugin config {legacy_path}: {e}")
-            return None
-
-        if not isinstance(legacy_cfg, dict):
-            logger.warning(
-                f"Ignoring legacy plugin config {legacy_path}: not a JSON object"
-            )
-            return None
-
-        return legacy_cfg
-
-    def _reshape_flat_config(self) -> bool:
-        """Move flat pre-section keys into their config section, in place.
-
-        Returns True when something moved. The flat keys are dropped from the top
-        level and the result is persisted right away, so the reshape happens once
-        and a stale flat key can never shadow a later WebUI edit.
-        """
-        moved = False
-        for legacy_key, (section_key, field_key) in LEGACY_KEY_LOCATIONS.items():
-            if legacy_key not in self.plugin_cfg:
-                continue
-            value = self.plugin_cfg.pop(legacy_key)
-            self._config_section_for_write(section_key)[field_key] = value
-            moved = True
-
-        extra_paths = self.plugin_cfg.get("extra_paths")
-        if isinstance(extra_paths, dict):
-            target = self._config_section_for_write("file_access")
-            for key in LEGACY_EXTRA_PATH_KEYS:
-                if key in extra_paths:
-                    target[key] = extra_paths[key]
-            del self.plugin_cfg["extra_paths"]
-            moved = True
-        elif extra_paths is not None:
-            logger.warning("Ignoring extra_paths in plugin config: not a JSON object")
-
-        return moved
-
-    def _persist_config(self) -> bool:
-        """Write the in-memory plugin config back to the plugin config file.
-
-        ``self.plugin_cfg`` is the same dict the plugin registry keeps in memory,
-        so the WebUI reads the migrated state without a reload.
-        """
-        config_path = get_config_path() / "plugins" / f"{PLUGIN_ID}.json"
-        try:
-            config_path.parent.mkdir(parents=True, exist_ok=True)
-            with config_path.open("w", encoding="utf-8") as f:
-                json.dump(self.plugin_cfg, f, indent=4, ensure_ascii=False)
-        except Exception as e:
-            logger.error(f"Failed to persist migrated {PLUGIN_ID} plugin config: {e}")
-            return False
-        return True
-
     def _get_positive_int_config(self, key: str, default: int) -> int:
         """Read a positive int from the plugin config.
 
@@ -431,26 +293,10 @@ class AgentPlugin(BasePlugin):
         logger.warning(f"Invalid {key} value; using default of {default} seconds")
         return default
 
-    def get_disabled_tool_names(self) -> set[str]:
-        """Return agent tool names disabled by the plugin's enabled_tools config."""
-        tools_cfg = self.plugin_cfg.get("tools")
-        enabled = (
-            tools_cfg.get("enabled_tools") if isinstance(tools_cfg, dict) else None
-        )
-        if enabled is None:
-            enabled = ALL_TOOL_NAMES
-        enabled = set(enabled)
-        if "exec" in enabled:
-            enabled.add("manage_background_exec")
-        else:
-            enabled.discard("manage_background_exec")
-        return set(ALL_TOOL_NAMES) - enabled
-
     @on.llm_request(priority=Priority.LOW)
-    async def filter_tools(self, event: KiraMessageBatchEvent, req: LLMRequest, *_):
-        disabled = self.get_disabled_tool_names()
-        if disabled:
-            req.tool_set.remove(*disabled)
+    async def inject_workspace_prompt(
+        self, event: KiraMessageBatchEvent, req: LLMRequest, *_
+    ):
         req.system_prompt = [p for p in req.system_prompt if p.name != "workspace"]
         req.system_prompt.append(
             Prompt(
@@ -499,18 +345,8 @@ class AgentPlugin(BasePlugin):
                     shell_command, exec_timeout, env, exec_work_dir
                 )
             else:
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    shell_command,
-                    shell=True,
-                    capture_output=True,
-                    check=False,
-                    stdin=subprocess.DEVNULL,
-                    timeout=exec_timeout,
-                    env=env,
-                    cwd=exec_work_dir,
-                    encoding="utf-8",
-                    errors="replace",
+                result = await run_posix_shell_command(
+                    shell_command, exec_timeout, env, exec_work_dir
                 )
             output = (result.stdout or "") + (result.stderr or "")
             if result.returncode == 0:
@@ -713,14 +549,37 @@ class AgentPlugin(BasePlugin):
         except (OSError, RuntimeError, ValueError):
             return False
 
-    def _is_file_path_allowed(
-        self, sid: str, path: str, allowed_prefixes: tuple
-    ) -> bool:
-        if self._is_path_allowed(
-            path, ("data/files",)
-        ) and not is_data_files_session_allowed(sid, self._file_access):
+    def _can_read_plugin_skill(self, session_id: str, path: str) -> bool:
+        skills = self.ctx.skills_mgr
+        try:
+            target = self._resolve_path(path).resolve()
+            return any(
+                s.plugin_id is not None
+                and s.enabled
+                and target.is_relative_to(s.path)
+                and skills.is_skill_allowed(s.name, session_id)
+                for s in skills.skills_info
+            )
+        except (OSError, RuntimeError, ValueError):
             return False
-        return self._is_path_allowed(path, allowed_prefixes)
+
+    def _is_file_path_allowed(
+        self, sid: str, path: str, allowed_prefixes: tuple, *, write: bool = False
+    ) -> bool:
+        shared = is_shared_file_session_allowed(sid, self._file_access)
+        if not shared and self._is_path_allowed(path, ("data/files",)):
+            return False
+        if not write and self._can_read_plugin_skill(sid, path):
+            return True
+        return self._is_path_allowed(path, allowed_prefixes) or (
+            shared
+            and is_extra_path_allowed(
+                self._resolve_path(path),
+                self._file_access,
+                get_data_path(),
+                write=write,
+            )
+        )
 
     def _is_path_allowed(self, path: str, allowed_prefixes: tuple) -> bool:
         """Check a normalized path against the allowed roots with symlinks resolved.
@@ -791,28 +650,6 @@ class AgentPlugin(BasePlugin):
             reverse=True,
         )
 
-    @register.tool(
-        "read_file",
-        "Read a plain text file (txt, html, py, etc..), an image file (jpg, png, gif, etc..) or an audio file (mp3, wav, etc..) in allowed read paths. Images follow the configured image processing mode: returned as raw image data attached to this result in native multimodal mode, or as a text description in VLM description mode. Audio files are transcribed to text via speech recognition.",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "offset": {
-                    "type": "integer",
-                    "description": "Which line to start reading, defaults to 1. Ignored for image and audio files.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum lines to read, defaults to 200. Ignored for image and audio files.",
-                },
-            },
-            "required": ["path"],
-        },
-    )
     async def read_file(
         self, event: KiraMessageBatchEvent, path: str, offset: int = 1, limit: int = 200
     ) -> str | ToolResult:
@@ -1016,24 +853,6 @@ class AgentPlugin(BasePlugin):
             return f"[Record (speech recognition unavailable), file_path: {path}]"
         return f"[Record {transcript}, file_path: {path}]"
 
-    @register.tool(
-        "write_file",
-        "Write content to a plain text file in allowed write paths. Creates the file if it doesn't exist, overwrites if it does.",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "content": {
-                    "type": "string",
-                    "description": "Content to write to the file",
-                },
-            },
-            "required": ["path", "content"],
-        },
-    )
     async def write_file(
         self, event: KiraMessageBatchEvent, path: str, content: str
     ) -> str:
@@ -1058,7 +877,7 @@ class AgentPlugin(BasePlugin):
             not self._has_full_file_access(event.sid)
             and not self._is_workspace_path(event.sid, path)
             and not self._is_file_path_allowed(
-                event.sid, path, self.allowed_write_paths
+                event.sid, path, self.allowed_write_paths, write=True
             )
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
@@ -1074,28 +893,6 @@ class AgentPlugin(BasePlugin):
         except Exception as e:
             return f"Failed to write file: {e}"
 
-    @register.tool(
-        "edit_file",
-        "Edit a plain text file by replacing exact text. The oldText must match exactly (including whitespace). Better use this tool when you only want to modify or add a part of content to a file instead of using `write_file` to re-write the entire file",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "File path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "old_text": {
-                    "type": "string",
-                    "description": "Exact text to find and replace (must match exactly, including whitespace)",
-                },
-                "new_text": {
-                    "type": "string",
-                    "description": "New text to replace the old text with",
-                },
-            },
-            "required": ["path", "old_text", "new_text"],
-        },
-    )
     async def edit_file(
         self, event: KiraMessageBatchEvent, path: str, old_text: str, new_text: str
     ) -> str:
@@ -1120,7 +917,7 @@ class AgentPlugin(BasePlugin):
             not self._has_full_file_access(event.sid)
             and not self._is_workspace_path(event.sid, path)
             and not self._is_file_path_allowed(
-                event.sid, path, self.allowed_write_paths
+                event.sid, path, self.allowed_write_paths, write=True
             )
         ):
             return f"Permission denied: Path must start with one of: {', '.join(self.allowed_write_paths)}"
@@ -1150,28 +947,6 @@ class AgentPlugin(BasePlugin):
         except Exception as e:
             return f"Failed to edit file: {e!s}"
 
-    @register.tool(
-        "list_files",
-        "List files in a specified directory within allowed read paths",
-        {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Directory path relative to the current workspace, or an absolute/explicit data path within allowed roots",
-                },
-                "offset": {
-                    "type": "integer",
-                    "description": "Which index to start displaying file or folder name, defaults to 1",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum file count to display, defaults to 20",
-                },
-            },
-            "required": ["path"],
-        },
-    )
     async def list_files(
         self, event: KiraMessageBatchEvent, path: str, offset: int = 1, limit: int = 20
     ) -> str:
@@ -1462,53 +1237,6 @@ class AgentPlugin(BasePlugin):
     # Tools
     # ------------------------------------------------------------------
 
-    @register.tool(
-        "grep",
-        (
-            "Fast content search powered by ripgrep (with pure-Python fallback). "
-            "Prefer this over reading files then searching manually. "
-            "Supports regex patterns, glob filtering, context lines, and multiple output modes."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "The regex pattern to search for in file contents. Uses Python re syntax (ripgrep when available).",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "File or directory to search, relative to the current workspace or within allowed roots.",
-                },
-                "output_mode": {
-                    "type": "string",
-                    "enum": ["files_with_matches", "content", "count"],
-                    "description": "Output format. 'files_with_matches' (default) returns file paths only. 'content' returns matching lines with line numbers. 'count' returns match counts per file.",
-                },
-                "context": {
-                    "type": "integer",
-                    "description": "Number of lines of context before and after each match. Only applies in 'content' mode. Defaults to 0.",
-                },
-                "case_insensitive": {
-                    "type": "boolean",
-                    "description": "If true, perform case-insensitive matching. Defaults to false.",
-                },
-                "glob": {
-                    "type": "string",
-                    "description": "Glob pattern to filter which files to search (e.g. '*.py', '**/*.ts'). Searches all files if omitted.",
-                },
-                "multiline": {
-                    "type": "boolean",
-                    "description": "If true, '.' in the pattern matches newlines and patterns can span multiple lines. Defaults to false.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum number of result lines to return. Defaults to 200. Use 0 for unlimited.",
-                },
-            },
-            "required": ["pattern", "path"],
-        },
-    )
     async def grep(
         self,
         event: KiraMessageBatchEvent,
@@ -1561,32 +1289,6 @@ class AgentPlugin(BasePlugin):
             except asyncio.TimeoutError:
                 return "Search timed out after 30 seconds."
 
-    @register.tool(
-        "search_files",
-        (
-            "Fast file search by glob pattern. Returns matching file paths sorted by modification time (most recent first). "
-            "Use this to find files by name or extension, e.g. '**/*.py' or 'src/**/*.ts'. "
-            "For searching file contents, use the grep tool instead."
-        ),
-        {
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Glob pattern to match files. Examples: '**/*.py', 'src/**/*.ts', '*.json'. Use '**' to match any depth.",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Directory to search, relative to the current workspace or within allowed roots. Defaults to the workspace.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum number of file paths to return. Defaults to 100.",
-                },
-            },
-            "required": ["pattern"],
-        },
-    )
     async def search_files(
         self,
         event: KiraMessageBatchEvent,
@@ -1656,25 +1358,6 @@ class AgentPlugin(BasePlugin):
         except Exception as e:
             return f"Failed to search files: {e}"
 
-    @register.tool(
-        "exec",
-        "Execute a shell command. Proactively narrow its output to the current goal and retrieve only enough information to make the needed judgment. Prefer the command's own filtering, quantity, range, or summary capabilities; avoid dumping complete logs, large files, recursive directory listings, or other irrelevant content. Expand the scope gradually only when the available information is insufficient. DO NOT execute any harmful commands.",
-        {
-            "type": "object",
-            "properties": {
-                "cmd": {"type": "string", "description": "Command to execute"},
-                "work_dir": {
-                    "type": "string",
-                    "description": "Optional existing working directory. Relative paths are resolved from the current workspace. Defaults to the workspace.",
-                },
-                "background": {
-                    "type": "boolean",
-                    "description": "Whether to run the command in the background. Waits for the configured background wait time before returning a task ID, then sends the completed result to this session. Defaults to false.",
-                },
-            },
-            "required": ["cmd"],
-        },
-    )
     async def exec(
         self,
         event: KiraMessageBatchEvent,
@@ -1792,25 +1475,6 @@ class AgentPlugin(BasePlugin):
                 self._background_exec_tasks.pop(task_id, None)
             raise
 
-    @register.tool(
-        "manage_background_exec",
-        "List, inspect output from, or stop background shell commands started in the current session.",
-        {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list", "output", "stop"],
-                    "description": "Use 'list' to view running tasks, 'output' to view a task's current output, or 'stop' to stop a task.",
-                },
-                "task_id": {
-                    "type": "string",
-                    "description": "Required for the 'output' and 'stop' actions.",
-                },
-            },
-            "required": ["action"],
-        },
-    )
     async def manage_background_exec(
         self,
         event: KiraMessageBatchEvent,

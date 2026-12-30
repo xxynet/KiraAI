@@ -7,8 +7,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from core.adapter.adapter_info import AdapterError
+
 # Re-export for webui.routes.plugin_store; kept as an aliased import so linters treat it as intentional.
 from core.plugin.store import PluginStoreItemResponse as PluginStoreItemResponse  # noqa: PLC0414
+from core.provider.model_info import ModelMetadata, RemoteModelInfo
 
 
 class LoginRequest(BaseModel):
@@ -70,6 +73,17 @@ class LLMSummary(BaseModel):
     by_model: list[LLMModelStat] = Field(default_factory=list)
 
 
+class CacheHitHourlyPoint(BaseModel):
+    """One (hour, model) bucket for the main-model cache hit rate line chart."""
+
+    hour_ts: int = 0  # Unix timestamp of the hour bucket
+    model: str = ""  # Display name of the model that served the calls
+    hit_rate: float = 0  # Percentage 0..100, token-weighted
+    cached_tokens: int = 0
+    input_tokens: int = 0
+    calls: int = 0
+
+
 class OverviewResponse(BaseModel):
     total_adapters: int = 0
     active_adapters: int = 0
@@ -83,10 +97,23 @@ class OverviewResponse(BaseModel):
     message_hourly: list[HourlyMessageCount] = Field(default_factory=list)
     message_by_platform: list[PlatformMessageCount] = Field(default_factory=list)
     llm_summary: LLMSummary = Field(default_factory=LLMSummary)
+    cache_hit_hourly: list[CacheHitHourlyPoint] = Field(default_factory=list)
+    # Hour-aligned start of the 24-hour window shared by the chart and average.
+    cache_hit_since_ts: int = 0
+    # Overall token-weighted cache hit rate (0..100); None when no call reported cache usage.
+    cache_hit_avg: float | None = None
 
 
 class VersionResponse(BaseModel):
     version: str
+
+
+class OAuthLoginStartRequest(BaseModel):
+    config: dict = Field(default_factory=dict)
+
+
+class OAuthLoginPollRequest(BaseModel):
+    callback_url: str | None = Field(default=None, max_length=16384)
 
 
 class ProviderBase(BaseModel):
@@ -112,6 +139,7 @@ class ProviderResponse(ProviderBase):
 
 
 class ModelCreateRequest(BaseModel):
+    metadata: ModelMetadata | None = None
     model_type: str
     model_name: str = Field(
         min_length=1, validation_alias=AliasChoices("model_name", "model_id")
@@ -120,6 +148,7 @@ class ModelCreateRequest(BaseModel):
 
 
 class ModelUpdateRequest(BaseModel):
+    metadata: ModelMetadata | None = None
     model_name: str | None = Field(default=None, min_length=1)
     config: dict = Field(default_factory=dict)
 
@@ -127,6 +156,7 @@ class ModelUpdateRequest(BaseModel):
 class ModelSyncRequest(BaseModel):
     """Batch sync: add and remove upstream model names."""
 
+    add_models: list[RemoteModelInfo] = Field(default_factory=list)
     add_ids: list[str] = Field(default_factory=list)
     delete_ids: list[str] = Field(default_factory=list)
     config: dict = Field(default_factory=dict)
@@ -157,6 +187,7 @@ class AdapterBase(BaseModel):
 
 
 class AdapterResponse(AdapterBase):
+    error: AdapterError | None = None
     id: str
     platform_display_name: str = ""
     platform_locales: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -326,6 +357,9 @@ class PluginComponent(BaseModel):
         "provider",
         "adapter",
         "adapter_capability",
+        "skill",
+        "subagent",
+        "webui_theme",
     ]
     name: str
     description: str | dict[str, str] = ""
@@ -356,26 +390,6 @@ class PluginInstallGithubRequest(BaseModel):
 
 
 class PluginInstallResult(PluginItem):
-    warnings: list[str] = Field(default_factory=list)
-
-
-class PluginInstallTask(BaseModel):
-    """A background GitHub plugin installation task."""
-
-    task_id: str
-    repo_url: str
-    commit_sha: str | None = None
-    status: Literal["installing", "completed", "failed", "cancelled"]
-    stage: Literal[
-        "downloading",
-        "installing_dependencies",
-        "loading",
-        "completed",
-        "failed",
-        "cancelled",
-    ]
-    plugin_id: str | None = None
-    error: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -413,27 +427,6 @@ class PluginUpdateQueueRequest(BaseModel):
     items: list[PluginUpdateQueueItem] = Field(min_length=1, max_length=100)
 
 
-class PluginUpdateTask(BaseModel):
-    """An in-memory queued plugin update."""
-
-    task_id: str
-    plugin_id: str
-    name: str
-    commit_sha: str | None = None
-    status: Literal["queued", "running", "completed", "failed", "cancelled"]
-    stage: Literal[
-        "queued",
-        "downloading",
-        "installing_dependencies",
-        "loading",
-        "completed",
-        "failed",
-        "cancelled",
-    ]
-    error: str | None = None
-    warnings: list[str] = Field(default_factory=list)
-
-
 class PluginTask(BaseModel):
     """An installation or update in the shared in-memory FIFO queue."""
 
@@ -445,7 +438,11 @@ class PluginTask(BaseModel):
     repo_url: str | None = None
     commit_sha: str | None = None
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    required_core_version: str | None = None
+    current_core_version: str | None = None
+    confirmation_id: str | None = None
     stage: Literal[
+        "awaiting_confirmation",
         "queued",
         "downloading",
         "extracting",
@@ -519,6 +516,7 @@ class McpServerCreateRequest(BaseModel):
 class SkillItem(BaseModel):
     id: str
     name: str
+    plugin_id: str | None = None
     description: str = ""
     enabled: bool = True
     path: str = ""
@@ -599,9 +597,16 @@ class ReleaseItem(BaseModel):
     draft: bool = False
 
 
+class UpdateNotice(BaseModel):
+    previous_version: str
+    current_version: str
+    updated_at: str
+
+
 class ReleasesResponse(BaseModel):
     current_version: str
     releases: list[ReleaseItem]
+    update_tags: list[str] = []
 
 
 class BackupCreateResponse(BaseModel):

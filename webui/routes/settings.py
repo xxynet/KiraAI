@@ -478,7 +478,7 @@ class SettingsRoutes(Routes):
     # restore could otherwise re-apply the token it snapshotted).
     _maintenance_lock = asyncio.Lock()
 
-    def __init__(self, app, lifecycle=None):
+    def __init__(self, app, lifecycle):
         super().__init__(app, lifecycle)
         self._backup_progress: dict[str, BackupProgressResponse] = {}
         self._backup_task: asyncio.Task | None = None
@@ -604,7 +604,7 @@ class SettingsRoutes(Routes):
                     },
                 )
             )
-        db = self.lifecycle.db_service if self.lifecycle else None
+        db = self.lifecycle.db_service
         cache = StorageCategory(id="image_descriptions", available=db is not None)
         if db is not None:
             usage = await db.get_image_desc_cache_usage()
@@ -692,7 +692,7 @@ class SettingsRoutes(Routes):
         self._validate_retention_days(retention_days)
         async with self._maintenance_lock:
             if category == "image_descriptions":
-                db = self.lifecycle.db_service if self.lifecycle else None
+                db = self.lifecycle.db_service
                 if db is None:
                     raise HTTPException(
                         status_code=503, detail="Database service unavailable"

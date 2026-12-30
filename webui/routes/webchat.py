@@ -1,23 +1,17 @@
-import asyncio
-import base64
-import mimetypes
 import re
-from pathlib import PureWindowsPath
 from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.chat.message_elements import File as FileElement
-from core.chat.message_elements import Image, _infer_mime_from_bytes
-from core.utils.path_utils import is_within_directory
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
-
-MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
-MAX_ATTACHMENTS = 10
+from webui.routes.webchat_agents import WebChatAgentRoutes
+from webui.routes.webchat_media import (
+    archived_media_response,
+    read_attachments,
+)
 
 
 class WebChatProfile(BaseModel):
@@ -38,6 +32,7 @@ class WebChatMessage(BaseModel):
     request_id: UUID
     text: str = Field(min_length=1, max_length=16000)
     reply_to: str | None = Field(default=None, min_length=1, max_length=128)
+    effect: Literal["spring_fireworks"] | None = None
 
 
 class WebChatRoutes(Routes):
@@ -61,7 +56,7 @@ class WebChatRoutes(Routes):
                 ("/messages/upload", "POST", self.send_with_attachments),
                 ("/messages/{message_id}/media", "GET", self.media),
             ]
-        ]
+        ] + WebChatAgentRoutes(self.app, self.lifecycle).get_routes()
 
     @property
     def service(self):
@@ -93,7 +88,10 @@ class WebChatRoutes(Routes):
     async def send(self, payload: WebChatMessage):
         try:
             return await self.service.submit(
-                str(payload.request_id), payload.text, reply_to=payload.reply_to
+                str(payload.request_id),
+                payload.text,
+                reply_to=payload.reply_to,
+                effect=payload.effect,
             )
         except ValueError as exc:
             code = str(exc)
@@ -108,51 +106,19 @@ class WebChatRoutes(Routes):
         reply_to: str | None = Form(None, min_length=1, max_length=128),
         kinds: list[Literal["image", "file"]] = Form(...),
         files: list[UploadFile] = File(...),
+        effect: Literal["spring_fireworks"] | None = Form(None),
     ):
         try:
             service = self.service
             if await service.store.get_setting("profile") is None:
                 raise HTTPException(409, detail="setup_required")
-            if not 1 <= len(files) <= MAX_ATTACHMENTS or len(files) != len(kinds):
-                raise HTTPException(400, detail="attachment_count")
-            total = 0
-            attachments = []
-            for upload, kind in zip(files, kinds, strict=False):
-                content = await upload.read(MAX_ATTACHMENT_BYTES - total + 1)
-                total += len(content)
-                if total > MAX_ATTACHMENT_BYTES:
-                    raise HTTPException(413, detail="attachments_too_large")
-                name = PureWindowsPath(upload.filename or "attachment").name
-                if (
-                    not name
-                    or name in {".", ".."}
-                    or len(name) > 255
-                    or any(ord(char) < 32 for char in name)
-                ):
-                    raise HTTPException(400, detail="invalid_attachment")
-
-                def make_element(content, kind, name):
-                    mime = (
-                        _infer_mime_from_bytes(content)
-                        if kind == "image"
-                        else "application/octet-stream"
-                    )
-                    if not mime:
-                        raise ValueError("invalid_image")
-                    encoded = base64.b64encode(content).decode("ascii")
-                    element = (Image if kind == "image" else FileElement)(
-                        f"data:{mime};base64,{encoded}",
-                        name=name,
-                        mime=mime,
-                    )
-                    element.size = len(content)
-                    return element
-
-                attachments.append(
-                    await asyncio.to_thread(make_element, content, kind, name)
-                )
+            attachments = await read_attachments(files, kinds)
             return await service.submit(
-                str(request_id), text.strip(), attachments, reply_to=reply_to
+                str(request_id),
+                text.strip(),
+                attachments,
+                reply_to=reply_to,
+                effect=effect,
             )
         except ValueError as exc:
             code = str(exc)
@@ -211,28 +177,6 @@ class WebChatRoutes(Routes):
         ):
             raise HTTPException(404, detail="Media not found")
 
-        def resolve():
-            target = (store.media_dir / element["file"]).resolve()
-            if not is_within_directory(store.media_dir, target) or not target.is_file():
-                raise HTTPException(404, detail="Media not found")
-            with target.open("rb") as source:
-                mime = _infer_mime_from_bytes(source.read(16))
-            return target, mime
-
-        try:
-            target, mime = await asyncio.to_thread(resolve)
-        except (OSError, ValueError) as exc:
-            raise HTTPException(404, detail="Media not found") from exc
-        name = PureWindowsPath(element.get("name") or target.name).name
-        mime = mime or mimetypes.guess_type(name)[0] or "application/octet-stream"
-        if not re.fullmatch(r"(?:image|audio|video)/[a-zA-Z0-9.+-]+", mime):
-            mime = "application/octet-stream"
-        return FileResponse(
-            target,
-            media_type=mime,
-            filename=name,
-            headers={
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-            },
+        return await archived_media_response(
+            element, store.media_dir, store.media_dir / element["file"]
         )
