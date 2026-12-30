@@ -87,6 +87,7 @@ import { useRouter } from 'vue-router'
 import { markTokenSetupDone } from '@/router'
 import { useI18n } from 'vue-i18n'
 import { setupOnboardingToken } from '@/api/onboarding'
+import { isAsciiToken } from '@/utils/accessToken'
 import UiInput from '@/components/ui/UiInput.vue'
 import { IconEye, IconEyeOff, IconInfo, IconKey, IconMoon, IconSpinner, IconSun } from '@/components/icons'
 import { useAppStore } from '@/stores/app'
@@ -112,6 +113,10 @@ async function handleSave() {
   const token = newToken.value.trim()
   if (!token) {
     errorMessage.value = t('tokenSetup.token_required')
+    return
+  }
+  if (!isAsciiToken(token)) {
+    errorMessage.value = t('login.token_ascii_only')
     return
   }
   if (token.length < 6) {

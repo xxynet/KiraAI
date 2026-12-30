@@ -63,6 +63,7 @@ import { useRouter } from 'vue-router'
 import { notify } from '@/composables/useNotification'
 import { useChangeTokenModal } from '@/composables/useChangeTokenModal'
 import { changeAccessToken } from '@/api/settings'
+import { isAsciiToken } from '@/utils/accessToken'
 import Modal from './Modal.vue'
 import ConfirmModal from './ConfirmModal.vue'
 import UiButton from '../ui/UiButton.vue'
@@ -92,7 +93,11 @@ async function handleChangeToken() {
     notify(t('settings.token_old_required'), 'error')
     return
   }
-  if (!newToken.value || newToken.value.length < 6) {
+  if (!isAsciiToken(oldToken.value.trim()) || !isAsciiToken(newToken.value.trim())) {
+    notify(t('login.token_ascii_only'), 'error')
+    return
+  }
+  if (newToken.value.trim().length < 6) {
     notify(t('settings.token_new_too_short'), 'error')
     return
   }

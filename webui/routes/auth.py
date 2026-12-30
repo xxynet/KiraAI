@@ -421,8 +421,7 @@ class AuthRoutes(Routes):
             raise HTTPException(
                 status_code=400, detail="Cannot change token when auth is disabled"
             )
-        # A restore re-applies the token it snapshotted at start, which must
-        # not land after this rotation.
+        # Serialize token writes with backup and restore.
         async with _maintenance_gate():
             return self._apply_onboarding_token(payload, request)
 
@@ -439,6 +438,8 @@ class AuthRoutes(Routes):
             return OnboardingTokenSetupResponse(skipped=True)
 
         new_token = payload.token.strip()
+        if not new_token.isascii():
+            raise HTTPException(status_code=400, detail="Access token must be ASCII")
         if len(new_token) < 6:
             raise HTTPException(
                 status_code=400, detail="New token must be at least 6 characters"
@@ -449,19 +450,6 @@ class AuthRoutes(Routes):
                 detail="The token 'disabled' is reserved and cannot be used",
             )
 
-        # A marker kept after a failed rollback must not revert this rotation.
-        # Imported here because settings already imports this module.
-        from webui.routes.settings import _update_restore_marker_token
-
-        try:
-            _update_restore_marker_token(new_token)
-        except OSError as exc:
-            logger.error(
-                "Could not update the restore marker before a token change: %s", exc
-            )
-            raise HTTPException(
-                status_code=500, detail="Could not update the restore marker"
-            ) from exc
         _update_webui_config(access_token=new_token, token_setup_done=True)
         request.app.state.access_token = new_token
         access_token = _create_jwt_token(
@@ -488,8 +476,7 @@ class AuthRoutes(Routes):
         return resp
 
     async def complete_onboarding(self, payload: OnboardingCompleteRequest):
-        # A restore snapshots onboarding state before copying the archived
-        # config over it, so completion must not interleave with that copy.
+        # Avoid writing onboarding state while a restore copies the config.
         async with _maintenance_gate():
             return self._apply_onboarding_completion(payload)
 

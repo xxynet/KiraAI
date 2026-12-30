@@ -96,6 +96,7 @@ import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { isAsciiToken } from '@/utils/accessToken'
 import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import FestivalDecor from '@/components/seasonal/FestivalDecor.vue'
 import SantaHat from '@/components/seasonal/SantaHat.vue'
@@ -118,6 +119,10 @@ const errorMsg = ref('')
 async function handleLogin() {
   if (loading.value) return
   const trimmedToken = accessToken.value.trim()
+  if (!isAsciiToken(trimmedToken)) {
+    errorMsg.value = t('login.token_ascii_only')
+    return
+  }
   if (!trimmedToken) {
     errorMsg.value = t('login.token_required')
     return

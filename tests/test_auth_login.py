@@ -34,6 +34,12 @@ async def fail_login(routes, request, token="wrong"):
 
 
 @pytest.mark.anyio
+async def test_login_rejects_non_ascii_token():
+    routes, app = make_routes()
+    assert (await fail_login(routes, make_request(app), "中文令牌123")).status_code == 401
+
+
+@pytest.mark.anyio
 async def test_login_failures_are_rate_limited_per_client(clock):
     routes, app = make_routes()
     request = make_request(app)
