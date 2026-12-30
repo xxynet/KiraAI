@@ -76,15 +76,30 @@
       @blur="commitNumber"
     />
 
-    <div v-else-if="field.type === 'sensitive'" class="relative">
+    <div v-else-if="field.type === 'sensitive' || isListLike(field.type)" class="relative">
+      <TagInput
+        v-if="isListLike(field.type)"
+        :modelValue="listValue"
+        :masked="field.sensitive && !sensitiveVisible"
+        :placeholder="hint"
+        :style="field.sensitive ? { '--tag-input-end-padding': '2.5rem' } : undefined"
+        @update:modelValue="update($event)"
+      />
       <UiInput
+        v-else
         :type="sensitiveVisible ? 'text' : 'password'"
         :model-value="value ?? ''"
         class="w-full rounded-lg px-3 py-2 pr-10 transition-colors"
         :placeholder="hint"
         @update:model-value="update($event)"
       />
-      <button type="button" class="absolute right-3 top-1/2 -translate-y-1/2 text-theme-faint text-theme-faint-hover focus:outline-none" @click="toggleSensitive">
+      <button
+        v-if="field.type === 'sensitive' || field.sensitive"
+        type="button"
+        class="absolute right-3 top-1/2 -translate-y-1/2 text-theme-faint text-theme-faint-hover focus-visible:ring-2"
+        :aria-label="t(sensitiveVisible ? 'configform.hide_value' : 'configform.show_value')"
+        @click="toggleSensitive"
+      >
         <IconEye v-if="!sensitiveVisible" class="w-4 h-4" />
         <IconEyeOff v-else class="w-4 h-4" />
       </button>
@@ -98,13 +113,6 @@
         @update:modelValue="updateMonacoDraft($event)"
       />
     </div>
-
-    <TagInput
-      v-else-if="isListLike(field.type)"
-      :modelValue="(value as string[]) ?? []"
-      :placeholder="hint"
-      @update:modelValue="update($event)"
-    />
 
     <UiTextarea
       v-else-if="isTextareaLike(field.type)"
@@ -201,6 +209,10 @@ const { localize } = useLocalized()
 const draft = ref('')
 const lastSynced = ref('')
 const sensitiveVisible = ref(false)
+const listValue = computed(() => {
+  if (Array.isArray(props.value)) return props.value
+  return typeof props.value === 'string' && props.value.trim() ? [props.value] : []
+})
 
 const isInfo = computed(() => isInfoLike(props.field?.type))
 

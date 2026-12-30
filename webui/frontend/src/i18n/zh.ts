@@ -1748,6 +1748,8 @@ export default {
     save_error: '令牌设置失败，请重试。',
   },
   configform: {
+    show_value: '显示内容',
+    hide_value: '隐藏内容',
     invalid_json: 'JSON 格式无效',
     expected_type: '期望类型：{type}',
     invalid_number: '请输入有效的数字',
