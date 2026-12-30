@@ -18,6 +18,17 @@ from ..context import IMBatchContext
 
 logger = get_logger("message", "cyan")
 
+# Sent as a request-only user message on the last allowed model call of a turn (see #244).
+FINAL_STEP_HINT = (
+    "<system_reminder>This is the final model call for this turn. Conclude this turn now; "
+    "do not start further work that depends on tool results. Any tool result will not invoke "
+    "you again this turn and will only be available the next time you are invoked. If you need "
+    "to communicate anything to the user, provide it in this response, using the information "
+    "already available. If a user-facing answer is needed but information is insufficient, "
+    "clearly state what is missing and give the user a concise next step. You may end silently "
+    "with <msg/> when no user-facing response is needed.</system_reminder>"
+)
+
 
 class ExecuteAgentStage(BaseStage[IMBatchContext]):
     """Run agent steps, deliver replies, and dispatch per-step results."""
@@ -49,6 +60,7 @@ class ExecuteAgentStage(BaseStage[IMBatchContext]):
             config=AgentExecutionConfig(
                 max_steps=max(0, max_tool_loop),
                 tool_config=build_tool_execution_config(services.config),
+                final_step_hint=FINAL_STEP_HINT,
             ),
         )
 

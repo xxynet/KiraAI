@@ -1,0 +1,4 @@
+# Test dependencies (CI installs these after requirements.txt).
+pytest
+pytest-anyio
+pytest-asyncio
