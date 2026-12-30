@@ -73,6 +73,17 @@ DEFAULT_CONFIG = {
         "default_decision": None,
     },
     "adapters": {},  # ID: Adapter config dict
+    "security": {
+        "login_rate_limit": {
+            "enabled": True,
+            "window_seconds": 60,
+            "max_failures": 5,
+            "global_enabled": True,
+            "global_max_failures": 30,
+        },
+        "trust_proxy_headers": False,
+        "trusted_proxies": [],
+    },
     "network": {"pypi_mirror": None, "github_mirror": "auto", "http_proxy": None},
     "telemetry": {"enabled": True, "client_uuid": None, "secret_key": None},
     "database": {"url": None, "echo": False},

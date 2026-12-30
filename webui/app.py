@@ -182,6 +182,8 @@ class KiraWebUI:
             self.app,
             host=host,
             port=port,
+            # Keep the socket peer intact for the login proxy trust check.
+            proxy_headers=False,
             log_level="warning" if self.is_prod else "info",
             loop="asyncio",
             access_log=not self.is_prod,

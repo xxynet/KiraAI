@@ -3,6 +3,17 @@ import json
 import pytest
 
 from webui import utils
+from webui.utils import _tokens_match
+
+
+def test_tokens_match_compares_exactly():
+    assert _tokens_match("token", "token")
+    assert not _tokens_match("token", "Token")
+    assert not _tokens_match("token", "token ")
+    assert not _tokens_match(None, "token")
+    assert not _tokens_match("token", None)
+    assert not _tokens_match("秘密令牌", "秘密令牌")
+    assert not _tokens_match("token", "tökén")
 
 
 @pytest.fixture
@@ -11,7 +22,7 @@ def config_path(monkeypatch, tmp_path):
     return tmp_path / "webui.json"
 
 
-@pytest.mark.parametrize("invalid", ["", None, 123, " \t", " token", "token ", "\ufefftoken", "disabled"])
+@pytest.mark.parametrize("invalid", ["", None, 123, " \t", " token", "token ", "\ufefftoken", "disabled", "中文令牌123"])
 def test_unusable_token_is_replaced_once(config_path, invalid):
     config_path.write_text(json.dumps({"access_token": invalid, "port": 5300}))
 

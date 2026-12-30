@@ -78,23 +78,22 @@ _JWT_SECRET = _load_persisted_jwt_secret()
 
 def _is_usable_access_token(token: object) -> bool:
     """Check that the login form can submit this token unchanged."""
-    # Match the login form's JavaScript trim(), including the BOM.
-    trim_chars = (
-        "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
-        "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+    return (
+        isinstance(token, str)
+        and bool(token)
+        and token.isascii()
+        and token != "disabled"
+        and token == token.strip()
     )
-    if (
-        not isinstance(token, str)
-        or not token
-        or token == "disabled"
-        or token != token.strip(trim_chars)
-    ):
+
+
+def _tokens_match(submitted: object, current: object) -> bool:
+    """Compare ASCII access tokens without leaking the matching prefix length."""
+    if not isinstance(submitted, str) or not isinstance(current, str):
         return False
-    try:
-        token.encode("utf-8")
-    except UnicodeEncodeError:
+    if not submitted.isascii() or not current.isascii():
         return False
-    return True
+    return secrets.compare_digest(submitted, current)
 
 
 def _load_webui_config() -> dict:

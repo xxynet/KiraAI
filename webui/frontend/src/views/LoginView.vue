@@ -96,6 +96,7 @@ import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { isAsciiToken } from '@/utils/accessToken'
 import { useSeasonalTouches } from '@/composables/useSeasonalTouches'
 import FestivalDecor from '@/components/seasonal/FestivalDecor.vue'
 import SantaHat from '@/components/seasonal/SantaHat.vue'
@@ -118,6 +119,10 @@ const errorMsg = ref('')
 async function handleLogin() {
   if (loading.value) return
   const trimmedToken = accessToken.value.trim()
+  if (!isAsciiToken(trimmedToken)) {
+    errorMsg.value = t('login.token_ascii_only')
+    return
+  }
   if (!trimmedToken) {
     errorMsg.value = t('login.token_required')
     return
@@ -133,6 +138,8 @@ async function handleLogin() {
       // request never got through (backend not started, network failure, or timeout).
       if (err.response?.status === 401) {
         errorMsg.value = t('login.error')
+      } else if (err.response?.status === 429) {
+        errorMsg.value = t('login.too_many_attempts')
       } else if (err.response) {
         errorMsg.value = t('login.server_error')
       } else {

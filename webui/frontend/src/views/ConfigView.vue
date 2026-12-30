@@ -244,6 +244,13 @@
               @blur="validateField(field.key)"
             />
 
+            <TagInput
+              v-else-if="field.type === 'list'"
+              :model-value="getFieldValue(field.key)"
+              :placeholder="$t(field.labelKey, field.labelFallback)"
+              @update:model-value="setFieldValue(field.key, $event)"
+            />
+
             <!-- Float -->
             <UiInput
               v-else-if="field.type === 'float'"
@@ -349,6 +356,8 @@
 </template>
 
 <script setup lang="ts">
+import { isAxiosError } from 'axios'
+import TagInput from '@/components/common/TagInput.vue'
 import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -364,7 +373,7 @@ import UnsavedChangesModal from '@/components/common/UnsavedChangesModal.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import {
-  IconMonitor, IconCog, IconRobot, IconImage, IconDatabase, IconFileText, IconFlask, IconGlobe, IconChat,
+  IconMonitor, IconKey, IconCog, IconRobot, IconImage, IconDatabase, IconFileText, IconFlask, IconGlobe, IconChat,
   IconSearch, IconUndo, IconRedo, IconRefresh, IconExpand, IconCollapse, IconCheck, IconChevronDown, IconClock,
 } from '@/components/icons'
 
@@ -410,6 +419,7 @@ interface ConfigField {
   hintKey: string
   hintFallback: string
   type: string
+  visibleWhen?: string[]
   level?: string
   default?: any
   modelType?: string
@@ -562,6 +572,59 @@ const allGroups: ConfigGroup[] = [
     ],
   },
   {
+    id: 'security',
+    labelKey: 'configuration.groups.security',
+    labelFallback: 'Security',
+    descKey: 'configuration.groups.security_desc',
+    descFallback: 'WebUI login limits and trusted proxies',
+    icon: IconKey,
+    fields: [
+      {
+        key: 'security.login_rate_limit.enabled', type: 'boolean', default: true,
+        labelKey: 'configuration.message.login_limit', labelFallback: 'Enable WebUI login rate limiting',
+        hintKey: 'configuration.hints.login_limit', hintFallback: 'Only failed logins count. Once the limit is reached, even a valid token must wait.',
+      },
+      {
+        key: 'security.login_rate_limit.window_seconds', type: 'integer', default: 60,
+        labelKey: 'configuration.message.login_window', labelFallback: 'Sliding window (seconds)',
+        hintKey: 'configuration.hints.login_window', hintFallback: 'Count login failures within this many seconds.',
+        visibleWhen: ['security.login_rate_limit.enabled'],
+        validation: { required: true, min: 1, max: 86400 },
+      },
+      {
+        key: 'security.login_rate_limit.max_failures', type: 'integer', default: 5,
+        labelKey: 'configuration.message.login_failures', labelFallback: 'Maximum failures per IP',
+        hintKey: 'configuration.hints.login_failures', hintFallback: 'Block logins from this IP when the limit is reached.',
+        visibleWhen: ['security.login_rate_limit.enabled'],
+        validation: { required: true, min: 1, max: 10000 },
+      },
+      {
+        key: 'security.login_rate_limit.global_enabled', type: 'boolean', default: true,
+        labelKey: 'configuration.message.login_global', labelFallback: 'Enable global rate limiting',
+        hintKey: 'configuration.hints.login_global', hintFallback: 'Apply an additional limit across all IPs. Reaching it temporarily blocks all logins.',
+        visibleWhen: ['security.login_rate_limit.enabled'],
+      },
+      {
+        key: 'security.login_rate_limit.global_max_failures', type: 'integer', default: 30,
+        labelKey: 'configuration.message.login_global_failures', labelFallback: 'Maximum failures across all IPs',
+        hintKey: 'configuration.hints.login_global_failures', hintFallback: 'Maximum failed logins across all IPs within the same window.',
+        visibleWhen: ['security.login_rate_limit.enabled', 'security.login_rate_limit.global_enabled'],
+        validation: { required: true, min: 1, max: 10000 },
+      },
+      {
+        key: 'security.trust_proxy_headers', type: 'boolean', default: false,
+        labelKey: 'configuration.message.trust_proxy_headers', labelFallback: 'Trust proxy headers',
+        hintKey: 'configuration.hints.trust_proxy_headers', hintFallback: 'For login limits, read X-Forwarded-For from trusted proxies and fall back to X-Real-IP when absent. Enable only if the proxy sets these headers correctly. Leave off for TCP tunnels.',
+      },
+      {
+        key: 'security.trusted_proxies', type: 'list', default: [],
+        labelKey: 'configuration.message.trusted_proxies', labelFallback: 'Trusted proxy IPs or CIDR networks',
+        hintKey: 'configuration.hints.trusted_proxies', hintFallback: 'Press Enter to add an address such as 127.0.0.1 or 192.168.1.0/24. An empty list trusts no proxies.',
+        visibleWhen: ['security.trust_proxy_headers'],
+      },
+    ],
+  },
+  {
     id: 'network',
     labelKey: 'configuration.groups.network',
     labelFallback: 'Network Settings',
@@ -668,7 +731,7 @@ interface CategoryTab {
 
 const categoryTabs: CategoryTab[] = [
   { id: 'life', labelKey: 'config_tab.life', labelFallback: '数字生命', icon: IconMonitor, groupIds: ['chat', 'capabilities', 'agent', 'subagent', 'image-compression'] },
-  { id: 'system', labelKey: 'config_tab.system', labelFallback: '系统', icon: IconCog, groupIds: ['locale', 'network', 'cache', 'message-history-cleanup', 'logging'] },
+  { id: 'system', labelKey: 'config_tab.system', labelFallback: '系统', icon: IconCog, groupIds: ['locale', 'security', 'network', 'cache', 'message-history-cleanup', 'logging'] },
   { id: 'models', labelKey: 'config_tab.models', labelFallback: '模型', icon: IconFlask, groupIds: ['models'] },
 ]
 
@@ -902,8 +965,12 @@ watch(locale, () => {
 })
 
 function getVisibleFields(group: ConfigGroup): ConfigField[] {
-  if (!searchTerm.value) return group.fields
-  return group.fields.filter(f => fieldMatchesSearch(f))
+  return group.fields.filter(field =>
+    fieldMatchesSearch(field) && (
+      !field.visibleWhen || field.visibleWhen.every(key => getFieldValue(key)) ||
+      validationErrors.value[field.key] || searchTerm.value
+    ),
+  )
 }
 
 function groupHasModified(group: ConfigGroup): boolean {
@@ -948,15 +1015,19 @@ async function handleSave(): Promise<boolean> {
   saving.value = true
   const snapshot = deepClone(currentData.value)
   try {
-    const { bot_config, models, logging, network, locale } = snapshot
-    await saveConfiguration({ bot_config, models, logging, network, locale })
+    const changedSections = new Set(
+      allFields.filter(field => modifiedFields.has(field.key)).map(field => field.key.split('.')[0]),
+    )
+    await saveConfiguration(Object.fromEntries(
+      Array.from(changedSections, section => [section, snapshot[section]]),
+    ))
     originalData.value = snapshot
     const allFieldKeys = allFields.map(f => f.key)
     modifiedFields.clear()
     for (const key of allFieldKeys) {
       const current = getNestedValue(currentData.value, key)
       const saved = getNestedValue(snapshot, key)
-      if (current !== saved) modifiedFields.add(key)
+      if (JSON.stringify(current) !== JSON.stringify(saved)) modifiedFields.add(key)
     }
     if (modifiedFields.size === 0) {
       undoStack.value = []
@@ -968,7 +1039,12 @@ async function handleSave(): Promise<boolean> {
     return modifiedFields.size === 0
   } catch (err) {
     console.error('Save failed:', err)
-    notify(t('configuration.save_failed'), 'error')
+    const detail = isAxiosError(err) ? err.response?.data?.detail : undefined
+    if (typeof detail === 'string' && detail.includes('trusted_proxies')) {
+      notify(t('configuration.validation.invalid_proxies'), 'error')
+    } else {
+      notify(t('configuration.save_failed'), 'error')
+    }
     return false
   } finally {
     saving.value = false

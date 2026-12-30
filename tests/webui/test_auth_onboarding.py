@@ -167,6 +167,7 @@ async def test_setup_token_validation_errors(patch_token_setup):
 
     for token, detail in (
         ('short', 'at least 6 characters'),
+        ('中文令牌123', 'ASCII'),
         ('disabled', 'reserved'),
     ):
         with pytest.raises(HTTPException) as exc_info:

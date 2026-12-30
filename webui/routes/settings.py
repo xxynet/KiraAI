@@ -31,13 +31,14 @@ from webui.models import (
     StorageInfoResponse,
     StorageUsageEntry,
 )
-from webui.routes.auth import require_auth
+from webui.routes.auth import _maintenance_gate, require_auth
 from webui.routes.base import RouteDefinition, Routes
 from webui.routes.releases import update_package_maintenance
-from webui.utils import _update_webui_config
+from webui.utils import _tokens_match, _update_webui_config
 
 # Backup directory lives inside the data directory
 BACKUP_DIR_NAME = "backups"
+MAINTENANCE_LOCK_TIMEOUT_SECONDS = 5
 MAX_LINK_TARGET_BYTES = 128 * 1024
 SQLITE_HEADER = b"SQLite format 3\0"
 SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
@@ -946,22 +947,25 @@ class SettingsRoutes(Routes):
             raise HTTPException(
                 status_code=400, detail="Cannot change token when auth is disabled"
             )
-        current_token = request.app.state.access_token
-        # Strip like the first-run setup endpoint does, so pasted tokens with
-        # stray whitespace compare and persist identically in both flows.
-        old_token = body.old_token.strip()
-        new_token = body.new_token.strip()
-        if old_token != current_token:
-            raise HTTPException(status_code=400, detail="Old token is incorrect")
-        if not new_token or len(new_token) < 6:
-            raise HTTPException(
-                status_code=400, detail="New token must be at least 6 characters"
-            )
-        if new_token == "disabled":
-            raise HTTPException(
-                status_code=400,
-                detail="The token 'disabled' is reserved and cannot be used",
-            )
-        _update_webui_config(access_token=new_token)
-        request.app.state.access_token = new_token
+        async with _maintenance_gate():
+            current_token = request.app.state.access_token
+            old_token = body.old_token.strip()
+            new_token = body.new_token.strip()
+            if not _tokens_match(old_token, current_token):
+                raise HTTPException(status_code=400, detail="Old token is incorrect")
+            if not new_token.isascii():
+                raise HTTPException(
+                    status_code=400, detail="Access token must be ASCII"
+                )
+            if len(new_token) < 6:
+                raise HTTPException(
+                    status_code=400, detail="New token must be at least 6 characters"
+                )
+            if new_token == "disabled":
+                raise HTTPException(
+                    status_code=400,
+                    detail="The token 'disabled' is reserved and cannot be used",
+                )
+            _update_webui_config(access_token=new_token)
+            request.app.state.access_token = new_token
         return {"success": True}

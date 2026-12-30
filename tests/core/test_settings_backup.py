@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sqlite3
 import stat
@@ -13,6 +14,8 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 
+from webui.models import ChangeTokenRequest, OnboardingCompleteRequest, OnboardingTokenSetupRequest
+from webui.routes import auth as auth_routes
 from webui.routes import settings
 from webui.routes.auth import require_auth
 
@@ -769,3 +772,173 @@ async def test_backup_operations_reject_internal_and_non_zip_files(
         assert (
             await client.get(f"/api/settings/backup/download/{archive_path.name}")
         ).status_code == 409
+
+
+@pytest.mark.anyio
+async def test_change_access_token_persists_and_updates_runtime_token(backup_routes, monkeypatch):
+    routes, _ = backup_routes
+    routes.app.state.access_token = "current-token"
+    routes.app.state.disable_auth = False
+    saved = []
+    monkeypatch.setattr(settings, "_update_webui_config", lambda **changes: saved.append(changes))
+    request = SimpleNamespace(app=routes.app)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await routes.change_access_token(
+            ChangeTokenRequest(old_token="current-token", new_token="中文令牌123"), request
+        )
+    assert exc_info.value.status_code == 400
+    assert "ASCII" in exc_info.value.detail
+    assert not saved
+
+    assert await routes.change_access_token(
+        ChangeTokenRequest(old_token="current-token", new_token="  new-token  "), request
+    ) == {"success": True}
+    assert saved == [{"access_token": "new-token"}]
+    assert routes.app.state.access_token == "new-token"
+
+    with pytest.raises(HTTPException) as exc_info:
+        await routes.change_access_token(
+            ChangeTokenRequest(old_token="current-token", new_token="another-token"), request
+        )
+    assert exc_info.value.status_code == 400
+
+
+@pytest.mark.anyio
+async def test_change_access_token_returns_409_when_maintenance_lock_is_held(backup_routes, monkeypatch):
+    routes, _ = backup_routes
+    routes.app.state.access_token = "current-token"
+    routes.app.state.disable_auth = False
+    monkeypatch.setattr(settings, "MAINTENANCE_LOCK_TIMEOUT_SECONDS", 0.05)
+    saved = []
+    monkeypatch.setattr(settings, "_update_webui_config", lambda **changes: saved.append(changes))
+    request = SimpleNamespace(app=routes.app)
+
+    await routes._maintenance_lock.acquire()
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            # Fail fast if the lock wait regresses into blocking forever.
+            await asyncio.wait_for(
+                routes.change_access_token(
+                    ChangeTokenRequest(old_token="current-token", new_token="new-token"), request
+                ),
+                timeout=2,
+            )
+        assert exc_info.value.status_code == 409
+        assert routes.app.state.access_token == "current-token"
+        assert saved == []
+        assert routes._maintenance_lock.locked()
+    finally:
+        routes._maintenance_lock.release()
+
+    # Once the restore finishes, the token change goes through.
+    assert await routes.change_access_token(
+        ChangeTokenRequest(old_token="current-token", new_token="new-token"), request
+    ) == {"success": True}
+    assert routes.app.state.access_token == "new-token"
+
+
+@pytest.mark.anyio
+async def test_change_access_token_waits_for_in_flight_restore(backup_routes, monkeypatch):
+    routes, _ = backup_routes
+    routes.app.state.access_token = "current-token"
+    routes.app.state.disable_auth = False
+    monkeypatch.setattr(settings, "MAINTENANCE_LOCK_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(settings, "_update_webui_config", lambda **changes: None)
+    request = SimpleNamespace(app=routes.app)
+
+    await routes._maintenance_lock.acquire()
+    released = asyncio.Event()
+
+    async def finish_restore():
+        await asyncio.sleep(0.05)
+        released.set()
+        routes._maintenance_lock.release()
+
+    restore = asyncio.create_task(finish_restore())
+    try:
+        assert await routes.change_access_token(
+            ChangeTokenRequest(old_token="current-token", new_token="new-token"), request
+        ) == {"success": True}
+        # Without taking the lock the token change would finish before the
+        # in-flight restore task ever runs.
+        assert released.is_set()
+        assert routes.app.state.access_token == "new-token"
+    finally:
+        await restore
+
+
+@pytest.mark.anyio
+async def test_onboarding_token_setup_returns_409_while_restore_runs(backup_routes, monkeypatch):
+    routes, _ = backup_routes
+    updates = []
+    monkeypatch.setattr(auth_routes, "_load_webui_config", lambda: {"token_setup_done": False})
+    monkeypatch.setattr(auth_routes, "_update_webui_config", lambda **changes: updates.append(changes))
+    monkeypatch.setattr(settings, "MAINTENANCE_LOCK_TIMEOUT_SECONDS", 0.05)
+    auth = auth_routes.AuthRoutes(
+        FastAPI(), SimpleNamespace(kira_config={"onboarding": {}}), "token", Path(".")
+    )
+    request = SimpleNamespace(app=auth.app)
+    request.app.state.access_token = "old-token"
+
+    await routes._maintenance_lock.acquire()
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            # Fail fast instead of hanging the setup form behind a restore.
+            await asyncio.wait_for(
+                auth.setup_onboarding_token(OnboardingTokenSetupRequest(token="new-token"), request),
+                timeout=2,
+            )
+        assert exc_info.value.status_code == 409
+        assert updates == []
+        assert request.app.state.access_token == "old-token"
+        assert routes._maintenance_lock.locked()
+    finally:
+        routes._maintenance_lock.release()
+
+    response = await auth.setup_onboarding_token(
+        OnboardingTokenSetupRequest(token="new-token"), request
+    )
+    assert json.loads(response.body)["skipped"] is False
+    assert updates == [{"access_token": "new-token", "token_setup_done": True}]
+    assert request.app.state.access_token == "new-token"
+    # The endpoint must release the shared lock, not just the test's hold.
+    assert not routes._maintenance_lock.locked()
+
+
+class _OnboardingConfig(dict):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.save_calls = 0
+
+    def save_config(self):
+        self.save_calls += 1
+
+
+@pytest.mark.anyio
+async def test_onboarding_completion_returns_409_while_restore_runs(backup_routes, monkeypatch):
+    routes, _ = backup_routes
+    monkeypatch.setattr(settings, "MAINTENANCE_LOCK_TIMEOUT_SECONDS", 0.05)
+    config = _OnboardingConfig({"onboarding": {}})
+    auth = auth_routes.AuthRoutes(FastAPI(), SimpleNamespace(kira_config=config), "token", Path("."))
+
+    await routes._maintenance_lock.acquire()
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await asyncio.wait_for(
+                auth.complete_onboarding(OnboardingCompleteRequest(lang="en", timezone="UTC")),
+                timeout=2,
+            )
+        assert exc_info.value.status_code == 409
+        assert config == {"onboarding": {}}
+        assert config.save_calls == 0
+        assert routes._maintenance_lock.locked()
+    finally:
+        routes._maintenance_lock.release()
+
+    response = await auth.complete_onboarding(OnboardingCompleteRequest(lang="en", timezone="UTC"))
+    assert response.completed is True
+    assert config["onboarding"]["completed"] is True
+    assert config["locale"]["lang"] == "en"
+    assert config.save_calls == 1
+    assert not routes._maintenance_lock.locked()

@@ -1,5 +1,9 @@
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from math import ceil
 from pathlib import Path
+from time import monotonic
 
 from fastapi import (
     Depends,
@@ -15,7 +19,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
 
 from core.config.default import VERSION
+from core.logging_manager import get_logger
 from webui.frontend_unavailable import frontend_unavailable_response
+from webui.login_security import LoginSecurity
 from webui.models import (
     LoginResponse,
     OnboardingCompleteRequest,
@@ -30,9 +36,41 @@ from webui.utils import (
     _access_token_fingerprint,
     _create_jwt_token,
     _load_webui_config,
+    _tokens_match,
     _update_webui_config,
     verify_session_token,
 )
+
+logger = get_logger("webui", "blue")
+
+LOGIN_MAX_TRACKED_CLIENTS = 1024
+
+
+@asynccontextmanager
+async def _maintenance_gate():
+    """Serialize credential writes with backup/restore maintenance jobs.
+
+    webui.routes.settings imports this module, so the lock and its timeout are
+    imported lazily to avoid a module-level cycle.
+    """
+    from webui.routes.settings import (
+        MAINTENANCE_LOCK_TIMEOUT_SECONDS,
+        SettingsRoutes,
+    )
+
+    try:
+        await asyncio.wait_for(
+            SettingsRoutes._maintenance_lock.acquire(),
+            timeout=MAINTENANCE_LOCK_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=409, detail="Backup or restore is in progress"
+        ) from None
+    try:
+        yield
+    finally:
+        SettingsRoutes._maintenance_lock.release()
 
 
 async def require_auth(
@@ -114,6 +152,9 @@ class AuthRoutes(Routes):
         self.access_token = access_token
         self.dist_dir = dist_dir
         self.disable_auth = disable_auth
+        self._security = LoginSecurity()
+        self._login_failures: dict[str, list[float]] = {}
+        self._login_global_failures: list[float] = []
 
     def get_routes(self):
         return [
@@ -371,6 +412,13 @@ class AuthRoutes(Routes):
             raise HTTPException(
                 status_code=400, detail="Cannot change token when auth is disabled"
             )
+        # Serialize token writes with backup and restore.
+        async with _maintenance_gate():
+            return self._apply_onboarding_token(payload, request)
+
+    def _apply_onboarding_token(
+        self, payload: OnboardingTokenSetupRequest, request: Request
+    ):
         if self._get_onboarding_config().get("completed", False):
             raise HTTPException(status_code=400, detail="Onboarding already completed")
         if _load_webui_config().get("token_setup_done", False):
@@ -381,6 +429,8 @@ class AuthRoutes(Routes):
             return OnboardingTokenSetupResponse(skipped=True)
 
         new_token = payload.token.strip()
+        if not new_token.isascii():
+            raise HTTPException(status_code=400, detail="Access token must be ASCII")
         if len(new_token) < 6:
             raise HTTPException(
                 status_code=400, detail="New token must be at least 6 characters"
@@ -417,6 +467,11 @@ class AuthRoutes(Routes):
         return resp
 
     async def complete_onboarding(self, payload: OnboardingCompleteRequest):
+        # Avoid writing onboarding state while a restore copies the config.
+        async with _maintenance_gate():
+            return self._apply_onboarding_completion(payload)
+
+    def _apply_onboarding_completion(self, payload: OnboardingCompleteRequest):
         onboarding = self._get_onboarding_config()
         config = self.lifecycle.kira_config
         locale = config.get("locale", {})
@@ -440,13 +495,65 @@ class AuthRoutes(Routes):
     async def get_version(self):
         return VersionResponse(version=VERSION)
 
+    def _login_security(self) -> LoginSecurity:
+        config = getattr(self.lifecycle, "kira_config", None) or {}
+        try:
+            security = LoginSecurity.model_validate(config.get("security", {}))
+        except ValueError as exc:
+            logger.error(f"Invalid login security configuration: {exc}")
+            security = LoginSecurity()
+        if security != self._security:
+            self._login_failures.clear()
+            self._login_global_failures.clear()
+            self._security = security
+        return security
+
     async def token_login(self, payload: TokenLoginRequest, request: Request):
+        security = self._login_security()
+        limit = security.login_rate_limit
+        client_key = security.client_key(request) if limit.enabled else None
+        now = monotonic()
+        failures: list[float] = []
+        global_failures: list[float] = []
+        if client_key is not None:
+            cutoff = now - limit.window_seconds
+            failures = [
+                at for at in self._login_failures.get(client_key, []) if at > cutoff
+            ]
+            global_failures = [at for at in self._login_global_failures if at > cutoff]
+            blocked_since = []
+            if len(failures) >= limit.max_failures:
+                blocked_since.append(failures[0])
+            if (
+                limit.global_enabled
+                and len(global_failures) >= limit.global_max_failures
+            ):
+                blocked_since.append(global_failures[0])
+            if blocked_since:
+                retry_after = max(
+                    1, ceil(max(blocked_since) + limit.window_seconds - now)
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed login attempts",
+                    headers={"Retry-After": str(retry_after)},
+                )
         current_token = request.app.state.access_token
-        if current_token is None or payload.access_token != current_token:
+        if not _tokens_match(payload.access_token, current_token):
+            if client_key is not None:
+                failures.append(now)
+                self._login_failures[client_key] = failures
+                if limit.global_enabled:
+                    global_failures.append(now)
+                    self._login_global_failures = global_failures
+                if len(self._login_failures) > LOGIN_MAX_TRACKED_CLIENTS:
+                    self._login_failures.pop(next(iter(self._login_failures)))
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid access token",
             )
+        if client_key is not None:
+            self._login_failures.pop(client_key, None)
         # auth_mode claim lets require_auth reject JWTs issued under the opposite
         # mode after a restart (e.g. a sentinel JWT cached in localStorage from a
         # prior --disable-webui-auth run, when auth is now back on).

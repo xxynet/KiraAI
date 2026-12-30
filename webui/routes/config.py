@@ -9,6 +9,7 @@ from core.config import ConfigError
 from core.event_bus import SystemEvent
 from core.logging_manager import get_logger, validate_logging_config
 from core.provider.model_identity import normalize_default_models
+from webui.login_security import LoginSecurity
 from webui.routes.auth import require_auth
 from webui.routes.base import RouteDefinition, Routes
 
@@ -48,6 +49,7 @@ class ConfigRoutes(Routes):
                 "logging",
                 "adapters",
                 "network",
+                "security",
                 "locale",
             )
         }
@@ -86,6 +88,7 @@ class ConfigRoutes(Routes):
             "models",
             "logging",
             "network",
+            "security",
             "locale",
         ):
             if section not in payload:
@@ -98,6 +101,10 @@ class ConfigRoutes(Routes):
             changes[section] = payload[section]
         bot_config = changes.get("bot_config", {})
         try:
+            if "security" in changes:
+                changes["security"] = LoginSecurity.apply_patch(
+                    config.get("security", {}), changes["security"]
+                )
             if "message_history_cleanup" in bot_config:
                 validate_cleanup_config(bot_config["message_history_cleanup"])
             if "subagent" in bot_config:
