@@ -5,6 +5,10 @@ import signal
 import subprocess
 from pathlib import Path
 
+from core.plugin import logger
+
+_CLEANUP_TIMEOUT = 2.0
+
 
 def _decode(data: bytes) -> str:
     # Match the universal-newline text mode that subprocess.run() applied before.
@@ -30,7 +34,10 @@ async def run_posix_shell_command(
     subprocess.run() only kills the shell on timeout and then waits for the
     output pipes to close, which never happens while a descendant still holds them.
     """
-    process = await asyncio.create_subprocess_shell(
+    # Keep the transport so timeout cleanup can close inherited output pipes.
+    loop = asyncio.get_running_loop()
+    transport, protocol = await loop.subprocess_shell(
+        lambda: asyncio.subprocess.SubprocessStreamProtocol(limit=64 * 1024, loop=loop),
         command,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -39,11 +46,22 @@ async def run_posix_shell_command(
         env=env,
         start_new_session=True,
     )
+    process = asyncio.subprocess.Process(transport, protocol, loop)
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
     except asyncio.TimeoutError:
         _kill_process_group(process)
-        await process.wait()
+        # A descendant outside the group can keep stdout/stderr open indefinitely.
+        for fd in (1, 2):
+            pipe = transport.get_pipe_transport(fd)
+            if pipe is not None:
+                pipe.close()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=_CLEANUP_TIMEOUT)
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"Timed out waiting for shell process {process.pid} after SIGKILL"
+            )
         raise subprocess.TimeoutExpired(command, timeout) from None
     except BaseException:
         _kill_process_group(process)

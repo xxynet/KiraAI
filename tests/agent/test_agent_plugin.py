@@ -1,4 +1,5 @@
 import asyncio
+import shlex
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
@@ -386,6 +387,28 @@ async def test_foreground_exec_timeout_kills_posix_descendants(agent_plugin, tmp
         if child is not None and child.is_running():
             child.kill()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(sys.platform == "win32", reason="Requires POSIX sessions")
+async def test_foreground_exec_timeout_with_detached_pipe_holder(agent_plugin, tmp_path):
+    event = SimpleNamespace(sid="test:dm:1")
+    agent_plugin._exec_timeout = 1
+    pid_file = tmp_path / "detached.pid"
+    script = (
+        "import os, pathlib, time; os.setsid(); "
+        "pathlib.Path('detached.pid').write_text(str(os.getpid())); time.sleep(12)"
+    )
+    command = shlex.join([sys.executable, "-c", script]) + " & wait"
+    try:
+        result = await asyncio.wait_for(agent_plugin.exec(event, command, str(tmp_path)), timeout=5)
+        assert result.startswith("Shell command timed out after 1 seconds:")
+        assert pid_file.exists()
+    finally:
+        if pid_file.exists():
+            child = psutil.Process(int(pid_file.read_text(encoding="ascii")))
+            if child.is_running():
+                child.kill()
 
 
 @pytest.mark.anyio
