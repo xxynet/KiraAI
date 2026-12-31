@@ -29,9 +29,7 @@
         </div>
       </div>
 
-      <p v-else-if="!filteredProviders.length" role="status" class="py-4 text-center text-sm text-theme-subtle">
-        {{ $t('provider.no_matching_types') }}
-      </p>
+      <UiSearchEmpty v-else-if="!filteredProviders.length" class="flex-1 justify-center">{{ $t('provider.no_matching_types') }}</UiSearchEmpty>
       <div v-else class="space-y-2 overflow-y-auto overscroll-contain flex-1">
           <button
             v-for="provider in filteredProviders"
@@ -180,9 +178,7 @@
             <h4 class="text-sm font-semibold text-theme-body">{{ $t('provider.model_groups') }}</h4>
             <UiSearchInput v-model="modelQuery" compact class="w-full sm:w-56" :placeholder="$t('provider.search_model')" />
           </div>
-          <p v-if="!modelGroups.length" role="status" class="py-4 text-center text-sm text-theme-subtle">
-            {{ $t('provider.fetch_remote_no_match') }}
-          </p>
+          <UiSearchEmpty v-if="!modelGroups.length">{{ $t('provider.fetch_remote_no_match') }}</UiSearchEmpty>
           <div
             v-for="{ modelType, models, total } in modelGroups"
             :key="modelType"
@@ -383,9 +379,7 @@
                 <div v-if="model.description" class="text-xs text-theme-subtle mt-1 line-clamp-2">{{ model.description }}</div>
               </div>
             </div>
-            <div v-if="filteredRemoteModels.length === 0" class="px-4 py-6 text-center text-sm text-theme-subtle">
-              {{ $t('provider.fetch_remote_no_match') }}
-            </div>
+            <UiSearchEmpty v-if="filteredRemoteModels.length === 0">{{ $t('provider.fetch_remote_no_match') }}</UiSearchEmpty>
           </div>
           <!-- Selected count -->
           <div class="mt-3 text-sm text-theme-supporting flex-shrink-0">
@@ -423,6 +417,7 @@ import ProviderOAuthLogin from '@/components/ProviderOAuthLogin.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
+import UiSearchEmpty from '@/components/ui/UiSearchEmpty.vue'
 import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
