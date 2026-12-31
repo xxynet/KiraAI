@@ -1,7 +1,10 @@
 <template>
-  <div class="flex flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
+  <div class="flex min-h-0 flex-1 md:flex-none flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
     <!-- Left: Provider List -->
-    <div class="w-full md:w-1/3 max-h-80 md:max-h-none glass-card rounded-lg shadow p-6 flex flex-col overflow-hidden">
+    <div
+      class="w-full md:w-1/3 glass-card rounded-lg shadow p-4 md:p-6 flex-col md:flex min-h-0 flex-1 md:flex-none overflow-hidden"
+      :class="showConfig ? 'hidden' : 'flex'"
+    >
       <div class="flex justify-between items-center mb-6 flex-shrink-0">
         <h3 class="text-lg font-semibold text-theme-strong">
           {{ $t('pages.provider.title') }}
@@ -19,7 +22,7 @@
         class="mb-3 shrink-0"
         :placeholder="$t('provider.search_providers')"
       />
-      <div v-if="providers.length === 0" class="flex justify-center items-center py-12 flex-1">
+      <div v-if="providers.length === 0" class="flex justify-center items-center overflow-y-auto md:py-12 flex-1">
         <div class="text-center">
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
           <p class="text-theme-subtle text-sm">{{ $t('provider.no_providers') }}</p>
@@ -29,15 +32,16 @@
       <p v-else-if="!filteredProviders.length" role="status" class="py-4 text-center text-sm text-theme-subtle">
         {{ $t('provider.no_matching_types') }}
       </p>
-      <div v-else class="space-y-2 overflow-y-auto flex-1">
-          <div
+      <div v-else class="space-y-2 overflow-y-auto overscroll-contain flex-1">
+          <button
             v-for="provider in filteredProviders"
+            type="button"
             :key="provider.id"
-            class="provider-item flex items-center p-3 rounded-lg cursor-pointer transition-colors hover:bg-gray-100"
-            :class="{ 'provider-item-selected border': selectedId === provider.id, 'border border-transparent': selectedId !== provider.id }"
-            @click="selectProvider(provider.id)"
+            class="provider-item border border-transparent w-full text-left focus-visible:outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] flex items-center p-3 rounded-lg cursor-pointer transition-colors hover:bg-gray-100"
+            :class="{ 'provider-item-selected': selectedId === provider.id }"
+            @click="openProvider(provider.id, $event)"
           >
-            <div class="mr-3">
+            <span class="block mr-3">
               <img
                 v-if="providerIcon(provider)"
                 :src="providerIcon(provider)"
@@ -45,20 +49,51 @@
                 class="w-5 h-5 object-contain"
               />
               <IconCpu v-else class="w-5 h-5 text-theme-subtle" />
-            </div>
-            <div class="flex-1 min-w-0">
-              <div class="text-sm font-medium text-theme-high truncate">{{ provider.name }}</div>
-              <div class="text-xs text-theme-subtle">{{ localizeProviderType(provider) }}</div>
-            </div>
+            </span>
+            <span class="block flex-1 min-w-0">
+              <span class="block text-sm font-medium text-theme-high truncate">{{ provider.name }}</span>
+              <span class="block text-xs text-theme-subtle">{{ localizeProviderType(provider) }}</span>
+            </span>
             <span class="px-2 py-1 text-xs rounded-full" :class="provider.status === 'active' ? 'bg-status-success-soft text-green-800 dark:text-green-200' : 'bg-gray-100 text-theme-strong dark:bg-gray-700'">
               {{ $t(`provider.${provider.status}`) }}
             </span>
-          </div>
-        </div>
+          </button>
+      </div>
     </div>
 
     <!-- Right: Provider Config Panel -->
-    <div class="w-full md:w-2/3 glass-card rounded-lg shadow p-6 flex flex-col">
+    <div
+      class="w-full min-w-0 min-h-0 flex-1 md:flex-none md:w-2/3 glass-card rounded-lg shadow p-4 md:p-6 flex-col md:flex"
+      :class="showConfig ? 'flex' : 'hidden'"
+    >
+      <div v-if="selectedProvider" class="mb-4 flex shrink-0 items-center justify-between gap-3 border-b border-divider pb-3 md:hidden">
+        <h3 class="flex min-w-0 items-center gap-1 text-lg font-semibold text-theme-strong">
+          <button
+            ref="providerListLink"
+            type="button"
+            class="shrink-0 rounded py-1 hover:text-action focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            :aria-label="$t('provider.back_to_list')"
+            @click="backToProviders"
+          >
+            {{ $t('pages.provider.title') }}
+          </button>
+          <IconChevronDown class="h-4 w-4 shrink-0 -rotate-90 text-theme-subtle" aria-hidden="true" />
+          <span class="truncate" aria-current="page" :title="selectedProvider.name">{{ selectedProvider.name }}</span>
+        </h3>
+        <span
+          class="inline-flex max-w-[42%] shrink-0 items-center gap-1.5 rounded-full border border-divider bg-gray-50 px-2.5 py-1 text-xs font-medium text-theme-body dark:bg-gray-800"
+          :title="localizeProviderType(selectedProvider)"
+        >
+          <img
+            v-if="providerIcon(selectedProvider)"
+            :src="providerIcon(selectedProvider)"
+            alt=""
+            class="h-4 w-4 shrink-0 object-contain"
+          />
+          <IconCpu v-else class="h-4 w-4 shrink-0 text-theme-subtle" aria-hidden="true" />
+          <span class="truncate">{{ localizeProviderType(selectedProvider) }}</span>
+        </span>
+      </div>
       <div v-if="!selectedId" class="flex justify-center items-center flex-1">
         <div class="text-center">
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
@@ -72,10 +107,19 @@
         </div>
       </div>
 
-      <div v-else class="flex flex-col flex-1 overflow-y-auto pr-2">
-        <div class="border-b border-divider pb-4 mb-6">
-          <h3 class="text-xl font-semibold text-theme-strong truncate">{{ selectedProvider?.name }}</h3>
-          <p class="text-sm text-theme-subtle mt-1 truncate">{{ selectedProvider && localizeProviderType(selectedProvider) }}</p>
+      <div v-else ref="configPanel" class="flex flex-col flex-1 overflow-y-auto overscroll-contain md:pr-2">
+        <div v-if="selectedProvider" class="hidden md:block border-b border-divider pb-4 mb-6">
+          <h3 class="text-xl font-semibold text-theme-strong truncate">{{ selectedProvider.name }}</h3>
+          <p class="mt-1 flex items-center gap-1.5 text-sm text-theme-subtle">
+            <img
+              v-if="providerIcon(selectedProvider)"
+              :src="providerIcon(selectedProvider)"
+              alt=""
+              class="h-4 w-4 shrink-0 object-contain"
+            />
+            <IconCpu v-else class="h-4 w-4 shrink-0 text-theme-subtle" aria-hidden="true" />
+            <span class="truncate">{{ localizeProviderType(selectedProvider) }}</span>
+          </p>
         </div>
 
         <!-- Provider Config Fields -->
@@ -110,7 +154,7 @@
             </span>
           </UiLoadingPlaceholder>
           <div v-else-if="providerSchema?.login_method !== 'oauth'" class="text-theme-subtle py-2">{{ $t('provider.schema_none') }}</div>
-          <div class="flex justify-end space-x-3 pt-2">
+          <div class="flex flex-wrap justify-end gap-3 pt-2">
             <button class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-3 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center disabled:opacity-50" :disabled="editingLogin || saving || schemaLoading || schemaError || (!!selectedId && togglingIds.has(selectedId))" @click="saveProviderConfig">
               {{ $t('provider.save') }}
             </button>
@@ -362,7 +406,7 @@
 
 <script setup lang="ts">
 import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
@@ -427,6 +471,29 @@ const editingLogin = ref(false)
 const providerSchema = ref<any>(null)
 const providerConfigValues = ref<Record<string, any>>({})
 const providerModels = ref<ProviderModels>({})
+const configOpen = ref(false)
+const showConfig = computed(() => configOpen.value && !!selectedId.value)
+const configPanel = ref<HTMLElement | null>(null)
+const providerListLink = ref<HTMLElement | null>(null)
+let providerButton: HTMLElement | null = null
+
+async function openProvider(id: string, event: MouseEvent) {
+  providerButton = event.currentTarget as HTMLElement
+  configOpen.value = true
+  void selectProvider(id)
+  await nextTick()
+  if (providerListLink.value?.offsetWidth) {
+    configPanel.value?.scrollTo({ top: 0, behavior: 'instant' })
+    providerListLink.value.focus({ preventScroll: true })
+  }
+}
+
+async function backToProviders() {
+  configOpen.value = false
+  await nextTick()
+  providerButton?.focus()
+}
+
 const providerQuery = ref('')
 const filteredProviders = computed(() => {
   const query = providerQuery.value.trim().toLowerCase()

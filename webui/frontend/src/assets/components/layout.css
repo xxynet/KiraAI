@@ -164,13 +164,10 @@
   background-color: var(--color-item-hover);
 }
 
-.provider-item-selected {
-  background-color: var(--color-item-selected);
-  border-color: var(--color-item-selected-border);
-}
-
-/* The selected color must beat the dark hover color. */
-.dark .provider-item.provider-item-selected {
-  background-color: var(--color-item-selected);
-  border-color: var(--color-item-selected-border);
+@media (min-width: 768px) {
+  .provider-item.provider-item-selected,
+  .dark .provider-item.provider-item-selected {
+    background-color: var(--color-item-selected);
+    border-color: var(--color-item-selected-border);
+  }
 }

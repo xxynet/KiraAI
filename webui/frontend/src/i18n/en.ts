@@ -308,6 +308,7 @@ export default {
     name_placeholder: 'Enter provider name...',
     type: 'Type',
     search_type: 'Search by provider name, description or ID',
+    back_to_list: 'Back to providers',
     search_providers: 'Search providers by name or type',
     no_matching_types: 'No matching providers',
     change_type: 'Change provider',

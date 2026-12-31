@@ -1,5 +1,8 @@
 <template>
-  <div class="flex" :class="route.name === 'WebChat' ? 'h-[100dvh]' : 'h-screen'">
+  <div class="flex" :class="[
+    route.name === 'WebChat' ? 'h-[100dvh]' : 'h-screen',
+    { 'max-md:h-[100dvh]': isProvider },
+  ]">
     <div class="page-background"></div>
     <div
       class="sidebar-overlay"
@@ -12,13 +15,19 @@
     ></div>
     <AppSidebar :open="sidebarOpen" :mobile="isMobile" />
     <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-      <main class="flex-1 flex flex-col" :class="route.meta.pluginPage || route.name === 'WebChat' ? 'min-h-0 overflow-hidden' : 'overflow-auto'">
-        <AppHeader :class="{ 'shrink-0': route.name === 'WebChat' }"
+      <main class="flex-1 flex flex-col" :class="[
+        route.meta.pluginPage || route.name === 'WebChat' ? 'min-h-0 overflow-hidden' : 'overflow-auto',
+        { 'max-md:min-h-0 max-md:overflow-hidden': isProvider },
+      ]">
+        <AppHeader :class="{ 'shrink-0': route.name === 'WebChat', 'max-md:shrink-0': isProvider }"
           :title="pageTitle"
           :sidebar-open="sidebarOpen"
           @toggle-sidebar="toggleSidebar"
         />
-        <PageContainer :class="{ 'flex-1 min-h-0 !p-0 !max-w-none': route.meta.pluginPage || route.name === 'WebChat' }">
+        <PageContainer :class="{
+          'flex-1 min-h-0 !p-0 !max-w-none': route.meta.pluginPage || route.name === 'WebChat',
+          'max-md:min-h-0 max-md:flex-1': isProvider,
+        }">
           <router-view v-slot="{ Component, route: r }">
             <transition name="page-fade">
               <component :is="Component" :key="r.fullPath" />
@@ -47,6 +56,7 @@ import PageContainer from '@/components/layout/PageContainer.vue'
 import ChangeTokenModal from '@/components/common/ChangeTokenModal.vue'
 
 const route = useRoute()
+const isProvider = computed(() => route.name === 'Provider')
 const router = useRouter()
 const { t } = useI18n()
 const pluginMenuStore = usePluginMenuStore()
