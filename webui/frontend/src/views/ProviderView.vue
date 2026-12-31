@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
     <!-- Left: Provider List -->
-    <div class="w-full md:w-1/3 max-h-64 md:max-h-none glass-card rounded-lg shadow p-6 flex flex-col overflow-hidden">
+    <div class="w-full md:w-1/3 max-h-80 md:max-h-none glass-card rounded-lg shadow p-6 flex flex-col overflow-hidden">
       <div class="flex justify-between items-center mb-6 flex-shrink-0">
         <h3 class="text-lg font-semibold text-theme-strong">
           {{ $t('pages.provider.title') }}
@@ -12,6 +12,13 @@
         </button>
       </div>
 
+      <UiSearchInput
+        v-if="providers.length"
+        v-model="providerQuery"
+        compact
+        class="mb-3 shrink-0"
+        :placeholder="$t('provider.search_providers')"
+      />
       <div v-if="providers.length === 0" class="flex justify-center items-center py-12 flex-1">
         <div class="text-center">
           <IconCpu class="w-16 h-16 text-theme-faint mx-auto mb-4" />
@@ -19,9 +26,12 @@
         </div>
       </div>
 
+      <p v-else-if="!filteredProviders.length" role="status" class="py-4 text-center text-sm text-theme-subtle">
+        {{ $t('provider.no_matching_types') }}
+      </p>
       <div v-else class="space-y-2 overflow-y-auto flex-1">
           <div
-            v-for="provider in providers"
+            v-for="provider in filteredProviders"
             :key="provider.id"
             class="provider-item flex items-center p-3 rounded-lg cursor-pointer transition-colors hover:bg-gray-100"
             :class="{ 'provider-item-selected border': selectedId === provider.id, 'border border-transparent': selectedId !== provider.id }"
@@ -122,9 +132,15 @@
 
         <!-- Model Groups -->
         <div v-if="selectedProvider?.supported_model_types?.length" class="space-y-3">
-          <h4 class="text-sm font-semibold text-theme-body mb-3">{{ $t('provider.model_groups') }}</h4>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-sm font-semibold text-theme-body">{{ $t('provider.model_groups') }}</h4>
+            <UiSearchInput v-model="modelQuery" compact class="w-full sm:w-56" :placeholder="$t('provider.search_model')" />
+          </div>
+          <p v-if="!modelGroups.length" role="status" class="py-4 text-center text-sm text-theme-subtle">
+            {{ $t('provider.fetch_remote_no_match') }}
+          </p>
           <div
-            v-for="modelType in selectedProvider.supported_model_types"
+            v-for="{ modelType, models, total } in modelGroups"
             :key="modelType"
             class="border border-divider rounded-lg overflow-hidden"
           >
@@ -133,8 +149,11 @@
               @click="toggleModelGroup(modelType)"
             >
               <div class="flex items-center">
-                <IconChevronDown class="w-5 h-5 text-theme-subtle mr-2 transition-transform duration-200" :class="{ 'rotate-180': activeModelGroups.includes(modelType) }" />
+                <IconChevronDown class="w-5 h-5 text-theme-subtle mr-2 transition-transform duration-200" :class="{ 'rotate-180': isGroupExpanded(modelType) }" />
                 <span class="font-medium text-theme-body">{{ $t(`provider.model_group_${modelType}`) }}</span>
+                <span class="ml-2 rounded-full bg-gray-200 px-2 py-0.5 text-xs tabular-nums text-theme-body dark:bg-gray-700">
+                  {{ modelQuery.trim() ? `${models.length}/${total}` : total }}
+                </span>
               </div>
               <div class="flex items-center gap-1">
                 <button class="p-1 text-action hover:text-[var(--accent-800)] dark:hover:text-action transition-colors" @click.stop="openAddModelDialog(modelType)">
@@ -145,10 +164,10 @@
                 </button>
               </div>
             </div>
-            <div v-show="activeModelGroups.includes(modelType)" class="px-4 py-3 bg-white dark:bg-gray-900">
-              <div v-if="providerModels[modelType] && Object.keys(providerModels[modelType]).length" class="space-y-2">
+            <div v-show="isGroupExpanded(modelType)" class="px-4 py-3 bg-white dark:bg-gray-900">
+              <div v-if="models.length" class="space-y-2">
                 <div
-                  v-for="(modelConfig, modelId) in providerModels[modelType]"
+                  v-for="[modelId, modelConfig] in models"
                   :key="modelId"
                   class="flex items-center justify-between py-1 border-b border-divider-soft last:border-b-0"
                 >
@@ -343,7 +362,7 @@
 
 <script setup lang="ts">
 import UiLoadingPlaceholder from '@/components/ui/UiLoadingPlaceholder.vue'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLocalized } from '@/composables/useLocalized'
@@ -360,6 +379,7 @@ import ProviderOAuthLogin from '@/components/ProviderOAuthLogin.vue'
 import ConfigForm from '@/components/common/ConfigForm.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import Modal from '@/components/common/Modal.vue'
+import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { IconClose, IconPlus, IconCpu, IconChevronDown, IconRefresh, IconSpinner, IconPulse, IconSliders, IconInfo } from '@/components/icons'
@@ -407,7 +427,37 @@ const editingLogin = ref(false)
 const providerSchema = ref<any>(null)
 const providerConfigValues = ref<Record<string, any>>({})
 const providerModels = ref<ProviderModels>({})
+const providerQuery = ref('')
+const filteredProviders = computed(() => {
+  const query = providerQuery.value.trim().toLowerCase()
+  if (!query) return providers.value
+  return providers.value.filter(provider =>
+    [provider.name, provider.type, localizeProviderType(provider)].some(value => value.toLowerCase().includes(query)),
+  )
+})
+
+const modelQuery = ref('')
+const modelGroups = computed(() => {
+  const query = modelQuery.value.trim().toLowerCase()
+  return (selectedProvider.value?.supported_model_types ?? []).map(modelType => {
+    const entries = Object.entries(providerModels.value[modelType] ?? {})
+    const models = query
+      ? entries.filter(([id, model]) => id.toLowerCase().includes(query) || model.model_name.toLowerCase().includes(query))
+      : entries
+    return { modelType, models, total: entries.length }
+  }).filter(group => !query || group.models.length)
+})
+
 const activeModelGroups = ref<string[]>([])
+const collapsedSearchGroups = ref<string[]>([])
+watch(selectedId, () => { modelQuery.value = '' })
+watch(modelQuery, () => { collapsedSearchGroups.value = [] })
+
+function isGroupExpanded(modelType: string) {
+  return modelQuery.value.trim()
+    ? !collapsedSearchGroups.value.includes(modelType)
+    : activeModelGroups.value.includes(modelType)
+}
 const providerName = ref('')
 const saving = ref(false)
 const togglingIds = ref(new Set<string>())
@@ -489,11 +539,12 @@ function providerIcon(provider: ProviderResponse): string | undefined {
 }
 
 function toggleModelGroup(modelType: string) {
-  const idx = activeModelGroups.value.indexOf(modelType)
+  const groups = modelQuery.value.trim() ? collapsedSearchGroups.value : activeModelGroups.value
+  const idx = groups.indexOf(modelType)
   if (idx >= 0) {
-    activeModelGroups.value.splice(idx, 1)
+    groups.splice(idx, 1)
   } else {
-    activeModelGroups.value.push(modelType)
+    groups.push(modelType)
   }
 }
 

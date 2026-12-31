@@ -308,6 +308,7 @@ export default {
     name_placeholder: '输入提供商名称...',
     type: '类型',
     search_type: '搜索提供商名称、描述或 ID',
+    search_providers: '搜索提供商名称或类型',
     no_matching_types: '没有匹配的提供商',
     change_type: '重新选择',
     status: '状态',
