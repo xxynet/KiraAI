@@ -30,28 +30,7 @@
 
       <!-- Content -->
       <div ref="contentRef" class="min-h-0 overflow-y-auto overscroll-contain">
-        <!-- In-place update progress -->
-        <div v-if="updateProgress" class="mx-6 mt-5 rounded-xl border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900/60 dark:bg-blue-950/20">
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <p class="font-medium text-theme-strong">{{ t('header.update_progress_title') }}</p>
-              <p class="mt-1 text-sm text-theme-supporting">{{ updateProgress.message }}</p>
-            </div>
-            <span class="shrink-0 text-sm font-semibold text-status-info">{{ updateProgress.overall_percent }}%</span>
-          </div>
-          <div class="mt-3 h-2 overflow-hidden rounded-full bg-status-info-soft">
-            <div class="h-full rounded-full bg-[var(--accent-500)] transition-all duration-300" :style="{ width: `${updateProgress.overall_percent}%` }" />
-          </div>
-          <div class="mt-4 space-y-2">
-            <div v-for="stage in updateStages" :key="stage.name" class="flex items-center justify-between text-sm">
-              <span :class="stageClass(stage.status)">{{ stageLabel(stage.name) }}</span>
-              <span :class="stageClass(stage.status)">{{ stageText(stage.status) }}</span>
-            </div>
-          </div>
-          <p v-if="updateProgress.status === 'failed'" class="mt-4 text-sm text-status-danger">
-            {{ t('header.update_rollback_notice') }}
-          </p>
-        </div>
+        <ReleaseProgress v-if="updateProgress" :progress="updateProgress" class="mx-4 mt-4 sm:mx-5 sm:mt-5" />
 
         <!-- Loading -->
         <div v-if="loading" class="p-6 space-y-4">
@@ -199,6 +178,7 @@ import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import ReleaseProgress from './ReleaseProgress.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import Modal from '@/components/common/Modal.vue'
@@ -296,12 +276,6 @@ const confirmButton = ref('')
 let progressTimer: ReturnType<typeof setTimeout> | null = null
 
 const isUpdating = computed(() => updateProgress.value?.status === 'running' || updateProgress.value?.status === 'restarting')
-const updateStages = computed(() => {
-  const stages = updateProgress.value?.stages || {}
-  return ['webui', 'download', 'verify', 'apply', 'dependencies', 'restart']
-    .map(name => ({ name, status: stages[name]?.status ?? 'pending', percent: stages[name]?.percent ?? 0 }))
-})
-
 function isNewer(tag: string): boolean {
   const currentRelease = props.releases.find(r => r.tag_name === props.currentVersion)
   if (!currentRelease?.published_at) return false
@@ -438,20 +412,6 @@ function waitForNextProgressPoll(): Promise<void> {
       resolve()
     }, 500)
   })
-}
-
-function stageLabel(stage: string): string {
-  return t(`header.update_stage_${stage}`)
-}
-
-function stageText(status: string): string {
-  return status === 'done' ? t('header.update_stage_done') : status === 'running' ? t('header.update_stage_running') : t('header.update_stage_pending')
-}
-
-function stageClass(status: string): string {
-  if (status === 'done') return 'text-status-success'
-  if (status === 'running') return 'text-status-info'
-  return 'text-theme-subtle'
 }
 
 onBeforeUnmount(() => {

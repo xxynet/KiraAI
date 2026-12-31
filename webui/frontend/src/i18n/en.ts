@@ -212,6 +212,7 @@ export default {
     update_stage_dependencies: 'Install dependencies',
     update_stage_restart: 'Restart service',
     update_stage_done: 'Done',
+    update_stage_failed: 'Failed',
     update_stage_running: 'In progress',
     update_stage_pending: 'Pending',
   },

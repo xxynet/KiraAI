@@ -212,6 +212,7 @@ export default {
     update_stage_dependencies: '安装依赖',
     update_stage_restart: '重启服务',
     update_stage_done: '完成',
+    update_stage_failed: '失败',
     update_stage_running: '进行中',
     update_stage_pending: '等待中',
   },

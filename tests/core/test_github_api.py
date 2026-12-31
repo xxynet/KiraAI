@@ -283,3 +283,26 @@ async def test_download_asset_rejects_content_encoding_when_limited(monkeypatch)
 
     # Unbounded downloads keep transparent decoding for existing callers.
     assert await github_api.download_asset("https://example.test/a.zip") == body
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("size,limit", [(None, 20), (6, 20), (6, None), (None, None)])
+async def test_download_progress_tracks_chunks(monkeypatch, size, limit):
+    async def handler(request):
+        headers = {"Content-Length": str(size)} if size else {}
+        return httpx.Response(
+            200,
+            headers=headers,
+            stream=_TrackingStream([b"ab", b"cdef"]),
+            request=request,
+        )
+
+    _mock_async_client(monkeypatch, handler)
+    events = []
+    data = await github_api.download_asset(
+        "https://example.test/a.zip",
+        max_bytes=limit,
+        on_progress=lambda received, total: events.append((received, total)),
+    )
+    assert data == b"abcdef"
+    assert events == [(0, size), (2, size), (6, size)]

@@ -231,7 +231,7 @@ def test_update_marks_task_failed_when_rollback_raises(tmp_path: Path, monkeypat
         def rollback(self) -> list[str]:
             raise RuntimeError("rollback failed")
 
-    async def download_webui(_tag: str) -> bytes:
+    async def download_webui(_tag: str, *, on_progress) -> bytes:
         return b"webui archive"
 
     routes = releases.ReleasesRoutes(None, SimpleNamespace(kira_config={}))
@@ -259,7 +259,7 @@ def test_update_marks_task_failed_when_rollback_returns_errors(tmp_path: Path, m
         def rollback(self) -> list[str]:
             return ["Update recovery cleanup failed: busy"]
 
-    async def download_webui(_tag: str) -> bytes:
+    async def download_webui(_tag: str, *, on_progress) -> bytes:
         return b"webui archive"
 
     routes = releases.ReleasesRoutes(None, None)
@@ -287,13 +287,15 @@ def test_run_update_passes_max_update_source_bytes_to_download_asset(tmp_path: P
 
     captured_calls: list[tuple[str, int | None]] = []
 
-    async def download_webui(_tag: str) -> bytes:
+    async def download_webui(_tag: str, *, on_progress) -> bytes:
         return b"webui archive"
 
     async def fake_pick_fastest_source(direct_url: str) -> list[str]:
         return [f"https://ghproxy.example/{direct_url}", direct_url]
 
-    async def fake_download_asset(url: str, proxy: str | None = None, max_bytes: int | None = None) -> bytes:
+    async def fake_download_asset(
+        url: str, proxy: str | None = None, max_bytes: int | None = None, *, on_progress
+    ) -> bytes:
         captured_calls.append((url, max_bytes))
         raise ValueError(f"Asset exceeds the {max_bytes} byte limit")
 
@@ -620,3 +622,18 @@ def test_invalid_journal_types_preserve_files(tmp_path: Path, field, value) -> N
     assert (tmp_path / JOURNAL_NAME).exists()
     assert item.read_text(encoding="utf-8") == "new"
     assert (tx.backup_dir / item.name).read_text(encoding="utf-8") == "old"
+
+
+def test_update_download_progress_resets_on_retry():
+    routes = object.__new__(releases.ReleasesRoutes)
+    progress = routes._new_progress("task", "v2")
+    routes._progress = {"task": progress}
+    for stage, start, end in [("webui", 5, 30), ("download", 35, 55)]:
+        report = routes._download_progress("task", stage, start, end)
+        report(50, 100)
+        assert progress["overall_percent"] == (start + end) // 2
+        report(0, None)
+        report(25, None)
+        assert progress["overall_percent"] == start
+        assert progress["stages"][stage]["downloaded_bytes"] == 25
+        assert progress["stages"][stage]["total_bytes"] is None

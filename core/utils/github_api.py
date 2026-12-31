@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 
 import httpx
@@ -196,9 +197,14 @@ async def get_release_assets(
     return assets
 
 
-async def _read_limited_body(resp: httpx.Response, max_bytes: int | None) -> bytes:
+DownloadProgress = Callable[[int, int | None], None]
+
+
+async def _read_limited_body(
+    resp: httpx.Response, max_bytes: int | None, on_progress: DownloadProgress | None
+) -> bytes:
     """Read a streamed response body, enforcing *max_bytes* on the bytes buffered."""
-    if max_bytes is None:
+    if max_bytes is None and on_progress is None:
         return await resp.aread()
 
     # Decoders expand each raw chunk without an output bound (e.g. stacked
@@ -208,23 +214,27 @@ async def _read_limited_body(resp: httpx.Response, max_bytes: int | None) -> byt
         for token in resp.headers.get("Content-Encoding", "").split(",")
         if token.strip()
     ]
-    if any(token != "identity" for token in encodings):
+    if max_bytes is not None and any(token != "identity" for token in encodings):
         raise ValueError(
             f"Refusing content-encoded asset (Content-Encoding: {', '.join(encodings)})"
         )
 
     content_length = resp.headers.get("Content-Length", "").strip()
-    if content_length.isdigit() and int(content_length) > max_bytes:
+    size = int(content_length) if content_length.isdigit() else None
+    if max_bytes is not None and size is not None and size > max_bytes:
         raise ValueError(f"Asset exceeds the {max_bytes} byte limit")
 
     chunks: list[bytes] = []
     total = 0
-    # Identity encoding is verified above, so these chunks are the raw bytes
+    if on_progress:
+        on_progress(0, size)
     async for chunk in resp.aiter_bytes():
         total += len(chunk)
-        if total > max_bytes:
+        if max_bytes is not None and total > max_bytes:
             raise ValueError(f"Asset exceeds the {max_bytes} byte limit")
         chunks.append(chunk)
+        if on_progress:
+            on_progress(resp.num_bytes_downloaded, size)
     return b"".join(chunks)
 
 
@@ -232,6 +242,9 @@ async def download_asset(
     download_url: str,
     proxy: str | None = None,
     max_bytes: int | None = None,
+    *,
+    on_progress: DownloadProgress | None = None,
+    timeout: float = 120.0,
 ) -> bytes:
     """
     Download a release asset by its browser_download_url.
@@ -245,7 +258,7 @@ async def download_asset(
     """
     # Redirects are handled below: httpx's automatic redirect handling reads
     # each intermediate response body in full, bypassing max_bytes.
-    client_kwargs: dict = {"timeout": 120.0, "follow_redirects": False}
+    client_kwargs: dict = {"timeout": timeout, "follow_redirects": False}
     if proxy:
         client_kwargs["proxy"] = proxy
     headers = {"Accept-Encoding": "identity"} if max_bytes is not None else None
@@ -259,7 +272,7 @@ async def download_asset(
                 try:
                     if resp.next_request is None:
                         resp.raise_for_status()
-                        return await _read_limited_body(resp, max_bytes)
+                        return await _read_limited_body(resp, max_bytes, on_progress)
                     redirects += 1
                     if redirects > client.max_redirects:
                         raise httpx.TooManyRedirects(

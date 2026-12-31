@@ -636,6 +636,8 @@ class DownloadReleaseRequest(BaseModel):
 
 
 class UpdateStageProgress(BaseModel):
+    downloaded_bytes: int | None = None
+    total_bytes: int | None = None
     status: str = "pending"
     percent: int = 0
 
