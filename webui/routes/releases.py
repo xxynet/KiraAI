@@ -17,7 +17,12 @@ from core.logging_manager import get_logger
 from core.plugin.plugin_installer import install_requirements
 from core.provider.llm_model import LLMRequest
 from core.utils.dist_checker import apply_dist_archive, download_dist_archive
-from core.utils.github_api import download_asset, get_all_releases, pick_fastest_source
+from core.utils.github_api import (
+    DownloadProgress,
+    download_asset,
+    get_all_releases,
+    pick_fastest_source,
+)
 from core.utils.path_utils import get_configured_data_path, get_data_path, get_root_path
 from core.utils.update_transaction import STAGE_PREFIX, UpdateTransaction
 from core.version import VersionStore
@@ -321,6 +326,21 @@ class ReleasesRoutes(Routes):
         )
         progress["stages"][stage].update({"status": status, "percent": percent})
 
+    def _download_progress(
+        self, task_id: str, stage: str, start: int, end: int
+    ) -> DownloadProgress:
+        progress = self._progress[task_id]
+        item = progress["stages"][stage]
+
+        def report(received: int, size: int | None) -> None:
+            item.update(downloaded_bytes=received, total_bytes=size)
+            fraction = min(received / size, 1) if size else 0
+            progress["overall_percent"] = min(
+                end - 1, start + int((end - start) * fraction)
+            )
+
+        return report
+
     async def _run_update(self, task_id: str, tag: str) -> None:
         source_transaction: UpdateTransaction | None = None
         dist_transaction: UpdateTransaction | None = None
@@ -336,7 +356,9 @@ class ReleasesRoutes(Routes):
                 loop = asyncio.get_running_loop()
 
                 self._set_progress(task_id, "webui", "Downloading WebUI assets...", 5)
-                dist_archive = await download_dist_archive(tag)
+                dist_archive = await download_dist_archive(
+                    tag, on_progress=self._download_progress(task_id, "webui", 5, 30)
+                )
                 self._set_progress(
                     task_id,
                     "webui",
@@ -354,11 +376,15 @@ class ReleasesRoutes(Routes):
                     if not ranked_urls:
                         raise RuntimeError("All download sources failed")
                     data = None
+                    report = self._download_progress(task_id, "download", 35, 55)
                     for i, url in enumerate(ranked_urls):
+                        report(0, None)
                         logger.info(f"Trying source {i + 1}/{len(ranked_urls)}: {url}")
                         try:
                             data = await download_asset(
-                                url, max_bytes=MAX_UPDATE_SOURCE_BYTES
+                                url,
+                                max_bytes=MAX_UPDATE_SOURCE_BYTES,
+                                on_progress=report,
                             )
                             logger.info(
                                 f"Downloaded {len(data) / 1024 / 1024:.1f} MB from source {i + 1}"

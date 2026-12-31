@@ -1,6 +1,6 @@
 <template>
   <Modal v-model="show" content-class="max-w-2xl" :persistent="isUpdating">
-    <div class="bg-white dark:bg-[#1a1a1e] rounded-xl shadow-xl overflow-hidden">
+    <div class="flex max-h-[90dvh] flex-col bg-white dark:bg-[#1a1a1e] rounded-xl shadow-xl overflow-hidden">
       <!-- Header -->
       <div class="px-6 py-4 border-b border-divider flex items-center justify-between">
         <div class="flex flex-wrap items-center gap-3">
@@ -23,30 +23,14 @@
         </button>
       </div>
 
+      <label v-if="!notice" class="flex cursor-pointer items-center justify-between gap-3 border-b border-divider px-6 py-3 text-sm text-theme-body">
+        {{ t('header.show_prereleases') }}
+        <ToggleSwitch v-model="showPrereleases" :aria-label="t('header.show_prereleases')" />
+      </label>
+
       <!-- Content -->
-      <div ref="contentRef" class="max-h-[70vh] overflow-y-auto">
-        <!-- In-place update progress -->
-        <div v-if="updateProgress" class="mx-6 mt-5 rounded-xl border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900/60 dark:bg-blue-950/20">
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <p class="font-medium text-theme-strong">{{ t('header.update_progress_title') }}</p>
-              <p class="mt-1 text-sm text-theme-supporting">{{ updateProgress.message }}</p>
-            </div>
-            <span class="shrink-0 text-sm font-semibold text-status-info">{{ updateProgress.overall_percent }}%</span>
-          </div>
-          <div class="mt-3 h-2 overflow-hidden rounded-full bg-status-info-soft">
-            <div class="h-full rounded-full bg-[var(--accent-500)] transition-all duration-300" :style="{ width: `${updateProgress.overall_percent}%` }" />
-          </div>
-          <div class="mt-4 space-y-2">
-            <div v-for="stage in updateStages" :key="stage.name" class="flex items-center justify-between text-sm">
-              <span :class="stageClass(stage.status)">{{ stageLabel(stage.name) }}</span>
-              <span :class="stageClass(stage.status)">{{ stageText(stage.status) }}</span>
-            </div>
-          </div>
-          <p v-if="updateProgress.status === 'failed'" class="mt-4 text-sm text-status-danger">
-            {{ t('header.update_rollback_notice') }}
-          </p>
-        </div>
+      <div ref="contentRef" class="min-h-0 overflow-y-auto overscroll-contain">
+        <ReleaseProgress v-if="updateProgress" :progress="updateProgress" class="mx-4 mt-4 sm:mx-5 sm:mt-5" />
 
         <!-- Loading -->
         <div v-if="loading" class="p-6 space-y-4">
@@ -69,26 +53,29 @@
         </div>
 
         <!-- Empty -->
-        <div v-else-if="releases.length === 0" class="p-6 text-center text-theme-subtle">
+        <div v-else-if="!visibleReleases.length" class="p-6 text-center text-theme-subtle">
           {{ t('header.no_releases') }}
         </div>
 
         <!-- Release list -->
-        <div v-else class="divide-y divide-gray-100 dark:divide-gray-800">
+        <div v-else class="space-y-3 p-4 sm:p-5">
           <div
-            v-for="(release, index) in releases"
+            v-for="release in visibleReleases"
             :key="release.tag_name"
-            class="px-6 py-4 hover:bg-gray-50 dark:hover:bg-[#202024] transition-colors"
+            class="rounded-xl border p-4"
+            :class="release === latestStable
+              ? 'border-emerald-500/50 bg-emerald-50/60 dark:bg-emerald-950/25'
+              : 'border-divider'"
           >
             <!-- Release header -->
             <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
               <div class="min-w-0 break-words">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="font-semibold text-theme-strong">
+                  <span class="font-semibold text-theme-strong" :class="{ 'text-xl': release === latestStable }">
                     {{ release.name || release.tag_name }}
                   </span>
                   <span
-                    v-if="!notice && index === 0"
+                    v-if="release === latestStable"
                     class="px-1.5 py-0.5 text-xs font-medium rounded bg-status-success-soft text-green-700 dark:text-green-300"
                   >
                     {{ t('header.latest') }}
@@ -144,28 +131,33 @@
               </ul>
             </div>
 
-            <!-- Release body -->
-            <div
-              v-if="release.body"
-              class="release-body text-sm text-theme-supporting mb-2"
-              :class="{ 'line-clamp-4': !notice }"
-              v-html="renderMarkdown(release.body)"
-            />
-
-            <!-- Link -->
-            <a
-              v-if="release.html_url"
-              :href="release.html_url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 text-xs text-[var(--color-action-bright)] hover:text-action dark:text-action dark:hover:text-[var(--accent-300)]"
-            >
-              {{ t('header.view_on_github') }}
-              <IconExternalLink class="w-3 h-3" />
-            </a>
+            <template v-if="release.body?.trim()">
+              <button
+                v-if="!notice"
+                type="button"
+                class="mb-2 inline-flex items-center gap-1 rounded py-1 text-sm font-medium text-action hover:underline focus-visible:ring-2"
+                :aria-expanded="openNotes.has(release)"
+                @click="toggleNotes(release)"
+              >
+                {{ t(openNotes.has(release) ? 'header.collapse_notes' : 'header.expand_notes') }}
+                <IconChevronDown class="h-4 w-4" :class="{ 'rotate-180': openNotes.has(release) }" aria-hidden="true" />
+              </button>
+              <div
+                class="release-body overflow-x-auto break-words text-sm text-theme-supporting"
+                :class="{ 'line-clamp-4': !notice && !openNotes.has(release) }"
+                :inert="!notice && !openNotes.has(release)"
+                v-html="renderMarkdown(release.body)"
+              />
+            </template>
+            <p v-else class="text-sm text-theme-subtle">{{ t('header.no_release_notes') }}</p>
           </div>
         </div>
       </div>
+      <nav v-if="!loading && !error && pageCount > 1" class="flex shrink-0 items-center justify-between gap-2 border-t border-divider px-4 py-3 text-sm" :aria-label="t('header.releases_title')">
+        <UiButton variant="secondary" :disabled="page === 1" @click="page--">{{ t('header.previous_page') }}</UiButton>
+        <span class="text-theme-subtle" aria-live="polite">{{ t('header.release_page', { page, total: pageCount }) }}</span>
+        <UiButton variant="secondary" :disabled="page === pageCount" @click="page++">{{ t('header.next_page') }}</UiButton>
+      </nav>
     </div>
 
     <!-- Confirm Modal -->
@@ -182,14 +174,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import ReleaseProgress from './ReleaseProgress.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
+import UiButton from '@/components/ui/UiButton.vue'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import { notify } from '@/composables/useNotification'
-import { IconClose, IconExternalLink, IconSpinner } from '@/components/icons'
+import { IconClose, IconChevronDown, IconSpinner } from '@/components/icons'
 import { downloadRelease, getReleaseUpdateProgress, summarizeRelease } from '@/api/auth'
 import { waitUntilReady } from '@/composables/useRestart'
 import type { ReleaseItem, ReleaseUpdateProgress, UpdateNotice } from '@/types'
@@ -243,6 +238,35 @@ const show = computed({
 const downloadingTag = ref<string | null>(null)
 const updateProgress = ref<ReleaseUpdateProgress | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
+const page = ref(1)
+const showPrereleases = ref(false)
+const openNotes = reactive(new WeakSet<ReleaseItem>())
+const pageSize = 5
+
+const orderedReleases = computed(() => {
+  if (props.notice) return props.releases
+  const published = (item: ReleaseItem) => Date.parse(item.published_at ?? '') || 0
+  return props.releases.filter(item => showPrereleases.value || !item.prerelease)
+    .sort((a, b) => published(b) - published(a))
+})
+const latestStable = computed(() => props.notice ? undefined : orderedReleases.value.find(item => !item.prerelease))
+const pageCount = computed(() => Math.ceil(orderedReleases.value.length / pageSize))
+const visibleReleases = computed(() => {
+  const latest = latestStable.value
+  const items = orderedReleases.value
+  const pinned = latest && latest !== items[0] ? [latest, ...items.filter(item => item !== latest)] : items
+  return pinned.slice((page.value - 1) * pageSize, page.value * pageSize)
+})
+
+watch(() => props.modelValue, () => { showPrereleases.value = false })
+watch([showPrereleases, () => props.releases, () => props.modelValue], () => { page.value = 1 })
+watch(visibleReleases, () => { contentRef.value?.scrollTo({ top: 0 }) }, { flush: 'post' })
+
+function toggleNotes(release: ReleaseItem) {
+  if (openNotes.has(release)) openNotes.delete(release)
+  else openNotes.add(release)
+}
+
 const confirmRef = ref<InstanceType<typeof ConfirmModal>>()
 const pendingRelease = ref<ReleaseItem | null>(null)
 
@@ -252,12 +276,6 @@ const confirmButton = ref('')
 let progressTimer: ReturnType<typeof setTimeout> | null = null
 
 const isUpdating = computed(() => updateProgress.value?.status === 'running' || updateProgress.value?.status === 'restarting')
-const updateStages = computed(() => {
-  const stages = updateProgress.value?.stages || {}
-  return ['webui', 'download', 'verify', 'apply', 'dependencies', 'restart']
-    .map(name => ({ name, status: stages[name]?.status ?? 'pending', percent: stages[name]?.percent ?? 0 }))
-})
-
 function isNewer(tag: string): boolean {
   const currentRelease = props.releases.find(r => r.tag_name === props.currentVersion)
   if (!currentRelease?.published_at) return false
@@ -394,20 +412,6 @@ function waitForNextProgressPoll(): Promise<void> {
       resolve()
     }, 500)
   })
-}
-
-function stageLabel(stage: string): string {
-  return t(`header.update_stage_${stage}`)
-}
-
-function stageText(status: string): string {
-  return status === 'done' ? t('header.update_stage_done') : status === 'running' ? t('header.update_stage_running') : t('header.update_stage_pending')
-}
-
-function stageClass(status: string): string {
-  if (status === 'done') return 'text-status-success'
-  if (status === 'running') return 'text-status-info'
-  return 'text-theme-subtle'
 }
 
 onBeforeUnmount(() => {

@@ -509,6 +509,8 @@ export interface ReleasesResponse {
 }
 
 export interface UpdateStageProgress {
+  downloaded_bytes: number | null
+  total_bytes: number | null
   status: string
   percent: number
 }

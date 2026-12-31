@@ -6,6 +6,7 @@ import ts from 'typescript'
 
 const view = readFileSync(new URL('../src/views/ProviderView.vue', import.meta.url), 'utf8')
 const source = view.slice(view.indexOf('let selectProviderRequestId'), view.indexOf('// Add model'))
+  + view.slice(view.indexOf('async function loadProviders()'), view.indexOf('async function toggleProviderStatus'))
   + view.slice(view.indexOf('function loadProviderSchema'), view.indexOf('async function saveProviderConfig'))
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020 } })
 
@@ -65,4 +66,24 @@ test('a failed schema request can be retried without resetting the edited name',
   assert.equal(ctx.schemaError.value, false)
   assert.equal(ctx.providerSchema.value.type, 'shared')
   assert.equal(ctx.providerName.value, 'new name')
+})
+
+test('failed refresh keeps the provider needed for mobile back navigation', async () => {
+  const ctx = setup(async type => ({ data: { type } }))
+  await ctx.selectProvider('a')
+  const previous = ctx.providers.value
+  const notices = []
+  ctx.t = key => key
+  ctx.notify = (...args) => notices.push(args)
+  ctx.getProviders = async () => { throw new Error('offline') }
+
+  await ctx.loadProviders()
+  assert.equal(ctx.providers.value, previous)
+  assert.equal(ctx.selectedId.value, 'a')
+  assert.deepEqual(notices, [['provider.load_failed', 'error']])
+
+  ctx.getProviders = async () => ({ data: [] })
+  await ctx.loadProviders()
+  assert.equal(ctx.selectedId.value, null)
+  assert.equal(ctx.providers.value.length, 0)
 })

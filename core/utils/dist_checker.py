@@ -20,8 +20,13 @@ import httpx
 
 from core.config import VERSION
 from core.logging_manager import get_logger
-from core.utils.github_api import get_release_assets, pick_fastest_source, verify_sha256
-from core.utils.network import get_file_content
+from core.utils.github_api import (
+    DownloadProgress,
+    download_asset,
+    get_release_assets,
+    pick_fastest_source,
+    verify_sha256,
+)
 from core.utils.path_utils import get_webui_dist_path, is_within_directory
 from core.utils.update_transaction import (
     STAGE_PREFIX,
@@ -158,7 +163,12 @@ def _extract_dist_to_directory(zip_bytes: bytes, dist_dir: Path) -> None:
                 dst.write(src.read())
 
 
-async def download_dist_archive(version: str, proxy: str | None = None) -> bytes:
+async def download_dist_archive(
+    version: str,
+    proxy: str | None = None,
+    *,
+    on_progress: DownloadProgress | None = None,
+) -> bytes:
     """Download and verify the WebUI archive for a release without applying it."""
     direct_url = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/download/{version}/{ASSET_NAME}"
     ranked_urls = await pick_fastest_source(direct_url, proxy)
@@ -171,7 +181,11 @@ async def download_dist_archive(version: str, proxy: str | None = None) -> bytes
             f"Downloading {ASSET_NAME} (source {index + 1}/{len(ranked_urls)}) ..."
         )
         try:
-            content = await get_file_content(download_url, proxy=proxy, timeout=30.0)
+            if on_progress:
+                on_progress(0, None)
+            content = await download_asset(
+                download_url, proxy=proxy, timeout=30.0, on_progress=on_progress
+            )
         except Exception as exc:
             logger.warning(f"WebUI source {index + 1} failed: {exc}")
             continue
