@@ -623,7 +623,6 @@ async function loadProviders() {
       activeModelGroups.value = []
     }
   } catch (e) {
-    providers.value = []
     console.error('Failed to load providers:', e)
     notify(t('provider.load_failed'), 'error')
   }
