@@ -271,6 +271,13 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 time.monotonic() - age
             )
             self._remember_reference(message, is_group, target_id, message_id)
+        nickname = self._parser.nickname(is_group, target_id, author, user_id)
+        is_poke = str(field(message, "message_type", "")) == "104"
+        chain = (
+            MessageChain([Text(f"[Poke 用户{user_id}({nickname})戳了戳你]")])
+            if is_poke
+            else self._message_chain(message, is_group, target_id)
+        )
         event = KiraMessageEvent(
             adapter=self.adapter.info,
             supported_elements=list(
@@ -281,19 +288,15 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 group=Group(group_id=target_id, group_name=target_id)
                 if is_group
                 else None,
-                sender=User(
-                    user_id=user_id,
-                    nickname=self._parser.nickname(
-                        is_group, target_id, author, user_id
-                    ),
-                ),
-                is_mentioned=received.force_mention
+                sender=User(user_id=user_id, nickname=nickname),
+                is_mentioned=is_poke
+                or received.force_mention
                 or is_self_quote
                 or self._parser.is_mentioned(message, self_ids),
                 message_id=display_id or message_id,
                 self_id=robot_id or self.adapter.app_id,
                 bot=self.bot,
-                chain=self._message_chain(message, is_group, target_id),
+                chain=chain,
             ),
             timestamp=int(time.time()),
         )

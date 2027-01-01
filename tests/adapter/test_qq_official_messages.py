@@ -38,6 +38,28 @@ def attach_api(adapter, send):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("event_name, message_type", [
+    ("group_message_create", 104),
+    ("group_at_message_create", "104"),
+    ("c2c_message_create", 104),
+])
+async def test_sdk_poke_mentions_bot(sdk_gateway, event_name, message_type):
+    adapter = make_adapter()
+    try:
+        await start_adapter(adapter)
+        await asyncio.wait_for(sdk_gateway.opened.get(), 2)
+        body = message(event_name != "c2c_message_create", content="", message_type=message_type)
+        adapter.client._connection.parser[event_name]({"d": body})
+        await asyncio.sleep(0)
+        incoming = adapter.ctx.event_queue.get_nowait().message
+        assert incoming.is_mentioned
+        assert incoming.chain[0].text == "[Poke 用户user-openid(Alice)戳了戳你]"
+    finally:
+        await adapter.stop()
+        await cleanup_sdk_gateway(sdk_gateway.records)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("event_name", ["group_message_create", "group_at_message_create", "c2c_message_create"])
 async def test_real_sdk_parser_preserves_nickname_quote_and_scene(sdk_gateway, event_name):
     adapter = make_adapter()
