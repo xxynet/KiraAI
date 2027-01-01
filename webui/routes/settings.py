@@ -92,6 +92,50 @@ def _snapshot_sqlite(source_path: Path, snapshot_path: Path) -> None:
             )
 
 
+def _validate_staged_sqlite(path: Path) -> None:
+    """Verify a staged SQLite file and fold any staged WAL/journal into it."""
+    try:
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("PRAGMA trusted_schema=OFF")
+            if conn.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+                raise HTTPException(status_code=400, detail="Invalid archive content")
+            if conn.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise HTTPException(status_code=400, detail="Invalid archive content")
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=400, detail="Invalid archive content") from exc
+
+
+def _replace_sqlite_file(
+    src_file: Path, dst_file: Path, preserved_paths: set[Path]
+) -> None:
+    """Atomically replace a SQLite file and remove stale live sidecars."""
+    with tempfile.TemporaryDirectory(dir=dst_file.parent) as pending_dir:
+        pending = Path(pending_dir) / "file"
+        shutil.copy2(src_file, pending)
+        moved_sidecars: list[tuple[Path, Path]] = []
+        try:
+            for suffix in SQLITE_SIDECAR_SUFFIXES:
+                sidecar = dst_file.with_name(dst_file.name + suffix)
+                if (
+                    sidecar in preserved_paths
+                    or sidecar.is_symlink()
+                    or not sidecar.is_file()
+                ):
+                    continue
+                backup = Path(pending_dir) / f"sidecar{suffix}"
+                sidecar.replace(backup)
+                moved_sidecars.append((sidecar, backup))
+            pending.replace(dst_file)
+        except BaseException:
+            for sidecar, backup in reversed(moved_sidecars):
+                if backup.exists():
+                    try:
+                        backup.replace(sidecar)
+                    except OSError:
+                        logger.warning("Failed to restore SQLite sidecar %s", sidecar)
+            raise
+
+
 def _is_relative_link_target(target: str, link: Path, root: Path) -> bool:
     # Allow leading parent components, but reject paths that could cancel a symlink.
     return (
@@ -828,6 +872,31 @@ class SettingsRoutes(Routes):
                             with zf.open(member) as src, open(target, "wb") as dst:
                                 shutil.copyfileobj(src, dst)
 
+                # Check link collisions before normalizing staged SQLite files and
+                # stripping their regular sidecars (symlinks are still not on disk).
+                for path, _, _ in links:
+                    if os.path.lexists(path):
+                        raise HTTPException(
+                            status_code=400, detail="Invalid archive content"
+                        )
+
+                staged_sqlites = {
+                    path
+                    for path in staging_path.rglob("*")
+                    if path.is_file() and _has_sqlite_header(path)
+                }
+                staged_sqlites -= {
+                    path.with_name(path.name + suffix)
+                    for path in staged_sqlites
+                    for suffix in SQLITE_SIDECAR_SUFFIXES
+                }
+                for staged_db in sorted(staged_sqlites):
+                    _validate_staged_sqlite(staged_db)
+                    for suffix in SQLITE_SIDECAR_SUFFIXES:
+                        sidecar = staged_db.with_name(staged_db.name + suffix)
+                        if sidecar.is_file():
+                            sidecar.unlink()
+
                 # Stage links after regular entries so extraction cannot write through them.
                 for path, target, is_directory in links:
                     if os.path.lexists(path):
@@ -884,12 +953,22 @@ class SettingsRoutes(Routes):
                     if not is_link:
                         entries.append((src_file, dst_file, is_directory))
 
+                staged_sqlite_dsts = {
+                    data_path / path.relative_to(staging_path)
+                    for path in staged_sqlites
+                }
+                staged_link_dsts = {
+                    data_path / path.relative_to(staging_path) for path, _, _ in links
+                }
+
                 for src_file, dst_file, is_directory in entries:
                     if is_directory:
                         dst_file.mkdir(parents=True, exist_ok=True)
                     else:
                         dst_file.parent.mkdir(parents=True, exist_ok=True)
-                        if dst_file.is_symlink():
+                        if dst_file in staged_sqlite_dsts:
+                            _replace_sqlite_file(src_file, dst_file, staged_link_dsts)
+                        elif dst_file.is_symlink():
                             with tempfile.TemporaryDirectory(
                                 dir=dst_file.parent
                             ) as pending_dir:

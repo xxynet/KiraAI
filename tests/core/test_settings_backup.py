@@ -340,6 +340,120 @@ def test_restore_rejects_writing_through_existing_directory_symlink(backup_route
     assert not (data_path / "ordinary.txt").exists()
 
 
+def test_restore_rejects_corrupt_sqlite_without_modifying_live_data(backup_routes):
+    routes, data_path = backup_routes
+    config = data_path / "config.json"
+    config.write_text('{"live": true}', encoding="utf-8")
+    live_db = data_path / "data.db"
+    with closing(sqlite3.connect(live_db)) as conn:
+        conn.execute("CREATE TABLE items (val TEXT)")
+        conn.execute("INSERT INTO items VALUES ('live')")
+        conn.commit()
+    original_db_bytes = live_db.read_bytes()
+
+    archive_path = data_path / "corrupt.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("config.json", '{"live": false}')
+        archive.writestr("data.db", b"SQLite format 3\0" + bytes(400))
+
+    with pytest.raises(HTTPException) as error:
+        routes._do_restore(archive_path)
+    assert error.value.status_code == 400
+    assert config.read_text(encoding="utf-8") == '{"live": true}'
+    assert live_db.read_bytes() == original_db_bytes
+
+
+@pytest.mark.parametrize("relative", ["data.db", "plugin_data/sample/store"])
+def test_restore_removes_stale_sqlite_sidecars_and_keeps_unrelated_files(backup_routes, relative):
+    routes, data_path = backup_routes
+    db_path = data_path / relative
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("CREATE TABLE items (val TEXT)")
+        conn.execute("INSERT INTO items VALUES ('v1')")
+        conn.commit()
+    backup = routes._create_backup_sync()
+    archive_path = data_path / "backups" / backup.filename
+
+    # Mutate live database and leave stale sidecar files plus an unrelated -wal file.
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("UPDATE items SET val = 'v2'")
+        conn.commit()
+    for suffix in ("-wal", "-shm", "-journal"):
+        db_path.with_name(db_path.name + suffix).write_bytes(b"stale sidecar bytes")
+    unrelated = data_path / "archive-wal"
+    unrelated.write_bytes(b"ordinary file")
+
+    result = routes._do_restore(archive_path)
+
+    assert result.success
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert not db_path.with_name(db_path.name + suffix).exists()
+    assert unrelated.read_bytes() == b"ordinary file"
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        assert conn.execute("SELECT val FROM items").fetchall() == [("v1",)]
+
+
+def test_restore_checkpoints_legacy_wal_archive_without_leaving_sidecars(backup_routes, tmp_path):
+    routes, data_path = backup_routes
+    src_dir = tmp_path / "legacy_src"
+    src_dir.mkdir()
+    src_db = src_dir / "data.db"
+    with closing(sqlite3.connect(src_db)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE items (val TEXT)")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("INSERT INTO items VALUES ('from-wal')")
+        conn.commit()
+        wal_path = src_db.with_name("data.db-wal")
+        assert wal_path.stat().st_size > 0
+        archive_path = tmp_path / "legacy.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.write(src_db, "data.db")
+            archive.write(wal_path, "data.db-wal")
+
+    result = routes._do_restore(archive_path)
+
+    assert result.success
+    assert not (data_path / "data.db-wal").exists()
+    assert not (data_path / "data.db-shm").exists()
+    with closing(sqlite3.connect(data_path / "data.db")) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        assert conn.execute("SELECT val FROM items").fetchall() == [("from-wal",)]
+
+
+def test_restore_rolls_back_sidecars_when_sqlite_replace_fails(backup_routes, monkeypatch):
+    routes, data_path = backup_routes
+    db_path = data_path / "data.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("CREATE TABLE items (val TEXT)")
+        conn.execute("INSERT INTO items VALUES ('v1')")
+        conn.commit()
+    backup = routes._create_backup_sync()
+    archive_path = data_path / "backups" / backup.filename
+
+    wal_path = db_path.with_name("data.db-wal")
+    shm_path = db_path.with_name("data.db-shm")
+    wal_path.write_bytes(b"live wal")
+    shm_path.write_bytes(b"live shm")
+    original_replace = Path.replace
+
+    def fail_db_replace(self, target):
+        if Path(target) == db_path:
+            raise PermissionError("database file is locked")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_db_replace)
+    result = routes._do_restore(archive_path)
+
+    assert not result.success
+    assert wal_path.read_bytes() == b"live wal"
+    assert shm_path.read_bytes() == b"live shm"
+
+
 def test_failed_archive_write_removes_partial_backup(backup_routes, monkeypatch):
     routes, data_path = backup_routes
     (data_path / "input.txt").write_text("data")
