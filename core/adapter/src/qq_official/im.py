@@ -252,17 +252,32 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
             or not self.is_allowed(target_id, permission=permission)
         ):
             return
+        is_poke = str(field(message, "message_type", "")) == "104"
+        is_member_poke = False
+        if is_poke:
+            recipient = field(field(message, "nudge"), "to")
+            targets_bot = field(recipient, "is_you", None if is_group else True)
+            is_member_poke = is_group and targets_bot is False
+            if not isinstance(targets_bot, bool) or (not is_group and not targets_bot):
+                return
+            # A duplicate group-at callback must not promote a member poke.
+            force_mention = targets_bot
         received = self._accept_message(message, is_group, target_id, force_mention)
         if received is None:
             return
         robot = getattr(self.adapter.client, "robot", None)
         robot_id = str(getattr(robot, "id", "") or "")
-        self_ids = self._parser.self_ids(message, is_group, target_id, robot_id)
-        is_self_quote = self._is_self_quote(message, is_group, target_id)
+        # Registering the incoming ID can evict the quoted bot message.
+        is_mentioned = False
+        if not is_poke:
+            self_ids = self._parser.self_ids(message, is_group, target_id, robot_id)
+            is_mentioned = self._is_self_quote(
+                message, is_group, target_id
+            ) or self._parser.is_mentioned(message, self_ids)
         message_id = str(field(message, "id", "") or "")
         display_id = ""
         timestamp = message_timestamp(message, int(time.time()))
-        if message_id:
+        if message_id and not is_member_poke:
             reply_ids = self._group_reply_ids if is_group else self._direct_reply_ids
             reply_ids[target_id] = message_id
             display_id = self._remember_reply_id(is_group, target_id, message_id)
@@ -271,6 +286,14 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 time.monotonic() - age
             )
             self._remember_reference(message, is_group, target_id, message_id)
+        nickname = self._parser.nickname(is_group, target_id, author, user_id)
+        if is_poke:
+            chain = MessageChain()
+            if not is_member_poke:
+                text = self._parser.poke_text(message, nickname)
+                chain.text(f"[Poke 用户{user_id}({nickname}){text}]")
+        else:
+            chain = self._message_chain(message, is_group, target_id)
         event = KiraMessageEvent(
             adapter=self.adapter.info,
             supported_elements=list(
@@ -281,19 +304,14 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 group=Group(group_id=target_id, group_name=target_id)
                 if is_group
                 else None,
-                sender=User(
-                    user_id=user_id,
-                    nickname=self._parser.nickname(
-                        is_group, target_id, author, user_id
-                    ),
-                ),
-                is_mentioned=received.force_mention
-                or is_self_quote
-                or self._parser.is_mentioned(message, self_ids),
+                sender=User(user_id=user_id, nickname=nickname),
+                is_notice=is_poke,
+                is_mentioned=received.force_mention or is_mentioned,
+                raw_message=message if is_poke else None,
                 message_id=display_id or message_id,
                 self_id=robot_id or self.adapter.app_id,
                 bot=self.bot,
-                chain=self._message_chain(message, is_group, target_id),
+                chain=chain,
             ),
             timestamp=int(time.time()),
         )

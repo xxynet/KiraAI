@@ -91,6 +91,39 @@ class QQOfficialMessageParser:
             self._remember(self._names, key, name.strip())
         return self._names.get(key, user_id)
 
+    @staticmethod
+    def poke_text(message: Any, nickname: str) -> str:
+        """Return the displayed action and target without repeating the sender."""
+        nudge = field(message, "nudge")
+        sender = field(nudge, "from")
+        content = field(message, "content")
+        if isinstance(content, str):
+            names = (
+                nickname,
+                field(sender, "member_nickname"),
+                field(sender, "username"),
+            )
+            prefix = max(
+                (
+                    name
+                    for name in names
+                    if isinstance(name, str) and content.startswith(name)
+                ),
+                key=len,
+                default="",
+            )
+            if prefix:
+                text = content[len(prefix) :].strip()
+                if "你" in text:
+                    return text
+
+        # QQ labels the default action 戳一戳 but displays it as 戳了戳你.
+        action = field(nudge, "action")
+        action = action.strip() if isinstance(action, str) else ""
+        if not action or action == "戳一戳":
+            action = "戳了戳"
+        return f"{action}你"
+
     def self_ids(
         self, message: Any, is_group: bool, target_id: str, robot_id: str
     ) -> set[str]:

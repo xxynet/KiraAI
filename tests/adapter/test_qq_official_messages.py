@@ -38,6 +38,94 @@ def attach_api(adapter, send):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("force_mention", [False, True])
+async def test_member_poke_publishes_one_empty_notice(force_mention):
+    adapter = make_adapter()
+    await adapter.im._handle_group_message(message(message_id="previous"))
+    adapter.ctx.event_queue.get_nowait()
+    body = message(
+        content="<@!bot>", message_type=104,
+        nudge={"to": {"is_you": False, "member_openid": "other"}},
+        mentions=[{"is_you": True}],
+    )
+    await adapter.im._handle_group_message(body, force_mention=force_mention)
+    event = adapter.ctx.event_queue.get_nowait()
+    await adapter.im._handle_group_message(body, force_mention=not force_mention)
+    assert adapter.ctx.event_queue.empty()
+    assert event.is_notice
+    assert event.is_mentioned is False
+    assert event.message.chain.is_empty()
+    assert event.raw_message is body
+    assert adapter.im._group_reply_ids["group-openid"] == "previous"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force_mention", [False, True])
+@pytest.mark.parametrize("nudge", [None, {"to": {}}, {"to": {"is_you": "false"}}])
+async def test_group_poke_requires_known_recipient(force_mention, nudge):
+    adapter = make_adapter()
+    body = message(content="", message_type=104, nudge=nudge)
+    await adapter.im._handle_group_message(body, force_mention=force_mention)
+    assert adapter.ctx.event_queue.empty()
+    assert not adapter.im._group_reply_ids
+    assert not adapter.im._received_messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action, content, expected", [
+    ("戳一戳", "Alice戳了戳你", "戳了戳你"),
+    ("拍一拍", "小华拍了拍你的肩膀", "拍了拍你的肩膀"),
+    ("揉了揉", "", "揉了揉你"),
+    ("戳一戳", "", "戳了戳你"),
+    (None, "陌生人戳了戳你", "戳了戳你"),
+])
+async def test_poke_uses_display_text_or_action(action, content, expected):
+    adapter = make_adapter()
+    body = message(
+        content=content, message_type=104,
+        nudge={"from": {"member_nickname": "小华"}, "to": {"is_you": True}, "action": action},
+    )
+    await adapter.im._handle_group_message(body, force_mention=False)
+    event = adapter.ctx.event_queue.get_nowait()
+    assert event.message.chain[0].text == f"[Poke 用户user-openid(Alice){expected}]"
+    assert event.raw_message is body
+
+
+@pytest.mark.asyncio
+async def test_direct_poke_without_recipient_still_mentions_bot():
+    adapter = make_adapter()
+    await adapter.im._handle_direct_message(message(False, content="", message_type=104))
+    assert adapter.ctx.event_queue.get_nowait().message.is_mentioned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_name, message_type", [
+    ("group_message_create", 104),
+    ("group_at_message_create", "104"),
+    ("c2c_message_create", 104),
+])
+async def test_sdk_poke_mentions_bot(sdk_gateway, event_name, message_type):
+    adapter = make_adapter()
+    try:
+        await start_adapter(adapter)
+        await asyncio.wait_for(sdk_gateway.opened.get(), 2)
+        body = message(
+            event_name != "c2c_message_create", content="", message_type=message_type,
+            nudge={"to": {"is_you": True}},
+        )
+        adapter.client._connection.parser[event_name]({"d": body})
+        await asyncio.sleep(0)
+        incoming = adapter.ctx.event_queue.get_nowait().message
+        assert incoming.is_notice
+        assert incoming.raw_message is body
+        assert incoming.is_mentioned
+        assert incoming.chain[0].text == "[Poke 用户user-openid(Alice)戳了戳你]"
+    finally:
+        await adapter.stop()
+        await cleanup_sdk_gateway(sdk_gateway.records)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("event_name", ["group_message_create", "group_at_message_create", "c2c_message_create"])
 async def test_real_sdk_parser_preserves_nickname_quote_and_scene(sdk_gateway, event_name):
     adapter = make_adapter()
@@ -530,18 +618,19 @@ async def test_quote_trigger_requires_own_sent_message_in_same_conversation(case
 
 
 @pytest.mark.asyncio
-async def test_sent_quote_identity_is_evicted_with_message_aliases(monkeypatch):
+@pytest.mark.parametrize("sent_count, should_mention", [(2, True), (3, False)])
+async def test_sent_quote_identity_before_and_after_eviction(monkeypatch, sent_count, should_mention):
     adapter = make_adapter()
     monkeypatch.setattr(im_module, "QQ_OFFICIAL_MAX_REPLY_IDS_PER_CONVERSATION", 2)
-    send = AsyncMock(side_effect=[{"id": f"sent-{index}", "ext_info": {"ref_idx": f"REFIDX_{index}"}} for index in range(3)])
+    send = AsyncMock(side_effect=[{"id": f"sent-{index}", "ext_info": {"ref_idx": f"REFIDX_{index}"}} for index in range(sent_count)])
     attach_api(adapter, send)
-    for _ in range(3):
+    for _ in range(sent_count):
         assert (await adapter.send_group_message("group-openid", MessageChain([Text("hello")]))).ok
     assert len(adapter.im._sent_message_ids) == 2
     body = message(message_id="quote", message_type=103, msg_elements=[{"content": "hello"}],
                    message_scene={"ext": ["ref_msg_idx=REFIDX_0"]})
     await adapter.im._handle_group_message(body, force_mention=False)
-    assert not adapter.ctx.event_queue.get_nowait().is_mentioned
+    assert adapter.ctx.event_queue.get_nowait().is_mentioned is should_mention
 
 
 @pytest.mark.asyncio
