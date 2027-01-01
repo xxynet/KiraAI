@@ -39,8 +39,30 @@ def attach_api(adapter, send):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("force_mention", [False, True])
-@pytest.mark.parametrize("nudge", [None, {"to": {}}, {"to": {"is_you": False}}])
-async def test_group_poke_requires_bot_recipient(force_mention, nudge):
+async def test_member_poke_publishes_one_empty_notice(force_mention):
+    adapter = make_adapter()
+    await adapter.im._handle_group_message(message(message_id="previous"))
+    adapter.ctx.event_queue.get_nowait()
+    body = message(
+        content="<@!bot>", message_type=104,
+        nudge={"to": {"is_you": False, "member_openid": "other"}},
+        mentions=[{"is_you": True}],
+    )
+    await adapter.im._handle_group_message(body, force_mention=force_mention)
+    event = adapter.ctx.event_queue.get_nowait()
+    await adapter.im._handle_group_message(body, force_mention=not force_mention)
+    assert adapter.ctx.event_queue.empty()
+    assert event.is_notice
+    assert event.is_mentioned is False
+    assert event.message.chain.is_empty()
+    assert event.raw_message is body
+    assert adapter.im._group_reply_ids["group-openid"] == "previous"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force_mention", [False, True])
+@pytest.mark.parametrize("nudge", [None, {"to": {}}, {"to": {"is_you": "false"}}])
+async def test_group_poke_requires_known_recipient(force_mention, nudge):
     adapter = make_adapter()
     body = message(content="", message_type=104, nudge=nudge)
     await adapter.im._handle_group_message(body, force_mention=force_mention)
@@ -75,6 +97,7 @@ async def test_sdk_poke_mentions_bot(sdk_gateway, event_name, message_type):
         await asyncio.sleep(0)
         incoming = adapter.ctx.event_queue.get_nowait().message
         assert incoming.is_notice
+        assert incoming.raw_message is body
         assert incoming.is_mentioned
         assert incoming.chain[0].text == "[Poke 用户user-openid(Alice)戳了戳你]"
     finally:
