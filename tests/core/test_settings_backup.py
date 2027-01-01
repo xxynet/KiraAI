@@ -454,6 +454,35 @@ def test_restore_rolls_back_sidecars_when_sqlite_replace_fails(backup_routes, mo
     assert shm_path.read_bytes() == b"live shm"
 
 
+def test_restore_preserves_wal_backup_when_sidecar_rollback_also_fails(backup_routes, monkeypatch):
+    routes, data_path = backup_routes
+    db_path = data_path / "data.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("CREATE TABLE items (val TEXT)")
+        conn.execute("INSERT INTO items VALUES ('v1')")
+        conn.commit()
+    backup = routes._create_backup_sync()
+    archive_path = data_path / "backups" / backup.filename
+
+    wal_path = db_path.with_name("data.db-wal")
+    wal_path.write_bytes(b"live wal")
+    original_replace = Path.replace
+
+    def fail_db_and_wal_rollback(self, target):
+        if Path(target) in (db_path, wal_path):
+            raise PermissionError("locked")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_db_and_wal_rollback)
+    result = routes._do_restore(archive_path)
+
+    assert not result.success
+    preserved = list(data_path.glob("*/sidecar-wal"))
+    assert len(preserved) == 1
+    assert preserved[0].read_bytes() == b"live wal"
+    assert not (preserved[0].parent / "file").exists()
+
+
 def test_failed_archive_write_removes_partial_backup(backup_routes, monkeypatch):
     routes, data_path = backup_routes
     (data_path / "input.txt").write_text("data")

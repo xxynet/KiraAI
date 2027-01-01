@@ -109,8 +109,10 @@ def _replace_sqlite_file(
     src_file: Path, dst_file: Path, preserved_paths: set[Path]
 ) -> None:
     """Atomically replace a SQLite file and remove stale live sidecars."""
-    with tempfile.TemporaryDirectory(dir=dst_file.parent) as pending_dir:
-        pending = Path(pending_dir) / "file"
+    pending_dir = Path(tempfile.mkdtemp(dir=dst_file.parent))
+    keep_pending_dir = False
+    try:
+        pending = pending_dir / "file"
         shutil.copy2(src_file, pending)
         moved_sidecars: list[tuple[Path, Path]] = []
         try:
@@ -122,7 +124,7 @@ def _replace_sqlite_file(
                     or not sidecar.is_file()
                 ):
                     continue
-                backup = Path(pending_dir) / f"sidecar{suffix}"
+                backup = pending_dir / f"sidecar{suffix}"
                 sidecar.replace(backup)
                 moved_sidecars.append((sidecar, backup))
             pending.replace(dst_file)
@@ -132,8 +134,18 @@ def _replace_sqlite_file(
                     try:
                         backup.replace(sidecar)
                     except OSError:
-                        logger.warning("Failed to restore SQLite sidecar %s", sidecar)
+                        keep_pending_dir = True
+                        logger.warning(
+                            "Failed to restore SQLite sidecar %s; preserved backup at %s",
+                            sidecar,
+                            backup,
+                        )
             raise
+    finally:
+        if keep_pending_dir:
+            (pending_dir / "file").unlink(missing_ok=True)
+        else:
+            shutil.rmtree(pending_dir, ignore_errors=True)
 
 
 def _is_relative_link_target(target: str, link: Path, root: Path) -> bool:
