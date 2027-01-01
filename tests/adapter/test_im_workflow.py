@@ -987,8 +987,9 @@ async def test_prepare_before_dispatch_and_map_reordered_receipts(processor, mon
 
 @pytest.mark.anyio
 async def test_xml_parse_failure_still_finalizes(processor, monkeypatch):
-    instance, _ = processor
-    instance.im_workflow.ctx.output_parser.parse.side_effect = ValueError("invalid XML")
+    instance, model = processor
+    text = "<msg><text>text & data</text></msg>"
+    model.chat.side_effect = [LLMResponse(text)]
     final = AsyncMock()
     monkeypatch.setattr(event_handler_reg, "get_handlers", lambda event_type: (
         [SimpleNamespace(exec_handler=final)] if event_type == EventType.ON_FINAL_RESULT else []
@@ -996,10 +997,14 @@ async def test_xml_parse_failure_still_finalizes(processor, monkeypatch):
 
     await instance.im_workflow.handle_batch_event(batch())
 
+    model.chat.assert_awaited_once()
+    instance.im_workflow.ctx.output_parser.parse.assert_called_once()
     instance.message_delivery.send_message_chain.assert_not_awaited()
     final.assert_awaited_once()
-    assert final.await_args.args[1].step_results[0].message_results == []
-    instance.im_workflow.ctx.session_manager.update_memory.assert_called_once()
+    step = final.await_args.args[1].step_results[0]
+    assert step.raw_output == text and step.message_results == []
+    memory = instance.im_workflow.ctx.session_manager.update_memory.call_args.args[1]
+    assert memory[-1].content == text
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("through_processor", [False, True])
@@ -1338,16 +1343,11 @@ async def test_workflow_protects_native_and_tool_media_until_finalization(
     '<msg><text>provider error</text></msg>',
 ])
 async def test_provider_error_stays_internal(processor, monkeypatch, error_type, after_tool_step, body):
-    import importlib
-
     import httpx
     from openai import APIStatusError
 
     from core.provider import ProviderAPIError
 
-    main = importlib.import_module("core.plugin.builtin_plugins.kira-ai.main")
-    plugin_ctx = Mock()
-    plugin = main.DefaultPlugin(plugin_ctx, {})
     instance, model = processor
     if error_type == "api_status":
         error = APIStatusError(body, response=httpx.Response(
@@ -1367,7 +1367,7 @@ async def test_provider_error_stays_internal(processor, monkeypatch, error_type,
         monkeypatch.setattr("core.agent.tool_executor.ToolExecutor.execute_tools", execute_tools)
     else:
         model.chat.side_effect = error
-    response_handler = AsyncMock(side_effect=plugin.on_llm_resp)
+    response_handler = AsyncMock()
     observer = AsyncMock()
     exception_handler, final = AsyncMock(), AsyncMock()
     step_handler, sent_handler, parse_handler = AsyncMock(), AsyncMock(), AsyncMock()
@@ -1391,8 +1391,6 @@ async def test_provider_error_stays_internal(processor, monkeypatch, error_type,
     assert response_handler.await_count == observer.await_count == 1 + int(after_tool_step)
     assert instance.im_workflow.ctx.output_parser.parse.call_count == int(after_tool_step)
     assert instance.message_delivery.send_message_chain.await_count == int(after_tool_step)
-    plugin_ctx.get_default_fast_llm_client.assert_not_called()
-    plugin_ctx.get_default_llm_client.assert_not_called()
     exception_handler.assert_awaited_once()
     exception = exception_handler.await_args.args[1]
     assert exception.source == "provider" and exception.e is error
@@ -1503,30 +1501,6 @@ async def test_error_status_response_is_context_only(processor, monkeypatch, wit
     assert result.raw_output == text and result.message_results == []
     final_hook.assert_awaited_once()
     assert final_hook.await_args.args[1].step_results == [result]
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("status", ["success", "error"])
-async def test_builtin_xml_repair_respects_response_status(status):
-    import importlib
-
-    main = importlib.import_module("core.plugin.builtin_plugins.kira-ai.main")
-    original = "<msg><text>text & data</text></msg>"
-    fixed = "<msg><text>text &amp; data</text></msg>"
-    client = SimpleNamespace(chat=AsyncMock(return_value=LLMResponse(fixed)))
-    ctx = SimpleNamespace(get_default_fast_llm_client=Mock(return_value=client))
-    plugin = main.DefaultPlugin(ctx, {})
-    response = LLMResponse(original, status=status)
-
-    await plugin.on_llm_resp(None, response)
-
-    if status == "error":
-        ctx.get_default_fast_llm_client.assert_not_called()
-        client.chat.assert_not_awaited()
-        assert response.text_response == original
-    else:
-        client.chat.assert_awaited_once()
-        assert response.text_response == fixed
 
 
 @pytest.mark.anyio

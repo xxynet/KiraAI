@@ -1,5 +1,4 @@
 import asyncio
-import xml.etree.ElementTree as ET
 from datetime import datetime
 
 from core.adapter import IMCapability
@@ -8,9 +7,9 @@ from core.chat.message_utils import (
     KiraIMMessage,
     KiraMessageBatchEvent,
 )
-from core.plugin import BasePlugin, Priority, logger, on
+from core.plugin import BasePlugin, Priority, on
 from core.prompt_manager import Prompt
-from core.provider import LLMRequest, LLMResponse
+from core.provider import LLMRequest
 from core.tag import TagSet
 
 from .tags import (
@@ -28,14 +27,6 @@ from .tags import (
     build_image_path_tag,
 )
 from .tools import GenerateImageTool, GenerateSelfieTool
-
-XML_FIX_PROMPT = """\
-你是一个xml 格式检查器，请将下面解析失败的xml修改为正确的格式，但不要修改标签内的任何数据，需要符合如下xml tag结构（非标准xml，没有<root>标签）：
-<msg>
-    ...
-</msg>
-其中可以有多个<msg>，代表发送多条消息。每个msg标签中可以有多个子标签代表不同的消息元素，如<text>文本消息</text>。如果消息中存在未转义的特殊字符请转义。直接输出修改后的内容，不要解释，不要输出任何多余内容。
-当前报错：{exc}"""
 
 
 class DefaultPlugin(BasePlugin):
@@ -174,33 +165,3 @@ class DefaultPlugin(BasePlugin):
                     persist=False,
                 ),
             )
-
-    @on.llm_response()
-    async def on_llm_resp(self, _, resp: LLMResponse) -> None:
-        xml_data = resp.text_response
-        if resp.status == "error" or not xml_data:
-            return
-
-        try:
-            # Parse only to detect malformed output; the repaired text is re-checked downstream.
-            ET.fromstring(f"<root>{xml_data}</root>")
-        except ET.ParseError as e:
-            logger.error(f"Error parsing message: {e!s}")
-            logger.debug(f"previously wrong format: {xml_data}")
-
-            try:
-                llm_req = LLMRequest(
-                    system_prompt=[Prompt(XML_FIX_PROMPT.format(exc=str(e)))],
-                    user_prompt=[Prompt(xml_data)],
-                )
-                llm_req.assemble_prompt()
-                try:
-                    client = self.ctx.get_default_fast_llm_client()
-                except Exception:
-                    client = self.ctx.get_default_llm_client()
-                llm_resp = await client.chat(llm_req)
-                fixed_xml = llm_resp.text_response
-                logger.debug(f"fixed xml data: {fixed_xml}")
-                resp.text_response = fixed_xml
-            except Exception as e:
-                logger.error(f"Failed to fix xml parse error: {e}")
