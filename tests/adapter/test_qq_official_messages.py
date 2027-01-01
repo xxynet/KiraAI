@@ -38,6 +38,25 @@ def attach_api(adapter, send):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("force_mention", [False, True])
+@pytest.mark.parametrize("nudge", [None, {"to": {}}, {"to": {"is_you": False}}])
+async def test_group_poke_requires_bot_recipient(force_mention, nudge):
+    adapter = make_adapter()
+    body = message(content="", message_type=104, nudge=nudge)
+    await adapter.im._handle_group_message(body, force_mention=force_mention)
+    assert adapter.ctx.event_queue.empty()
+    assert not adapter.im._group_reply_ids
+    assert not adapter.im._received_messages
+
+
+@pytest.mark.asyncio
+async def test_direct_poke_without_recipient_still_mentions_bot():
+    adapter = make_adapter()
+    await adapter.im._handle_direct_message(message(False, content="", message_type=104))
+    assert adapter.ctx.event_queue.get_nowait().message.is_mentioned
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("event_name, message_type", [
     ("group_message_create", 104),
     ("group_at_message_create", "104"),
@@ -48,10 +67,14 @@ async def test_sdk_poke_mentions_bot(sdk_gateway, event_name, message_type):
     try:
         await start_adapter(adapter)
         await asyncio.wait_for(sdk_gateway.opened.get(), 2)
-        body = message(event_name != "c2c_message_create", content="", message_type=message_type)
+        body = message(
+            event_name != "c2c_message_create", content="", message_type=message_type,
+            nudge={"to": {"is_you": True}},
+        )
         adapter.client._connection.parser[event_name]({"d": body})
         await asyncio.sleep(0)
         incoming = adapter.ctx.event_queue.get_nowait().message
+        assert incoming.is_notice
         assert incoming.is_mentioned
         assert incoming.chain[0].text == "[Poke 用户user-openid(Alice)戳了戳你]"
     finally:

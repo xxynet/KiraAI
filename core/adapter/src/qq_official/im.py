@@ -252,6 +252,11 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
             or not self.is_allowed(target_id, permission=permission)
         ):
             return
+        is_poke = str(field(message, "message_type", "")) == "104"
+        if is_poke:
+            recipient = field(field(message, "nudge"), "to")
+            if field(recipient, "is_you", not is_group) is not True:
+                return
         received = self._accept_message(message, is_group, target_id, force_mention)
         if received is None:
             return
@@ -272,7 +277,6 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
             )
             self._remember_reference(message, is_group, target_id, message_id)
         nickname = self._parser.nickname(is_group, target_id, author, user_id)
-        is_poke = str(field(message, "message_type", "")) == "104"
         chain = (
             MessageChain([Text(f"[Poke 用户{user_id}({nickname})戳了戳你]")])
             if is_poke
@@ -289,6 +293,7 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
                 if is_group
                 else None,
                 sender=User(user_id=user_id, nickname=nickname),
+                is_notice=is_poke,
                 is_mentioned=is_poke
                 or received.force_mention
                 or is_self_quote
