@@ -267,6 +267,13 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
             return
         robot = getattr(self.adapter.client, "robot", None)
         robot_id = str(getattr(robot, "id", "") or "")
+        # Registering the incoming ID can evict the quoted bot message.
+        is_mentioned = False
+        if not is_poke:
+            self_ids = self._parser.self_ids(message, is_group, target_id, robot_id)
+            is_mentioned = self._is_self_quote(
+                message, is_group, target_id
+            ) or self._parser.is_mentioned(message, self_ids)
         message_id = str(field(message, "id", "") or "")
         display_id = ""
         timestamp = message_timestamp(message, int(time.time()))
@@ -280,16 +287,12 @@ class QQOfficialIMCapability(IMCapability["QQOfficialAdapter"]):
             )
             self._remember_reference(message, is_group, target_id, message_id)
         nickname = self._parser.nickname(is_group, target_id, author, user_id)
-        is_mentioned = False
         if is_poke:
             chain = MessageChain()
             if not is_member_poke:
-                chain.text(f"[Poke 用户{user_id}({nickname})戳了戳你]")
+                text = self._parser.poke_text(message, nickname)
+                chain.text(f"[Poke 用户{user_id}({nickname}){text}]")
         else:
-            self_ids = self._parser.self_ids(message, is_group, target_id, robot_id)
-            is_mentioned = self._is_self_quote(
-                message, is_group, target_id
-            ) or self._parser.is_mentioned(message, self_ids)
             chain = self._message_chain(message, is_group, target_id)
         event = KiraMessageEvent(
             adapter=self.adapter.info,
