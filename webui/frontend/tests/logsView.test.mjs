@@ -13,16 +13,17 @@ const { outputText } = ts.transpileModule(script.content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 })
 
-function viewer() {
+function viewer(document) {
   const saved = new Map()
   const module = { exports: {} }
   let cleared = 0
   const scope = Vue.effectScope()
   runInNewContext(outputText, {
-    module, exports: module.exports,
+    module, exports: module.exports, document,
     localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) },
     require(id) {
       if (id === 'vue') return { ...Vue, onMounted() {}, onUnmounted() {} }
+      if (id === '@/components/common/modalFocus') return { registerModal: () => () => {} }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
       if (id === '@/composables/useSSE') return {
         useSSE: () => ({ messages: Vue.ref([]), connect() {}, disconnect() {}, clear() { cleared++ } }),
@@ -121,6 +122,45 @@ test('toolbar moves download then refresh into the menu as space shrinks', () =>
       assert.deepEqual(menu.slice(0, -2), actions.slice(count))
       assert.deepEqual(Array.from(menu.slice(-2), item => item.label), ['logs.install_deps', 'logs.clear'])
     }
+  } finally {
+    scope.stop()
+  }
+})
+
+test('fullscreen follows browser exits and releases a pending request after closing', async () => {
+  const document = new EventTarget()
+  document.fullscreenEnabled = true
+  let enter
+  document.documentElement = {
+    requestFullscreen: () => new Promise(resolve => {
+      enter = () => {
+        document.fullscreenElement = document.documentElement
+        resolve()
+      }
+    }),
+  }
+  document.exitFullscreen = async () => {
+    document.fullscreenElement = null
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+  const { state, scope } = viewer(document)
+  try {
+    state.logPanel.value = { style: { removeProperty() {} } }
+    state.toggleFullscreen()
+    await Vue.nextTick()
+    enter()
+    assert.equal(state.fullscreenLabel.value, 'logs.exit_fullscreen')
+    await document.exitFullscreen()
+    await Vue.nextTick()
+    assert.equal(state.fullscreen.value, false)
+
+    state.toggleFullscreen()
+    await Vue.nextTick()
+    state.toggleFullscreen()
+    await Vue.nextTick()
+    enter()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(document.fullscreenElement, null)
   } finally {
     scope.stop()
   }

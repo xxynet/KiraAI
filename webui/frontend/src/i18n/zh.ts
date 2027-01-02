@@ -1472,6 +1472,8 @@ export default {
     download: '下载日志',
     no_logs: '无可用日志',
     filter_level: '筛选级别',
+    fullscreen: '全屏',
+    exit_fullscreen: '退出全屏',
     auto_scroll: '自动滚动',
     pause: '暂停',
     resume: '继续',

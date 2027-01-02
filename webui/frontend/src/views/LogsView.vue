@@ -1,5 +1,14 @@
 <template>
-  <div class="glass-card rounded-lg shadow p-4 sm:p-6 dark:shadow-gray-900/50">
+  <div
+    ref="logPanel"
+    class="p-4 sm:p-6"
+    :class="fullscreen
+      ? 'fixed inset-0 flex flex-col overflow-auto bg-[var(--color-surface)]'
+      : 'glass-card rounded-lg shadow dark:shadow-gray-900/50'"
+    :role="fullscreen ? 'dialog' : undefined"
+    :aria-modal="fullscreen || undefined"
+    :aria-label="fullscreen ? $t('logs.title') : undefined"
+  >
     <div class="mb-4 flex flex-wrap items-center gap-3">
       <h3 class="shrink-0 text-lg font-semibold text-theme-strong">{{ $t('logs.title') }}</h3>
       <div ref="toolbar" class="flex flex-1 items-center justify-end gap-1 text-sm">
@@ -50,10 +59,28 @@
         </UiButton>
         <UiSearchInput v-model="searchQuery" class="flex-1" :placeholder="$t('logs.search_placeholder')" />
       </div>
-      <label class="flex cursor-pointer items-center gap-2 text-theme-supporting sm:border-l sm:border-divider sm:pl-3">
-        {{ $t('logs.auto_scroll') }}
-        <ToggleSwitch :model-value="autoScroll" :aria-label="$t('logs.auto_scroll')" @update:model-value="toggleAutoScroll" />
-      </label>
+      <div class="ml-auto flex items-center gap-2">
+        <UiButton
+          variant="secondary"
+          class="auto-scroll-button flex shrink-0 items-center gap-2 whitespace-nowrap focus-visible:ring-2"
+          :aria-pressed="autoScroll"
+          @click="toggleAutoScroll"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+          </svg>
+          <span>{{ $t('logs.auto_scroll') }}</span>
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          class="grid h-[2.375rem] w-[2.375rem] place-items-center !p-0 focus-visible:ring-2"
+          :title="fullscreenLabel"
+          :aria-label="fullscreenLabel"
+          @click="toggleFullscreen"
+        >
+          <component :is="fullscreen ? IconCollapse : IconExpand" class="h-5 w-5" aria-hidden="true" />
+        </UiButton>
+      </div>
     </div>
 
     <Modal v-model="showFilterPanel" content-class="max-w-md" :title="$t('logs.filter')">
@@ -131,12 +158,12 @@
     </Modal>
 
     <!-- Log container -->
-    <div class="relative">
+    <div class="relative" :class="{ 'min-h-24 flex-1': fullscreen }">
       <div
         ref="logContainerRef"
         id="log-container"
-        class="rounded-lg p-4 overflow-y-auto min-h-64"
-        style="height: calc(100vh - 18rem);"
+        class="rounded-lg p-4 overflow-y-auto"
+        :class="fullscreen ? 'absolute inset-0' : 'min-h-64 h-[calc(100vh-18rem)]'"
         @scroll.passive="onScroll"
       >
         <div v-if="visibleLogs.length === 0" class="flex h-full flex-col items-center justify-center gap-2">
@@ -186,12 +213,12 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSSE } from '@/composables/useSSE'
 import { getLogHistory, installPackages } from '@/api/logs'
+import { registerModal } from '@/components/common/modalFocus'
 import ActionMenu from '@/components/common/ActionMenu.vue'
-import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import { notify } from '@/composables/useNotification'
-import { IconCheck, IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconSearch, IconTerminal } from '@/components/icons'
+import { IconExpand, IconCollapse, IconCheck, IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconSearch, IconTerminal } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -229,6 +256,47 @@ const atBottom = ref(true)
 
 const { messages, connect, disconnect, clear: clearSSE } = useSSE()
 
+const logPanel = ref<HTMLElement | null>(null)
+const fullscreen = ref(false)
+const fullscreenLabel = computed(() => t(fullscreen.value ? 'logs.exit_fullscreen' : 'logs.fullscreen'))
+
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value
+}
+
+watch(fullscreen, (open, _, onCleanup) => {
+  if (autoScroll.value && !isHeld.value) scrollToBottom()
+  const panel = logPanel.value
+  if (!open || !panel) return
+
+  const close = () => { fullscreen.value = false }
+  const unregister = registerModal(panel, panel, close)
+  // Keep dialogs teleported to body visible above the expanded log panel.
+  const root = document.documentElement
+  onCleanup(() => {
+    unregister()
+    panel.style.removeProperty('z-index')
+  })
+  if (!document.fullscreenEnabled || document.fullscreenElement) return
+
+  const syncFullscreen = () => {
+    if (document.fullscreenElement !== root) close()
+  }
+  document.addEventListener('fullscreenchange', syncFullscreen)
+  const entered = root.requestFullscreen().then(() => true, error => {
+    console.warn('Using in-page fullscreen for logs', error)
+    return false
+  })
+  onCleanup(() => {
+    document.removeEventListener('fullscreenchange', syncFullscreen)
+    // A quick close can happen while the browser is still entering fullscreen.
+    entered.then(success => {
+      if (success && document.fullscreenElement === root) {
+        document.exitFullscreen().catch(error => console.error('Failed to exit fullscreen', error))
+      }
+    })
+  })
+}, { flush: 'post' })
 
 const toolbar = ref<HTMLElement | null>(null)
 const pauseControl = ref<HTMLElement | null>(null)
@@ -619,6 +687,15 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.auto-scroll-button[aria-pressed="true"] {
+  border-color: var(--accent-500);
+  color: var(--color-action);
+  background-color: var(--color-action-soft);
+}
+
+.auto-scroll-button[aria-pressed="true"]:hover {
+  background-color: var(--color-action-highlight);
+}
 .log-level-option {
   border-color: var(--color-border-control);
 }
