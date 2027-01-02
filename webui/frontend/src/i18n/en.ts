@@ -1472,6 +1472,8 @@ export default {
     download: 'Download',
     no_logs: 'No logs available',
     filter_level: 'Filter Level',
+    fullscreen: 'Full screen',
+    exit_fullscreen: 'Exit full screen',
     auto_scroll: 'Auto Scroll',
     pause: 'Pause',
     resume: 'Resume',

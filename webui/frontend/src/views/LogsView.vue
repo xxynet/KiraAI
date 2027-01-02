@@ -1,100 +1,109 @@
 <template>
-  <div class="glass-card rounded-lg shadow p-6 dark:shadow-gray-900/50">
-    <!-- Header -->
-    <div class="flex justify-between items-center mb-6">
-      <h3 class="text-lg font-semibold text-theme-strong">{{ $t('logs.title') }}</h3>
-      <div class="flex flex-wrap gap-2 justify-end">
-        <!-- Freeze the stream so the list stops moving while reading -->
-        <button
-          class="px-4 py-2 rounded-lg transition-colors flex items-center whitespace-nowrap text-white"
-          :class="isPaused ? 'bg-amber-600 hover:bg-amber-700' : 'bg-gray-600 hover:bg-gray-700'"
-          :title="isPaused ? $t('logs.resume_hint') : $t('logs.pause_hint')"
-          :aria-pressed="isPaused"
-          @click="togglePause"
+  <div
+    ref="logPanel"
+    class="p-4 sm:p-6"
+    :class="fullscreen
+      ? 'fixed inset-0 flex flex-col overflow-auto bg-[var(--color-surface)]'
+      : 'glass-card rounded-lg shadow dark:shadow-gray-900/50'"
+    :role="fullscreen ? 'dialog' : undefined"
+    :aria-modal="fullscreen || undefined"
+    :aria-label="fullscreen ? $t('logs.title') : undefined"
+  >
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+      <h3 class="shrink-0 text-lg font-semibold text-theme-strong">{{ $t('logs.title') }}</h3>
+      <div ref="toolbar" class="flex flex-1 items-center justify-end gap-1 text-sm">
+        <div ref="pauseControl">
+          <UiButton
+            :variant="isPaused ? 'primary' : 'secondary'"
+            class="flex h-9 items-center gap-1.5 whitespace-nowrap focus-visible:ring-2"
+            :title="isPaused ? $t('logs.resume_hint') : $t('logs.pause_hint')"
+            :aria-pressed="isPaused"
+            @click="togglePause"
+          >
+            <svg v-if="isPaused" class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6.3 3.8a1 1 0 0 1 1.02.05l8 5a1 1 0 0 1 0 1.7l-8 5A1 1 0 0 1 5.8 14.7V5.3a1 1 0 0 1 .5-.87Z" />
+            </svg>
+            <svg v-else class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6 4a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Zm8 0a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Z" />
+            </svg>
+            <span>{{ isPaused ? $t('logs.resume') : $t('logs.pause') }}</span>
+          </UiButton>
+        </div>
+        <UiButton
+          v-for="item in quickActions.slice(0, visibleActionCount)"
+          :key="item.label"
+          variant="secondary"
+          class="log-icon-button shrink-0"
+          :title="item.label"
+          :aria-label="item.label"
+          @click="item.action"
         >
-          <svg v-if="isPaused" class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M6.3 3.8a1 1 0 0 1 1.02.05l8 5a1 1 0 0 1 0 1.7l-8 5A1 1 0 0 1 5.8 14.7V5.3a1 1 0 0 1 .5-.87Z" />
-          </svg>
-          <svg v-else class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M6 4a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Zm8 0a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Z" />
-          </svg>
-          <span>{{ isPaused ? $t('logs.resume') : $t('logs.pause') }}</span>
-        </button>
-
-        <!-- Auto-scroll opt-out: keeps the viewport still even while pinned to the bottom -->
-        <button
-          class="px-4 py-2 rounded-lg border transition-colors flex items-center whitespace-nowrap"
-          :class="autoScroll
-            ? 'border-[var(--accent-500)] text-action bg-action-soft dark:border-[var(--accent-500)]'
-            : 'border-control text-theme-supporting hover:bg-gray-50 dark:hover:bg-gray-700'"
-          :aria-pressed="autoScroll"
-          @click="toggleAutoScroll"
-        >
-          <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-          </svg>
-          <span>{{ $t('logs.auto_scroll') }}</span>
-        </button>
-
-        <button
-          class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors flex items-center"
-          @click="clearConfirmRef?.open()"
-        >
-          <IconTrash class="w-5 h-5 mr-2" />
-          <span>{{ $t('logs.clear') }}</span>
-        </button>
-        <button
-          class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
-          @click="refreshLogs"
-        >
-          <IconRefresh class="w-5 h-5 mr-2" />
-          <span>{{ $t('logs.refresh') }}</span>
-        </button>
+          <component :is="item.icon" class="h-5 w-5" aria-hidden="true" />
+        </UiButton>
+        <div ref="menuControl" class="relative z-20">
+          <ActionMenu
+            compact
+            :label="$t('header.more_actions')"
+            trigger-class="h-9 w-9 items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-700"
+            :items="menuActions"
+          />
+        </div>
       </div>
     </div>
 
-    <!-- Filter row -->
-    <div class="mb-4 flex flex-wrap gap-3 items-center">
-      <div class="flex flex-1 min-w-0 gap-3 items-center basis-full lg:basis-0">
-        <UiButton variant="secondary" class="shrink-0 flex items-center" @click="showFilterPanel = true">
-          <IconFilter class="w-5 h-5 mr-2" />
-          <span>{{ $t('logs.filter') }}</span>
-        </UiButton>
-        <UiSearchInput v-model="searchQuery" class="flex-1" :show-icon="false" :placeholder="$t('logs.search_placeholder')" />
-      </div>
-
-
-      <button
-        class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center whitespace-nowrap"
-        @click="downloadLogs"
+    <div class="mb-4 flex items-center gap-2 text-sm">
+      <UiButton variant="secondary" class="flex shrink-0 items-center gap-2 focus-visible:ring-2" @click="showFilterPanel = true">
+        <IconFilter class="h-4 w-4" aria-hidden="true" />
+        <span>{{ $t('logs.filter') }}</span>
+      </UiButton>
+      <UiSearchInput v-model="searchQuery" class="flex-1" :placeholder="$t('logs.search_placeholder')" />
+      <UiButton
+        variant="secondary"
+        class="grid shrink-0 h-[2.375rem] w-[2.375rem] place-items-center !p-0 focus-visible:ring-2"
+        :title="fullscreenLabel"
+        :aria-label="fullscreenLabel"
+        @click="toggleFullscreen"
       >
-        <IconDownload class="w-5 h-5 mr-2" />
-        <span>{{ $t('logs.download') }}</span>
-      </button>
-      <button
-        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center whitespace-nowrap"
-        @click="showInstallPanel = !showInstallPanel"
-      >
-        <IconPackage class="w-5 h-5 mr-2" />
-        <span>{{ $t('logs.install_deps') }}</span>
-      </button>
+        <component :is="fullscreen ? IconCollapse : IconExpand" class="h-5 w-5" aria-hidden="true" />
+      </UiButton>
     </div>
 
     <Modal v-model="showFilterPanel" content-class="max-w-md" :title="$t('logs.filter')">
       <fieldset class="px-6 py-5">
         <legend class="sr-only">{{ $t('logs.filter_level') }}</legend>
-        <p class="text-sm text-theme-supporting mb-3">{{ $t('logs.filter_level') }}</p>
-        <div class="grid grid-cols-2 gap-3 text-sm">
-          <label v-for="option in levelOptions" :key="option.value" class="flex cursor-pointer items-start gap-2 text-theme-body">
-            <input v-model="filterLevels" type="checkbox" :value="option.value" class="ui-checkbox mt-0.5" @change="applyFilter">
-            {{ option.label }}
+        <p aria-hidden="true" class="mb-2 text-sm text-theme-supporting">{{ $t('logs.filter_level') }}</p>
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
+          <label
+            v-for="option in levelOptions"
+            :key="option.value"
+            class="log-level-option flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 transition-colors"
+            :class="logLevelColor(option.value)"
+          >
+            <input v-model="filterLevels" type="checkbox" :value="option.value" class="peer sr-only" @change="applyFilter">
+            <span aria-hidden="true" class="h-2 w-2 shrink-0 rounded-full bg-current opacity-40 peer-checked:opacity-100" />
+            <span class="font-mono text-sm font-semibold tracking-wide text-theme-body">
+              {{ option.label }}
+            </span>
+            <IconCheck class="ml-auto h-4 w-4 shrink-0 opacity-0 peer-checked:opacity-100" aria-hidden="true" />
           </label>
         </div>
       </fieldset>
-      <div class="px-6 pb-5">
-        <label id="log-limit-label" class="block text-sm text-theme-supporting mb-2">{{ $t('logs.display_limit') }}</label>
-        <CustomSelect v-model="displayLimit" :options="limitOptions" aria-labelledby="log-limit-label" />
-      </div>
+      <fieldset class="min-w-0 px-6 pb-5">
+        <legend class="mb-2 text-sm text-theme-supporting">{{ $t('logs.display_limit') }}</legend>
+        <div class="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+          <label v-for="count in limitOptions" :key="count" class="relative cursor-pointer">
+            <input v-model="displayLimit" type="radio" name="log-display-limit" :value="count" class="peer sr-only">
+            <span
+              class="block rounded-lg py-2 text-center text-sm tabular-nums transition-colors peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent-500)]"
+              :class="displayLimit === count
+                ? 'bg-white font-medium text-theme-strong shadow-sm ring-1 ring-inset ring-gray-300 dark:bg-gray-700 dark:ring-gray-500'
+                : 'text-theme-supporting hover:bg-gray-200 dark:hover:bg-gray-700/60'"
+            >
+              {{ $t('logs.line_count', { count }) }}
+            </span>
+          </label>
+        </div>
+      </fieldset>
       <template #footer>
         <UiButton @click="showFilterPanel = false">{{ $t('common.close') }}</UiButton>
       </template>
@@ -134,15 +143,16 @@
     </Modal>
 
     <!-- Log container -->
-    <div class="relative">
+    <div class="relative" :class="{ 'min-h-24 flex-1': fullscreen }">
       <div
         ref="logContainerRef"
         id="log-container"
-        class="rounded-lg p-4 overflow-y-auto min-h-64"
-        style="height: calc(100vh - 18rem);"
+        class="rounded-lg p-4 overflow-y-auto"
+        :class="fullscreen ? 'absolute inset-0' : 'min-h-64 h-[calc(100vh-18rem)]'"
         @scroll.passive="onScroll"
       >
-        <div v-if="visibleLogs.length === 0" class="flex justify-center items-center h-full">
+        <div v-if="visibleLogs.length === 0" class="flex h-full flex-col items-center justify-center gap-2">
+          <component :is="searchQuery.trim() ? IconSearch : IconTerminal" class="h-10 w-10 text-theme-faint" aria-hidden="true" />
           <p class="text-theme-subtle">{{ searchQuery.trim() ? $t('logs.no_matches') : $t('logs.no_logs') }}</p>
         </div>
         <div
@@ -185,14 +195,16 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { Bottom } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useSSE } from '@/composables/useSSE'
 import { getLogHistory, installPackages } from '@/api/logs'
-import CustomSelect from '@/components/common/CustomSelect.vue'
+import { registerModal } from '@/components/common/modalFocus'
+import ActionMenu from '@/components/common/ActionMenu.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import { notify } from '@/composables/useNotification'
-import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter } from '@/components/icons'
+import { IconExpand, IconCollapse, IconCheck, IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconSearch, IconTerminal } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -218,7 +230,7 @@ const pendingLogs = ref<LogRow[]>([])
 const droppedWhileHeld = ref(0)
 const MAX_BUFFER_SIZE = 500
 const displayLimit = ref(100)
-const limitOptions = computed(() => [100, 200, 500].map(value => ({ value, label: t('logs.line_count', { count: value }) })))
+const limitOptions = [100, 200, 500]
 const searchQuery = ref('')
 const searchTerm = computed(() => searchQuery.value.trim().toLowerCase())
 const showFilterPanel = ref(false)
@@ -229,6 +241,87 @@ const autoScroll = ref(true)
 const atBottom = ref(true)
 
 const { messages, connect, disconnect, clear: clearSSE } = useSSE()
+
+const logPanel = ref<HTMLElement | null>(null)
+const fullscreen = ref(false)
+const fullscreenLabel = computed(() => t(fullscreen.value ? 'logs.exit_fullscreen' : 'logs.fullscreen'))
+
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value
+}
+
+watch(fullscreen, (open, _, onCleanup) => {
+  if (autoScroll.value && !isHeld.value) scrollToBottom()
+  const panel = logPanel.value
+  if (!open || !panel) return
+
+  const close = () => { fullscreen.value = false }
+  const unregister = registerModal(panel, panel, close)
+  // Keep dialogs teleported to body visible above the expanded log panel.
+  const root = document.documentElement
+  onCleanup(() => {
+    unregister()
+    panel.style.removeProperty('z-index')
+  })
+  if (!document.fullscreenEnabled || document.fullscreenElement) return
+
+  const syncFullscreen = () => {
+    if (document.fullscreenElement !== root) close()
+  }
+  document.addEventListener('fullscreenchange', syncFullscreen)
+  const entered = root.requestFullscreen().then(() => true, error => {
+    console.warn('Using in-page fullscreen for logs', error)
+    return false
+  })
+  onCleanup(() => {
+    document.removeEventListener('fullscreenchange', syncFullscreen)
+    // A quick close can happen while the browser is still entering fullscreen.
+    entered.then(success => {
+      if (success && document.fullscreenElement === root) {
+        document.exitFullscreen().catch(error => console.error('Failed to exit fullscreen', error))
+      }
+    })
+  })
+}, { flush: 'post' })
+
+const toolbar = ref<HTMLElement | null>(null)
+const pauseControl = ref<HTMLElement | null>(null)
+const menuControl = ref<HTMLElement | null>(null)
+const visibleActionCount = ref(0)
+const quickActions = computed(() => [
+  { label: t('logs.refresh'), icon: IconRefresh, action: refreshLogs },
+  { label: t('logs.download'), icon: IconDownload, action: downloadLogs },
+])
+const menuActions = computed(() => [
+  { label: t('logs.auto_scroll'), icon: Bottom, pressed: autoScroll.value, action: toggleAutoScroll },
+  ...quickActions.value.slice(visibleActionCount.value),
+  { label: t('logs.install_deps'), icon: IconPackage, action: () => { showInstallPanel.value = true } },
+  { label: t('logs.clear'), icon: IconTrash, danger: true, dividerBefore: true, action: () => clearConfirmRef.value?.open() },
+])
+
+function updateQuickActions(remaining: number, slotWidth: number) {
+  visibleActionCount.value = slotWidth > 0
+    ? Math.max(0, Math.min(quickActions.value.length, Math.floor(remaining / slotWidth)))
+    : 0
+}
+
+let toolbarObserver: ResizeObserver | undefined
+onMounted(() => {
+  const bar = toolbar.value!
+  const pause = pauseControl.value!
+  const menu = menuControl.value!
+  // Measure only permanent controls so moving actions cannot change their own budget.
+  function measureToolbar() {
+    const gap = parseFloat(getComputedStyle(bar).columnGap)
+    const iconWidth = menu.getBoundingClientRect().width
+    const minimum = pause.getBoundingClientRect().width + iconWidth + gap
+    bar.style.minWidth = minimum + 'px'
+    updateQuickActions(bar.getBoundingClientRect().width - minimum, iconWidth + gap)
+  }
+  toolbarObserver = new ResizeObserver(measureToolbar)
+  for (const element of [bar, pause, menu]) toolbarObserver.observe(element)
+})
+onUnmounted(() => toolbarObserver?.disconnect())
 
 const showInstallPanel = ref(false)
 const installPackagesInput = ref('')
@@ -553,7 +646,7 @@ onMounted(async () => {
   } catch { /* ignore */ }
 
   const savedLimit = Number(localStorage.getItem('log_display_limit'))
-  if ([100, 200, 500].includes(savedLimit)) displayLimit.value = savedLimit
+  if (limitOptions.includes(savedLimit)) displayLimit.value = savedLimit
 
   // Load history
   try {
@@ -579,3 +672,34 @@ onUnmounted(() => {
   disconnect()
 })
 </script>
+
+<style scoped>
+.log-level-option {
+  border-color: var(--color-border-control);
+}
+
+.log-level-option:has(:checked) {
+  border-color: color-mix(in srgb, currentColor 40%, var(--color-border-control));
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.log-level-option:hover {
+  border-color: currentColor;
+  background-color: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.log-level-option:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.log-icon-button {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+</style>

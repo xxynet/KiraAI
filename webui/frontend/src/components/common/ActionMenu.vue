@@ -28,6 +28,7 @@
           <component
             :is="item.href ? 'a' : 'button'"
             :type="item.href ? undefined : 'button'"
+            :aria-pressed="item.pressed"
             :href="item.href"
             :download="item.download"
             :target="item.external ? '_blank' : undefined"
@@ -43,6 +44,7 @@
           >
             <component :is="item.icon" :class="[compact ? 'h-4 w-4' : 'h-5 w-5', item.iconClass]" aria-hidden="true" />
             <span>{{ item.label }}</span>
+            <IconCheck v-if="item.pressed" class="ml-auto h-4 w-4 shrink-0 text-action" aria-hidden="true" />
           </component>
         </template>
       </div>
@@ -52,12 +54,14 @@
 
 <script setup lang="ts">
 import { ref, useId, watch, type Component } from 'vue'
+import { IconCheck } from '@/components/icons'
 import { MoreFilled } from '@element-plus/icons-vue'
 
 interface ActionItem {
   label: string
   icon: Component
   iconClass?: string
+  pressed?: boolean
   danger?: boolean
   dividerBefore?: boolean
   href?: string
@@ -85,7 +89,7 @@ function close() {
 }
 
 function select(item: ActionItem) {
-  close()
+  if (item.pressed === undefined) close()
   item.action?.()
 }
 

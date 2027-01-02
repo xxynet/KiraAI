@@ -13,16 +13,17 @@ const { outputText } = ts.transpileModule(script.content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 })
 
-function viewer() {
+function viewer(document) {
   const saved = new Map()
   const module = { exports: {} }
   let cleared = 0
   const scope = Vue.effectScope()
   runInNewContext(outputText, {
-    module, exports: module.exports,
+    module, exports: module.exports, document,
     localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) },
     require(id) {
       if (id === 'vue') return { ...Vue, onMounted() {}, onUnmounted() {} }
+      if (id === '@/components/common/modalFocus') return { registerModal: () => () => {} }
       if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
       if (id === '@/composables/useSSE') return {
         useSSE: () => ({ messages: Vue.ref([]), connect() {}, disconnect() {}, clear() { cleared++ } }),
@@ -107,4 +108,77 @@ test('held logs stay buffered during searching and changing the display limit; c
     assert.equal(state.droppedWhileHeld.value, 0)
     assert.equal(cleared(), 1)
   } finally { scope.stop() }
+})
+
+test('toolbar moves download then refresh into the menu as space shrinks', () => {
+  const { state, scope } = viewer()
+  try {
+    const actions = state.quickActions.value
+    assert.deepEqual(Array.from(actions, item => item.label), ['logs.refresh', 'logs.download'])
+    for (const [width, count] of [[120, 2], [80, 2], [79, 1], [40, 1], [39, 0], [0, 0], [80, 2]]) {
+      state.updateQuickActions(width, 40)
+      assert.equal(state.visibleActionCount.value, count)
+      const menu = state.menuActions.value
+      assert.equal(menu[0].label, 'logs.auto_scroll')
+      assert.deepEqual(menu.slice(1, -2), actions.slice(count))
+      assert.deepEqual(Array.from(menu.slice(-2), item => item.label), ['logs.install_deps', 'logs.clear'])
+    }
+  } finally {
+    scope.stop()
+  }
+})
+
+test('auto-scroll menu reflects and saves the toggle state', () => {
+  const { state, saved, scope } = viewer()
+  try {
+    const item = () => state.menuActions.value[0]
+    assert.equal(item().pressed, true)
+    item().action()
+    assert.equal(item().pressed, false)
+    assert.equal(saved.get('log_auto_scroll'), 'false')
+    item().action()
+    assert.equal(item().pressed, true)
+    assert.equal(saved.get('log_auto_scroll'), 'true')
+  } finally {
+    scope.stop()
+  }
+})
+
+test('fullscreen follows browser exits and releases a pending request after closing', async () => {
+  const document = new EventTarget()
+  document.fullscreenEnabled = true
+  let enter
+  document.documentElement = {
+    requestFullscreen: () => new Promise(resolve => {
+      enter = () => {
+        document.fullscreenElement = document.documentElement
+        resolve()
+      }
+    }),
+  }
+  document.exitFullscreen = async () => {
+    document.fullscreenElement = null
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+  const { state, scope } = viewer(document)
+  try {
+    state.logPanel.value = { style: { removeProperty() {} } }
+    state.toggleFullscreen()
+    await Vue.nextTick()
+    enter()
+    assert.equal(state.fullscreenLabel.value, 'logs.exit_fullscreen')
+    await document.exitFullscreen()
+    await Vue.nextTick()
+    assert.equal(state.fullscreen.value, false)
+
+    state.toggleFullscreen()
+    await Vue.nextTick()
+    state.toggleFullscreen()
+    await Vue.nextTick()
+    enter()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(document.fullscreenElement, null)
+  } finally {
+    scope.stop()
+  }
 })
