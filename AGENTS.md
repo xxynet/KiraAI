@@ -47,6 +47,8 @@ docker-compose up
 - WebUI changes involving new or modified localizable text must include corresponding i18n updates (sync both CN and EN translation files under `webui/frontend/src/i18n/`).
 - For WebUI changes, check `webui/frontend/src/components/ui/`, `webui/frontend/src/components/common/`, and comparable screens first. Reuse existing components for matching interactions, including form controls, search, selection, dialogs, actions, and feedback.
 - Use shared props, variants, slots, and theme tokens to keep sizing, colors, focus, keyboard behavior, and disabled states consistent. Do not recreate an existing component with raw HTML and one-off styles. If a capability is missing, extend the shared component when the behavior is reusable and keep feature-specific behavior local.
+- Empty, no-result, and error states must pair concise text with a semantic icon. Prefer existing icons.
+- Never use text-only loading indicators. Use spinners, skeletons, or progress bars as appropriate.
 - PR body **must** strictly follow `.github/PULL_REQUEST_TEMPLATE.md` — read it before every `gh pr create`, fill every required section, and never freestyle the body.
 - Before submitting a PR, verify locally that `ruff format --check .` and `ruff check .` pass without errors.
 - Always check `core/utils/` for existing reusable interfaces before writing new ones.
