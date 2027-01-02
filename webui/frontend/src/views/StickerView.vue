@@ -42,13 +42,12 @@
         class="glass-card min-w-0 rounded-xl overflow-hidden flex flex-col"
       >
         <div class="relative aspect-square bg-gray-100 dark:bg-gray-800">
-          <img
+          <StickerImage
             v-if="sticker.path"
+            :key="sticker.path"
             :src="stickerUrl(sticker)"
-            :class="{ 'opacity-50': !sticker.enabled }"
+            :enabled="sticker.enabled"
             :alt="sticker.desc || `Sticker ${sticker.id}`"
-            class="absolute inset-0 w-full h-full object-contain transition-opacity"
-            loading="lazy"
           />
           <CardTag
             v-if="!sticker.enabled"
@@ -176,6 +175,7 @@ import {
   uploadSticker,
 } from '@/api/sticker'
 import ActionMenu from '@/components/common/ActionMenu.vue'
+import StickerImage from '@/components/StickerImage.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import CardTag from '@/components/common/CardTag.vue'
 import Modal from '@/components/common/Modal.vue'
