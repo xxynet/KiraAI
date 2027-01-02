@@ -51,36 +51,21 @@
       </div>
     </div>
 
-    <div class="mb-4 flex flex-wrap items-center gap-3 text-sm">
-      <div class="flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-64">
-        <UiButton variant="secondary" class="flex shrink-0 items-center gap-2 focus-visible:ring-2" @click="showFilterPanel = true">
-          <IconFilter class="h-4 w-4" aria-hidden="true" />
-          <span>{{ $t('logs.filter') }}</span>
-        </UiButton>
-        <UiSearchInput v-model="searchQuery" class="flex-1" :placeholder="$t('logs.search_placeholder')" />
-      </div>
-      <div class="ml-auto flex items-center gap-2">
-        <UiButton
-          variant="secondary"
-          class="auto-scroll-button flex shrink-0 items-center gap-2 whitespace-nowrap focus-visible:ring-2"
-          :aria-pressed="autoScroll"
-          @click="toggleAutoScroll"
-        >
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-          </svg>
-          <span>{{ $t('logs.auto_scroll') }}</span>
-        </UiButton>
-        <UiButton
-          variant="secondary"
-          class="grid h-[2.375rem] w-[2.375rem] place-items-center !p-0 focus-visible:ring-2"
-          :title="fullscreenLabel"
-          :aria-label="fullscreenLabel"
-          @click="toggleFullscreen"
-        >
-          <component :is="fullscreen ? IconCollapse : IconExpand" class="h-5 w-5" aria-hidden="true" />
-        </UiButton>
-      </div>
+    <div class="mb-4 flex items-center gap-2 text-sm">
+      <UiButton variant="secondary" class="flex shrink-0 items-center gap-2 focus-visible:ring-2" @click="showFilterPanel = true">
+        <IconFilter class="h-4 w-4" aria-hidden="true" />
+        <span>{{ $t('logs.filter') }}</span>
+      </UiButton>
+      <UiSearchInput v-model="searchQuery" class="flex-1" :placeholder="$t('logs.search_placeholder')" />
+      <UiButton
+        variant="secondary"
+        class="grid shrink-0 h-[2.375rem] w-[2.375rem] place-items-center !p-0 focus-visible:ring-2"
+        :title="fullscreenLabel"
+        :aria-label="fullscreenLabel"
+        @click="toggleFullscreen"
+      >
+        <component :is="fullscreen ? IconCollapse : IconExpand" class="h-5 w-5" aria-hidden="true" />
+      </UiButton>
     </div>
 
     <Modal v-model="showFilterPanel" content-class="max-w-md" :title="$t('logs.filter')">
@@ -210,6 +195,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { Bottom } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useSSE } from '@/composables/useSSE'
 import { getLogHistory, installPackages } from '@/api/logs'
@@ -307,6 +293,7 @@ const quickActions = computed(() => [
   { label: t('logs.download'), icon: IconDownload, action: downloadLogs },
 ])
 const menuActions = computed(() => [
+  { label: t('logs.auto_scroll'), icon: Bottom, pressed: autoScroll.value, action: toggleAutoScroll },
   ...quickActions.value.slice(visibleActionCount.value),
   { label: t('logs.install_deps'), icon: IconPackage, action: () => { showInstallPanel.value = true } },
   { label: t('logs.clear'), icon: IconTrash, danger: true, dividerBefore: true, action: () => clearConfirmRef.value?.open() },
@@ -687,15 +674,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.auto-scroll-button[aria-pressed="true"] {
-  border-color: var(--accent-500);
-  color: var(--color-action);
-  background-color: var(--color-action-soft);
-}
-
-.auto-scroll-button[aria-pressed="true"]:hover {
-  background-color: var(--color-action-highlight);
-}
 .log-level-option {
   border-color: var(--color-border-control);
 }

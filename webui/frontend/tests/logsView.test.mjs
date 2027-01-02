@@ -119,9 +119,26 @@ test('toolbar moves download then refresh into the menu as space shrinks', () =>
       state.updateQuickActions(width, 40)
       assert.equal(state.visibleActionCount.value, count)
       const menu = state.menuActions.value
-      assert.deepEqual(menu.slice(0, -2), actions.slice(count))
+      assert.equal(menu[0].label, 'logs.auto_scroll')
+      assert.deepEqual(menu.slice(1, -2), actions.slice(count))
       assert.deepEqual(Array.from(menu.slice(-2), item => item.label), ['logs.install_deps', 'logs.clear'])
     }
+  } finally {
+    scope.stop()
+  }
+})
+
+test('auto-scroll menu reflects and saves the toggle state', () => {
+  const { state, saved, scope } = viewer()
+  try {
+    const item = () => state.menuActions.value[0]
+    assert.equal(item().pressed, true)
+    item().action()
+    assert.equal(item().pressed, false)
+    assert.equal(saved.get('log_auto_scroll'), 'false')
+    item().action()
+    assert.equal(item().pressed, true)
+    assert.equal(saved.get('log_auto_scroll'), 'true')
   } finally {
     scope.stop()
   }
