@@ -59,18 +59,39 @@
     <Modal v-model="showFilterPanel" content-class="max-w-md" :title="$t('logs.filter')">
       <fieldset class="px-6 py-5">
         <legend class="sr-only">{{ $t('logs.filter_level') }}</legend>
-        <p class="text-sm text-theme-supporting mb-3">{{ $t('logs.filter_level') }}</p>
-        <div class="grid grid-cols-2 gap-3 text-sm">
-          <label v-for="option in levelOptions" :key="option.value" class="flex cursor-pointer items-start gap-2 text-theme-body">
-            <input v-model="filterLevels" type="checkbox" :value="option.value" class="ui-checkbox mt-0.5" @change="applyFilter">
-            {{ option.label }}
+        <p aria-hidden="true" class="mb-2 text-sm text-theme-supporting">{{ $t('logs.filter_level') }}</p>
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
+          <label
+            v-for="option in levelOptions"
+            :key="option.value"
+            class="log-level-option flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 transition-colors"
+            :class="logLevelColor(option.value)"
+          >
+            <input v-model="filterLevels" type="checkbox" :value="option.value" class="peer sr-only" @change="applyFilter">
+            <span aria-hidden="true" class="h-2 w-2 shrink-0 rounded-full bg-current opacity-40 peer-checked:opacity-100" />
+            <span class="font-mono text-sm font-semibold tracking-wide text-theme-body">
+              {{ option.label }}
+            </span>
+            <IconCheck class="ml-auto h-4 w-4 shrink-0 opacity-0 peer-checked:opacity-100" aria-hidden="true" />
           </label>
         </div>
       </fieldset>
-      <div class="px-6 pb-5">
-        <label id="log-limit-label" class="block text-sm text-theme-supporting mb-2">{{ $t('logs.display_limit') }}</label>
-        <CustomSelect v-model="displayLimit" :options="limitOptions" aria-labelledby="log-limit-label" />
-      </div>
+      <fieldset class="min-w-0 px-6 pb-5">
+        <legend class="mb-2 text-sm text-theme-supporting">{{ $t('logs.display_limit') }}</legend>
+        <div class="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+          <label v-for="count in limitOptions" :key="count" class="relative cursor-pointer">
+            <input v-model="displayLimit" type="radio" name="log-display-limit" :value="count" class="peer sr-only">
+            <span
+              class="block rounded-lg py-2 text-center text-sm tabular-nums transition-colors peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--accent-500)]"
+              :class="displayLimit === count
+                ? 'bg-white font-medium text-theme-strong shadow-sm ring-1 ring-inset ring-gray-300 dark:bg-gray-700 dark:ring-gray-500'
+                : 'text-theme-supporting hover:bg-gray-200 dark:hover:bg-gray-700/60'"
+            >
+              {{ $t('logs.line_count', { count }) }}
+            </span>
+          </label>
+        </div>
+      </fieldset>
       <template #footer>
         <UiButton @click="showFilterPanel = false">{{ $t('common.close') }}</UiButton>
       </template>
@@ -167,11 +188,10 @@ import { useSSE } from '@/composables/useSSE'
 import { getLogHistory, installPackages } from '@/api/logs'
 import ActionMenu from '@/components/common/ActionMenu.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
-import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import { notify } from '@/composables/useNotification'
-import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconSearch, IconTerminal } from '@/components/icons'
+import { IconCheck, IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconSearch, IconTerminal } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -197,7 +217,7 @@ const pendingLogs = ref<LogRow[]>([])
 const droppedWhileHeld = ref(0)
 const MAX_BUFFER_SIZE = 500
 const displayLimit = ref(100)
-const limitOptions = computed(() => [100, 200, 500].map(value => ({ value, label: t('logs.line_count', { count: value }) })))
+const limitOptions = [100, 200, 500]
 const searchQuery = ref('')
 const searchTerm = computed(() => searchQuery.value.trim().toLowerCase())
 const showFilterPanel = ref(false)
@@ -571,7 +591,7 @@ onMounted(async () => {
   } catch { /* ignore */ }
 
   const savedLimit = Number(localStorage.getItem('log_display_limit'))
-  if ([100, 200, 500].includes(savedLimit)) displayLimit.value = savedLimit
+  if (limitOptions.includes(savedLimit)) displayLimit.value = savedLimit
 
   // Load history
   try {
@@ -599,6 +619,25 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.log-level-option {
+  border-color: var(--color-border-control);
+}
+
+.log-level-option:has(:checked) {
+  border-color: color-mix(in srgb, currentColor 40%, var(--color-border-control));
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.log-level-option:hover {
+  border-color: currentColor;
+  background-color: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.log-level-option:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .log-icon-button {
   display: grid;
   place-items: center;
