@@ -1033,6 +1033,10 @@ export default {
     refresh_success: '插件已刷新',
   },
   sticker: {
+    download: '下载',
+    disable: '禁用',
+    enable: '启用',
+    disabled: '已禁用',
     title: '表情包',
     add: '添加表情包',
     no_stickers: '未配置表情包',

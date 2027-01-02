@@ -58,24 +58,23 @@ class StickersRoutes(Routes):
         ]
 
     async def list_stickers(self):
-        data = self.lifecycle.sticker_manager.sticker_dict
-
         stickers: list[StickerItem] = []
-        if not isinstance(data, dict):
-            return stickers
         sticker_folder = get_data_path() / "sticker"
-        for sticker_id, info in data.items():
-            if not isinstance(info, dict):
-                continue
-            path = info.get("path")
-            desc = info.get("desc") or ""
+        for sticker_id, info in self.lifecycle.sticker_manager.iter_stickers():
+            path = info.path
+            desc = info.desc
             if not path:
                 continue
             file_path = sticker_folder / path
             if not file_path.exists():
                 continue
             stickers.append(
-                StickerItem(id=str(sticker_id), desc=str(desc), path=str(path))
+                StickerItem(
+                    id=str(sticker_id),
+                    desc=str(desc),
+                    path=str(path),
+                    enabled=info.enabled,
+                )
             )
         return stickers
 
@@ -117,11 +116,11 @@ class StickersRoutes(Routes):
     async def get_sticker(self, sticker_id: str):
         sid = str(sticker_id)
         if getattr(self.lifecycle, "sticker_manager", None):
-            sticker = self.lifecycle.sticker_manager.sticker_dict.get(sid)
-            if not isinstance(sticker, dict):
+            info = self.lifecycle.sticker_manager.get_sticker(sid)
+            if info is None:
                 raise HTTPException(status_code=404, detail="Sticker not found")
-            path = sticker.get("path") or ""
-            desc = sticker.get("desc") or ""
+            path = info.path
+            desc = info.desc
         else:
             raise HTTPException(status_code=404, detail="Sticker manager not available")
         if not path:
@@ -129,23 +128,20 @@ class StickersRoutes(Routes):
         file_path = get_data_path() / "sticker" / path
         if not file_path.exists():
             raise HTTPException(status_code=404, detail="Sticker not found")
-        return StickerItem(id=sid, desc=str(desc), path=str(path))
+        return StickerItem(id=sid, desc=str(desc), path=str(path), enabled=info.enabled)
 
     async def update_sticker(self, sticker_id: str, payload: StickerUpdateRequest):
-        desc = payload.desc or ""
         if getattr(self.lifecycle, "sticker_manager", None):
             try:
-                result = await self.lifecycle.sticker_manager.update_sticker_desc(
-                    sticker_id, desc
+                result = await self.lifecycle.sticker_manager.update_sticker(
+                    sticker_id, desc=payload.desc, enabled=payload.enabled
                 )
             except KeyError:
                 raise HTTPException(status_code=404, detail="Sticker not found")
             except Exception as e:
                 logger.error(f"Error updating sticker {sticker_id}: {e}")
                 raise HTTPException(status_code=500, detail="Failed to update sticker")
-            return StickerItem(
-                id=result["id"], desc=result["desc"], path=result["path"]
-            )
+            return StickerItem(**result)
         raise HTTPException(status_code=404, detail="Sticker manager not available")
 
     async def delete_sticker(self, sticker_id: str, delete_file: bool = False):

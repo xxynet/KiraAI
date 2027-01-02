@@ -267,13 +267,15 @@ export interface PersonaContentUpdateRequest {
 }
 
 export interface StickerItem {
+  enabled: boolean
   id: string
   desc: string
   path: string
 }
 
 export interface StickerUpdateRequest {
-  desc: string
+  desc?: string
+  enabled?: boolean
 }
 
 export interface PageMenu {

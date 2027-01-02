@@ -39,36 +39,51 @@
       <div
         v-for="sticker in stickers"
         :key="sticker.id"
-        class="glass-card rounded-lg shadow overflow-hidden flex flex-col"
+        class="glass-card min-w-0 rounded-xl overflow-hidden flex flex-col"
       >
-        <div class="relative bg-gray-100 dark:bg-gray-800 flex items-center justify-center" style="padding-top: 100%;">
+        <div class="relative aspect-square bg-gray-100 dark:bg-gray-800">
           <img
             v-if="sticker.path"
-            :src="`/sticker/${encodeURIComponent(sticker.path)}`"
+            :src="stickerUrl(sticker)"
+            :class="{ 'opacity-50': !sticker.enabled }"
             :alt="sticker.desc || `Sticker ${sticker.id}`"
-            class="absolute inset-0 w-full h-full object-contain"
+            class="absolute inset-0 w-full h-full object-contain transition-opacity"
             loading="lazy"
           />
+          <CardTag
+            v-if="!sticker.enabled"
+            class="absolute left-3 top-3"
+            :label="$t('sticker.disabled')"
+          />
         </div>
-        <div class="p-4 flex-1 flex flex-col">
-          <div class="flex items-center justify-between mb-2 min-w-0">
-            <span class="text-sm font-semibold text-theme-strong truncate">#{{ sticker.id }}</span>
+        <div class="px-4 py-3">
+          <div class="flex items-center gap-3">
+            <span class="flex-1 truncate text-sm font-semibold text-theme-strong" :title="sticker.id">
+              #{{ sticker.id }}
+            </span>
+            <ToggleSwitch
+              :model-value="sticker.enabled"
+              :disabled="toggling.has(sticker.id)"
+              :aria-label="`${$t('sticker.status')} #${sticker.id}`"
+              :title="sticker.enabled ? $t('sticker.disable') : $t('sticker.enable')"
+              @update:model-value="toggleSticker(sticker)"
+            />
+            <ActionMenu
+              class="-mr-1"
+              compact
+              placement="top"
+              trigger-class="hover:bg-[var(--color-hover)] aria-expanded:bg-[var(--color-hover)]"
+              :label="`${$t('header.more_actions')} #${sticker.id}`"
+              :items="[
+                { label: $t('sticker.download'), icon: Download, href: stickerUrl(sticker), download: sticker.path },
+                { label: $t('sticker.edit'), icon: EditPen, action: () => openEditDialog(sticker) },
+                { label: $t('common.delete'), icon: Delete, dividerBefore: true, danger: true, action: () => handleDelete(sticker.id) },
+              ]"
+            />
           </div>
-          <p class="text-sm text-theme-supporting truncate" :title="sticker.desc">{{ sticker.desc }}</p>
-          <div class="mt-auto pt-3 flex justify-end space-x-3">
-            <button
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-control text-theme-body hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-              @click="openEditDialog(sticker)"
-            >
-              {{ $t('sticker.edit') }}
-            </button>
-            <button
-              class="px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 text-status-danger hover:bg-red-50 dark:border-red-600 dark:hover:bg-red-900/30 transition-colors"
-              @click="handleDelete(sticker.id)"
-            >
-              {{ $t('common.delete') }}
-            </button>
-          </div>
+          <p v-if="sticker.desc" class="mt-1 line-clamp-2 break-words text-sm text-theme-supporting" :title="sticker.desc">
+            {{ sticker.desc }}
+          </p>
         </div>
       </div>
     </div>
@@ -151,6 +166,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { Delete, Download, EditPen } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { notify } from '@/composables/useNotification'
 import {
@@ -159,6 +175,9 @@ import {
   deleteSticker as apiDeleteSticker,
   uploadSticker,
 } from '@/api/sticker'
+import ActionMenu from '@/components/common/ActionMenu.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
+import CardTag from '@/components/common/CardTag.vue'
 import Modal from '@/components/common/Modal.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import ImageDropzone from '@/components/common/ImageDropzone.vue'
@@ -188,6 +207,26 @@ const form = ref({
   desc: '',
   file: null as File | null,
 })
+
+const toggling = ref(new Set<string>())
+
+function stickerUrl(sticker: StickerItem) {
+  return `/sticker/${encodeURIComponent(sticker.path)}`
+}
+
+async function toggleSticker(sticker: StickerItem) {
+  if (toggling.value.has(sticker.id)) return
+  toggling.value.add(sticker.id)
+  try {
+    const { data } = await updateSticker(sticker.id, { enabled: !sticker.enabled })
+    const current = stickers.value.find(item => item.id === sticker.id)
+    if (current) current.enabled = data.enabled
+  } catch (error: any) {
+    notify(t('sticker.save_failed') + (error?.message ? ': ' + error.message : ''), 'error')
+  } finally {
+    toggling.value.delete(sticker.id)
+  }
+}
 
 async function loadStickers() {
   try {
@@ -266,7 +305,5 @@ async function onConfirmDelete() {
   }
 }
 
-onMounted(() => {
-  loadStickers()
-})
+onMounted(loadStickers)
 </script>

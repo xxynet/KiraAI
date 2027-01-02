@@ -288,10 +288,12 @@ class StickerItem(BaseModel):
     id: str
     desc: str = ""
     path: str
+    enabled: bool = True
 
 
 class StickerUpdateRequest(BaseModel):
-    desc: str = ""
+    desc: str | None = None
+    enabled: bool | None = None
 
 
 class PageMenu(BaseModel):

@@ -18,7 +18,7 @@ export function getSticker(id: string) {
 }
 
 export function updateSticker(id: string, data: StickerUpdateRequest) {
-  return apiClient.put(`/stickers/${encodeURIComponent(id)}`, data)
+  return apiClient.put<StickerItem>(`/stickers/${encodeURIComponent(id)}`, data)
 }
 
 export function deleteSticker(id: string) {

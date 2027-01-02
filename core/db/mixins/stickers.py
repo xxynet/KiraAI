@@ -33,6 +33,7 @@ class StickerMixin:
         desc: str | None = None,
         path: str | None = None,
         extra: dict | None = None,
+        enabled: bool | None = None,
     ) -> bool:
         async with self.db.transaction() as session:
             result = await session.execute(
@@ -47,6 +48,8 @@ class StickerMixin:
                 item.path = path
             if extra is not None:
                 item.extra = extra
+            if enabled is not None:
+                item.extra = {**(item.extra or {}), "enabled": enabled}
             return True
 
     async def delete_sticker(self, sticker_id: str) -> bool:

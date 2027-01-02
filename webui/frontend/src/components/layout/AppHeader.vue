@@ -81,65 +81,12 @@
       </button>
     </div>
 
-    <div ref="mobileMenu" class="mobile-header-menu relative" @focusout="handleMobileMenuFocusOut" @keydown.esc.prevent.stop="closeMobileMenu(true)">
-      <button
-        ref="mobileMenuTrigger"
-        type="button"
-        class="p-1.5 rounded-lg bg-[#f5f5f5] hover:bg-[#e7e7e8] dark:bg-[#121215] dark:hover:bg-[#2b2b2e] text-theme-subtle transition-colors"
-        :aria-label="t('header.more_actions')"
-        :title="t('header.more_actions')"
-        :aria-expanded="mobileMenuOpen"
-        aria-controls="mobile-header-menu-panel"
-        @click="toggleMobileMenu"
-      >
-        <IconMoreVertical class="w-6 h-6" />
-      </button>
-      <Transition name="mobile-header-menu">
-        <div
-          v-if="mobileMenuOpen"
-          id="mobile-header-menu-panel"
-          class="mobile-header-menu-panel absolute right-0 top-full mt-2 min-w-48 rounded-xl border border-divider bg-white/95 p-1.5 text-theme-supporting shadow-lg dark:bg-[#1b1b1f]/95"
-        >
-          <button type="button" class="mobile-header-menu-item hover:bg-gray-100 active:bg-gray-200 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:active:bg-[#3a3a3e] dark:focus-visible:bg-[#2b2b2e]" @click="openQuickNavFromMobileMenu">
-            <IconSearch class="w-5 h-5" />
-            <span>{{ t('header.quick_search') }}</span>
-          </button>
-          <button type="button" class="mobile-header-menu-item hover:bg-gray-100 active:bg-gray-200 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:active:bg-[#3a3a3e] dark:focus-visible:bg-[#2b2b2e]" @click="openReleases">
-            <IconDownload class="w-5 h-5" :class="hasNewVersion ? 'text-blue-500 dark:text-blue-400' : ''" />
-            <span>{{ t('header.releases') }}</span>
-          </button>
-          <a
-            :href="t('header.docs_url')"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="mobile-header-menu-item hover:bg-gray-100 active:bg-gray-200 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:active:bg-[#3a3a3e] dark:focus-visible:bg-[#2b2b2e]"
-            @click="() => closeMobileMenu()"
-          >
-            <IconBook class="w-5 h-5" />
-            <span>{{ t('header.docs') }}</span>
-          </a>
-          <a
-            href="https://github.com/KiraAI-Dev/KiraAI"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="mobile-header-menu-item hover:bg-gray-100 active:bg-gray-200 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:active:bg-[#3a3a3e] dark:focus-visible:bg-[#2b2b2e]"
-            @click="() => closeMobileMenu()"
-          >
-            <IconGithub class="w-5 h-5" />
-            <span>GitHub</span>
-          </a>
-          <button type="button" class="mobile-header-menu-item hover:bg-gray-100 active:bg-gray-200 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:active:bg-[#3a3a3e] dark:focus-visible:bg-[#2b2b2e]" @click="handleThemeToggle">
-            <IconMoon v-if="!appStore.isDark" class="w-5 h-5" />
-            <IconSun v-else class="w-5 h-5" />
-            <span>{{ appStore.isDark ? t('header.switch_to_light') : t('header.switch_to_dark') }}</span>
-          </button>
-          <button type="button" class="mobile-header-menu-item hover:bg-gray-100 active:bg-gray-200 focus-visible:bg-gray-100 dark:hover:bg-[#2b2b2e] dark:active:bg-[#3a3a3e] dark:focus-visible:bg-[#2b2b2e]" @click="handleLogout">
-            <IconLogout class="w-5 h-5" />
-            <span>{{ t('header.logout') }}</span>
-          </button>
-        </div>
-      </Transition>
-    </div>
+    <ActionMenu
+      class="mobile-header-menu"
+      trigger-class="bg-[#f5f5f5] hover:bg-[#e7e7e8] dark:bg-[#121215] dark:hover:bg-[#2b2b2e]"
+      :label="t('header.more_actions')"
+      :items="mobileActions"
+    />
 
     <!-- Releases Modal -->
     <ReleasesModal
@@ -156,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
@@ -166,10 +113,11 @@ import { useQuickNav } from '@/composables/useQuickNav'
 import { detectMacPlatform, quickNavShortcutLabel } from '@/utils/quickNavSearch'
 import { notify } from '@/composables/useNotification'
 import { getReleases, getUpdateNotice, markUpdateNoticeSeen } from '@/api/auth'
+import ActionMenu from '@/components/common/ActionMenu.vue'
 import ReleasesModal from './ReleasesModal.vue'
 import type { ReleaseItem, UpdateNotice } from '@/types'
 import {
-  IconHamburger, IconMoreVertical, IconDownload, IconBook, IconGithub, IconMoon, IconSun, IconLogout, IconSearch,
+  IconHamburger, IconDownload, IconBook, IconGithub, IconMoon, IconSun, IconLogout, IconSearch,
 } from '@/components/icons'
 
 defineProps<{ title: string; sidebarOpen: boolean }>()
@@ -183,9 +131,6 @@ const authStore = useAuthStore()
 const router = useRouter()
 const { toggleTheme } = useTheme()
 
-const mobileMenu = ref<HTMLElement | null>(null)
-const mobileMenuTrigger = ref<HTMLButtonElement | null>(null)
-const mobileMenuOpen = ref(false)
 const showReleases = ref(false)
 const notice = ref<UpdateNotice | null>(null)
 const updateReleases = ref<ReleaseItem[]>([])
@@ -204,7 +149,6 @@ const hasNewVersion = computed(() => {
 })
 
 onMounted(async () => {
-  document.addEventListener('pointerdown', closeMobileMenuOnOutsideClick)
   try {
     const { data } = await getUpdateNotice()
     if (releaseRequest) return
@@ -218,44 +162,25 @@ onMounted(async () => {
   if (!releaseRequest) await loadReleases()
 })
 
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', closeMobileMenuOnOutsideClick)
-})
-
-function closeMobileMenuOnOutsideClick(event: PointerEvent) {
-  if (!mobileMenu.value?.contains(event.target as Node)) {
-    closeMobileMenu()
-  }
-}
-
-function openQuickNavFromMobileMenu() {
-  closeMobileMenu()
-  openQuickNav()
-}
-
-function toggleMobileMenu() {
-  if (mobileMenuOpen.value) {
-    closeMobileMenu()
-  } else {
-    mobileMenuOpen.value = true
-  }
-}
-
-function closeMobileMenu(restoreFocus = false) {
-  mobileMenuOpen.value = false
-  if (restoreFocus) {
-    nextTick(() => mobileMenuTrigger.value?.focus())
-  }
-}
-
-function handleMobileMenuFocusOut(event: FocusEvent) {
-  if (!event.relatedTarget || !mobileMenu.value?.contains(event.relatedTarget as Node)) {
-    closeMobileMenu()
-  }
-}
+const mobileActions = computed(() => [
+  { label: t('header.quick_search'), icon: IconSearch, action: openQuickNav },
+  {
+    label: t('header.releases'),
+    icon: IconDownload,
+    iconClass: hasNewVersion.value ? 'text-blue-500 dark:text-blue-400' : '',
+    action: openReleases,
+  },
+  { label: t('header.docs'), icon: IconBook, href: t('header.docs_url'), external: true },
+  { label: 'GitHub', icon: IconGithub, href: 'https://github.com/KiraAI-Dev/KiraAI', external: true },
+  {
+    label: appStore.isDark ? t('header.switch_to_light') : t('header.switch_to_dark'),
+    icon: appStore.isDark ? IconSun : IconMoon,
+    action: handleThemeToggle,
+  },
+  { label: t('header.logout'), icon: IconLogout, action: handleLogout },
+])
 
 function openReleases() {
-  closeMobileMenu()
   notice.value = null
   showReleases.value = true
   void loadReleases()
@@ -293,12 +218,10 @@ async function loadReleases() {
 }
 
 async function handleThemeToggle() {
-  closeMobileMenu()
   await toggleTheme()
 }
 
 async function handleLogout() {
-  closeMobileMenu()
   try {
     await authStore.logout()
   } finally {
@@ -310,35 +233,6 @@ async function handleLogout() {
 <style scoped>
 .mobile-header-menu {
   display: none;
-}
-
-.mobile-header-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  width: 100%;
-  padding: 0.625rem 0.75rem;
-  border-radius: 0.625rem;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.15s ease;
-}
-
-.mobile-header-menu-item:active {
-  transform: scale(0.98);
-}
-
-.mobile-header-menu-enter-active,
-.mobile-header-menu-leave-active {
-  transform-origin: top right;
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-.mobile-header-menu-enter-from,
-.mobile-header-menu-leave-to {
-  opacity: 0;
-  transform: translateY(-0.5rem) scale(0.96);
 }
 
 .quick-search-trigger {
