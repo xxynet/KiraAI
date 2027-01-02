@@ -1,4 +1,5 @@
 import time
+from dataclasses import is_dataclass
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ from sqlalchemy import text
 from core.db.db_mgr import DatabaseManager
 from core.db.models import Persona, PluginStoreSource, Sticker
 from core.db.service import DatabaseService
-from core.sticker_manager import StickerManager
+from core.sticker_manager import StickerInfo, StickerManager
 from core.telemetry.client import TelemetryClient
 
 
@@ -53,10 +54,85 @@ async def test_sticker_manager_loads_detached_records_in_numeric_order(svc):
     manager = StickerManager(svc)
     await manager._load_from_db()
     assert manager.sticker_paths == ["2.png", "10.png"]
+    assert isinstance(manager.sticker_dict["2"], StickerInfo)
     assert manager.sticker_dict == {
         "2": {"desc": "two", "path": "2.png", "extra": {"tag": "happy"}},
         "10": {"desc": "ten", "path": "10.png", "extra": {}},
     }
+
+
+@pytest.mark.anyio
+async def test_sticker_info_shares_state_with_plugin_dictionary(svc):
+    manager = StickerManager(svc)
+    await manager.register_sticker("face.png", "hello", "1")
+    info = manager.sticker_dict["1"]
+    assert is_dataclass(info)
+    assert not isinstance(info, dict)
+    assert isinstance(info, StickerInfo)
+    assert info.enabled and info.extra == {}
+    assert info == {"desc": "hello", "path": "face.png", "extra": {}}
+
+    assert info.get("desc", "") == "hello"
+    assert info.get("path", "") == "face.png"
+    assert info.get("missing", "fallback") == "fallback"
+    assert dict(info.items()) == info.copy() == dict(info)
+    info.update(source="plugin")
+    assert "source" in info and info.pop("source") == "plugin"
+    assert info.setdefault("extra", {}) is info.extra
+    del info["extra"]
+    assert info.enabled
+    info.enabled = True
+    assert info.extra == {"enabled": True}
+
+    info["desc"] = "happy"
+    assert info.desc == "happy"
+    info.path = "new.png"
+    assert info.get("path") == "new.png"
+    info.enabled = False
+    assert manager.get_sticker_extra("1", "enabled") is False
+    manager.set_sticker_extra("1", "enabled", True)
+    assert info.enabled
+    with pytest.warns(DeprecationWarning, match="Use update_sticker"):
+        result = await manager.update_sticker_desc("1", "smile")
+    assert result == {"id": "1", "desc": "smile", "path": "new.png"}
+    assert info["desc"] == "smile"
+
+    legacy = {"desc": "old", "path": "face.png"}
+    manager.sticker_dict["1"] = legacy
+    await manager.update_sticker("1", enabled=False)
+    assert legacy["extra"]["enabled"] is False
+    assert manager.sticker_dict["1"] is legacy
+    assert not manager.get_sticker("1").enabled
+    legacy["desc"] = "changed"
+    assert next(manager.iter_stickers())[1].desc == "changed"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_sticker_reads_return_detached_copies(svc, legacy):
+    manager = StickerManager(svc)
+    await manager.register_sticker("face.png", "hello", "1")
+    if legacy:
+        manager.sticker_dict["1"] = dict(manager.sticker_dict["1"])
+    cached = manager.sticker_dict["1"]
+    cached["extra"]["tags"] = ["happy"]
+
+    single = manager.get_sticker("1")
+    [(sid, listed)] = manager.iter_stickers()
+    assert sid == "1"
+    for info in (single, listed):
+        assert isinstance(info, StickerInfo)
+        assert info == cached and info is not cached
+        info.desc = "changed"
+        info["path"] = "other.png"
+        info.enabled = False
+        info.extra["tags"].append("new")
+
+    assert cached == {"desc": "hello", "path": "face.png", "extra": {"tags": ["happy"]}}
+    await manager.update_sticker("1", desc="saved", enabled=False)
+    assert manager.sticker_dict["1"] is cached
+    assert cached["desc"] == "saved" and cached["extra"]["enabled"] is False
+    assert manager.get_sticker("1").desc == "saved"
 
 
 @pytest.mark.anyio

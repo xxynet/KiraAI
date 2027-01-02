@@ -6,6 +6,7 @@ from core.chat import KiraMessageBatchEvent
 from core.chat.message_elements import BaseMessageElement, Sticker
 from core.logging_manager import get_logger
 from core.plugin import BasePlugin, Priority, logger, on
+from core.sticker_manager import StickerManager
 from core.tag import BaseTag, TagSet
 from core.utils.common_utils import image_to_base64
 from core.utils.path_utils import get_data_path
@@ -15,15 +16,14 @@ message_logger = get_logger("message", "cyan")
 STICKER_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 
 
-def build_sticker_tag(sticker_dict: dict) -> type[BaseTag]:
+def build_sticker_tag(manager: StickerManager) -> type[BaseTag]:
     def load_sticker_prompt() -> str:
         """加载表情包（贴纸）提示词"""
         sticker_prompt = ""
         try:
-            for sticker_id in sticker_dict:
-                sticker_prompt += (
-                    f"[{sticker_id}] {sticker_dict[sticker_id].get('desc')}\n"
-                )
+            for sticker_id, info in manager.iter_stickers():
+                if info.enabled:
+                    sticker_prompt += f"[{sticker_id}] {info.desc}\n"
             return sticker_prompt
         except Exception as e:
             message_logger.warning(f"Failed to load sticker prompt: {e}")
@@ -36,13 +36,14 @@ def build_sticker_tag(sticker_dict: dict) -> type[BaseTag]:
         async def handle(self, value: str, **kwargs) -> list[BaseMessageElement]:
             sticker_id = value
             try:
-                sticker_path = sticker_dict[sticker_id].get("path")
-                sticker_desc = sticker_dict[sticker_id].get("desc")
+                info = manager.get_sticker(sticker_id)
+                if info is None:
+                    raise KeyError(sticker_id)
                 sticker_bs64 = await image_to_base64(
-                    f"{get_data_path()}/sticker/{sticker_path}"
+                    f"{get_data_path()}/sticker/{info.path}"
                 )
                 sticker_obj = Sticker(
-                    sticker_id, sticker=sticker_bs64, caption=sticker_desc
+                    sticker_id, sticker=sticker_bs64, caption=info.desc
                 )
                 return [sticker_obj]
             except Exception as e:
@@ -103,7 +104,7 @@ class DefaultStickerPlugin(BasePlugin):
         async with self._vlm_sem:
             try:
                 sticker_desc = await self.get_sticker_description(path)
-                await self.sticker_mgr.update_sticker_desc(sticker_id, sticker_desc)
+                await self.sticker_mgr.update_sticker(sticker_id, desc=sticker_desc)
                 logger.info(
                     f"Sticker {sticker_id} description updated by VLM: {sticker_desc}"
                 )
@@ -199,5 +200,4 @@ class DefaultStickerPlugin(BasePlugin):
         """Inject sticker tag"""
         supported_elements = event.supported_elements
         if "sticker" in supported_elements:
-            sticker_dict = self.ctx.sticker_mgr.sticker_dict
-            tag_set.register(build_sticker_tag(sticker_dict=sticker_dict))
+            tag_set.register(build_sticker_tag(self.ctx.sticker_mgr))

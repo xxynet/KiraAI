@@ -1033,6 +1033,10 @@ export default {
     refresh_success: 'Plugins refreshed',
   },
   sticker: {
+    download: 'Download',
+    disable: 'Disable',
+    enable: 'Enable',
+    disabled: 'Disabled',
     title: 'Stickers',
     add: 'Add Sticker',
     no_stickers: 'No stickers configured',

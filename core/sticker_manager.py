@@ -4,9 +4,12 @@ import inspect
 import os
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, MutableMapping
 from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import Any
+
+from deprecated import deprecated
 
 from core.db.service import DatabaseService
 from core.logging_manager import get_logger
@@ -15,11 +18,46 @@ from core.utils.path_utils import get_data_path
 logger = get_logger("sticker", "orange")
 
 
+@dataclass(eq=False)
+class StickerInfo(MutableMapping[str, Any]):
+    """Expose metadata fields through the mapping API used by older plugins."""
+
+    desc: str = ""
+    path: str = ""
+    extra: dict = field(default_factory=dict)
+
+    def __getitem__(self, key: str) -> Any:
+        return vars(self)[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        vars(self)[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del vars(self)[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(vars(self))
+
+    def __len__(self) -> int:
+        return len(vars(self))
+
+    def copy(self) -> dict:
+        return vars(self).copy()
+
+    @property
+    def enabled(self) -> bool:
+        return (self.get("extra") or {}).get("enabled", True)
+
+    @enabled.setter
+    def enabled(self, value: bool) -> None:
+        self.setdefault("extra", {})["enabled"] = value
+
+
 class StickerManager:
     def __init__(self, db: DatabaseService) -> None:
         self.db = db
         self.sticker_folder = f"{get_data_path()}/sticker"
-        self._sticker_cache: dict = {}
+        self._sticker_cache: dict[str, StickerInfo | dict] = {}
         self._sticker_paths: list = []
         self._sticker_index: int = 0
         self._on_registered_callbacks: list[Callable] = []
@@ -65,11 +103,9 @@ class StickerManager:
             numeric_ids = []
             for row in rows:
                 sid = row.id
-                self._sticker_cache[sid] = {
-                    "desc": row.desc,
-                    "path": row.path,
-                    "extra": row.extra or {},
-                }
+                self._sticker_cache[sid] = StickerInfo(
+                    desc=row.desc, path=row.path, extra=row.extra or {}
+                )
                 self._sticker_paths.append(row.path)
                 if sid.isdigit():
                     numeric_ids.append(int(sid))
@@ -80,8 +116,29 @@ class StickerManager:
             self._sticker_paths = []
 
     @property
-    def sticker_dict(self) -> dict:
+    def sticker_dict(self) -> dict[str, StickerInfo | dict]:
         return self._sticker_cache
+
+    def get_sticker(self, sticker_id: str) -> StickerInfo | None:
+        """Return a detached copy, including nested plugin metadata."""
+        return deepcopy(self._get_sticker(sticker_id))
+
+    def _get_sticker(self, sticker_id: str) -> StickerInfo | None:
+        info = self._sticker_cache.get(sticker_id)
+        if isinstance(info, dict):
+            # Older plugins may insert plain dictionaries and retain references.
+            return StickerInfo(
+                desc=info.get("desc") or "",
+                path=info.get("path") or "",
+                extra=info.get("extra") or {},
+            )
+        return info
+
+    def iter_stickers(self) -> Iterator[tuple[str, StickerInfo]]:
+        for sid in self._sticker_cache:
+            info = self.get_sticker(sid)
+            if info is not None:
+                yield sid, info
 
     @property
     def sticker_paths(self) -> list:
@@ -98,24 +155,41 @@ class StickerManager:
 
         await self.db.add_sticker(sid, desc, filename, extra={})
 
-        self._sticker_cache[sid] = {"desc": desc, "path": filename, "extra": {}}
+        self._sticker_cache[sid] = StickerInfo(desc=desc, path=filename)
         self._sticker_paths.append(filename)
 
         asyncio.create_task(
             self._fire_registered(sid, {"desc": desc, "path": filename})
         )
 
+    @deprecated("Use update_sticker(sticker_id, desc=desc) instead")
     async def update_sticker_desc(self, sticker_id: str, desc: str):
+        result = await self.update_sticker(sticker_id, desc=desc)
+        return {key: result[key] for key in ("id", "desc", "path")}
+
+    async def update_sticker(
+        self, sticker_id: str, *, desc: str | None = None, enabled: bool | None = None
+    ):
         sid = str(sticker_id)
-        sticker = self._sticker_cache.get(sid)
-        if not sticker:
+        if sid not in self._sticker_cache:
             raise KeyError(sid)
-        await self.db.update_sticker(sid, desc=desc)
-        sticker["desc"] = desc
+        if not await self.db.update_sticker(sid, desc=desc, enabled=enabled):
+            raise KeyError(sid)
+        info = self._get_sticker(sid)
+        if info is None:
+            raise KeyError(sid)
+        if desc is not None:
+            info.desc = desc
+        if enabled is not None:
+            info.enabled = enabled
+        sticker = self._sticker_cache[sid]
+        if isinstance(sticker, dict):
+            sticker.update(info)
         return {
             "id": sid,
-            "desc": sticker.get("desc") or "",
-            "path": sticker.get("path") or "",
+            "desc": info.desc,
+            "path": info.path,
+            "enabled": info.enabled,
         }
 
     async def delete_sticker(self, sticker_id: str, delete_file: bool = False):
