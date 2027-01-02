@@ -1,83 +1,59 @@
 <template>
-  <div class="glass-card rounded-lg shadow p-6 dark:shadow-gray-900/50">
-    <!-- Header -->
-    <div class="flex justify-between items-center mb-6">
-      <h3 class="text-lg font-semibold text-theme-strong">{{ $t('logs.title') }}</h3>
-      <div class="flex flex-wrap gap-2 justify-end">
-        <!-- Freeze the stream so the list stops moving while reading -->
-        <button
-          class="px-4 py-2 rounded-lg transition-colors flex items-center whitespace-nowrap text-white"
-          :class="isPaused ? 'bg-amber-600 hover:bg-amber-700' : 'bg-gray-600 hover:bg-gray-700'"
-          :title="isPaused ? $t('logs.resume_hint') : $t('logs.pause_hint')"
-          :aria-pressed="isPaused"
-          @click="togglePause"
+  <div class="glass-card rounded-lg shadow p-4 sm:p-6 dark:shadow-gray-900/50">
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+      <h3 class="shrink-0 text-lg font-semibold text-theme-strong">{{ $t('logs.title') }}</h3>
+      <div ref="toolbar" class="flex flex-1 items-center justify-end gap-1 text-sm">
+        <div ref="pauseControl">
+          <UiButton
+            :variant="isPaused ? 'primary' : 'secondary'"
+            class="flex h-9 items-center gap-1.5 whitespace-nowrap focus-visible:ring-2"
+            :title="isPaused ? $t('logs.resume_hint') : $t('logs.pause_hint')"
+            :aria-pressed="isPaused"
+            @click="togglePause"
+          >
+            <svg v-if="isPaused" class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6.3 3.8a1 1 0 0 1 1.02.05l8 5a1 1 0 0 1 0 1.7l-8 5A1 1 0 0 1 5.8 14.7V5.3a1 1 0 0 1 .5-.87Z" />
+            </svg>
+            <svg v-else class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6 4a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Zm8 0a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Z" />
+            </svg>
+            <span>{{ isPaused ? $t('logs.resume') : $t('logs.pause') }}</span>
+          </UiButton>
+        </div>
+        <UiButton
+          v-for="item in quickActions.slice(0, visibleActionCount)"
+          :key="item.label"
+          variant="secondary"
+          class="log-icon-button shrink-0"
+          :title="item.label"
+          :aria-label="item.label"
+          @click="item.action"
         >
-          <svg v-if="isPaused" class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M6.3 3.8a1 1 0 0 1 1.02.05l8 5a1 1 0 0 1 0 1.7l-8 5A1 1 0 0 1 5.8 14.7V5.3a1 1 0 0 1 .5-.87Z" />
-          </svg>
-          <svg v-else class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M6 4a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Zm8 0a1 1 0 0 1 1 1v10a1 1 0 1 1-2 0V5a1 1 0 0 1 1-1Z" />
-          </svg>
-          <span>{{ isPaused ? $t('logs.resume') : $t('logs.pause') }}</span>
-        </button>
-
-        <!-- Auto-scroll opt-out: keeps the viewport still even while pinned to the bottom -->
-        <button
-          class="px-4 py-2 rounded-lg border transition-colors flex items-center whitespace-nowrap"
-          :class="autoScroll
-            ? 'border-[var(--accent-500)] text-action bg-action-soft dark:border-[var(--accent-500)]'
-            : 'border-control text-theme-supporting hover:bg-gray-50 dark:hover:bg-gray-700'"
-          :aria-pressed="autoScroll"
-          @click="toggleAutoScroll"
-        >
-          <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-          </svg>
-          <span>{{ $t('logs.auto_scroll') }}</span>
-        </button>
-
-        <button
-          class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors flex items-center"
-          @click="clearConfirmRef?.open()"
-        >
-          <IconTrash class="w-5 h-5 mr-2" />
-          <span>{{ $t('logs.clear') }}</span>
-        </button>
-        <button
-          class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center"
-          @click="refreshLogs"
-        >
-          <IconRefresh class="w-5 h-5 mr-2" />
-          <span>{{ $t('logs.refresh') }}</span>
-        </button>
+          <component :is="item.icon" class="h-5 w-5" aria-hidden="true" />
+        </UiButton>
+        <div ref="menuControl" class="relative z-20">
+          <ActionMenu
+            compact
+            :label="$t('header.more_actions')"
+            trigger-class="h-9 w-9 items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-700"
+            :items="menuActions"
+          />
+        </div>
       </div>
     </div>
 
-    <!-- Filter row -->
-    <div class="mb-4 flex flex-wrap gap-3 items-center">
-      <div class="flex flex-1 min-w-0 gap-3 items-center basis-full lg:basis-0">
-        <UiButton variant="secondary" class="shrink-0 flex items-center" @click="showFilterPanel = true">
-          <IconFilter class="w-5 h-5 mr-2" />
+    <div class="mb-4 flex flex-wrap items-center gap-3 text-sm">
+      <div class="flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-64">
+        <UiButton variant="secondary" class="flex shrink-0 items-center gap-2 focus-visible:ring-2" @click="showFilterPanel = true">
+          <IconFilter class="h-4 w-4" aria-hidden="true" />
           <span>{{ $t('logs.filter') }}</span>
         </UiButton>
-        <UiSearchInput v-model="searchQuery" class="flex-1" :show-icon="false" :placeholder="$t('logs.search_placeholder')" />
+        <UiSearchInput v-model="searchQuery" class="flex-1" :placeholder="$t('logs.search_placeholder')" />
       </div>
-
-
-      <button
-        class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center whitespace-nowrap"
-        @click="downloadLogs"
-      >
-        <IconDownload class="w-5 h-5 mr-2" />
-        <span>{{ $t('logs.download') }}</span>
-      </button>
-      <button
-        class="bg-[var(--color-button-primary-bg)] text-[var(--color-button-primary-text)] px-4 py-2 rounded-lg hover:bg-[var(--color-button-primary-hover-bg)] transition-colors flex items-center whitespace-nowrap"
-        @click="showInstallPanel = !showInstallPanel"
-      >
-        <IconPackage class="w-5 h-5 mr-2" />
-        <span>{{ $t('logs.install_deps') }}</span>
-      </button>
+      <label class="flex cursor-pointer items-center gap-2 text-theme-supporting sm:border-l sm:border-divider sm:pl-3">
+        {{ $t('logs.auto_scroll') }}
+        <ToggleSwitch :model-value="autoScroll" :aria-label="$t('logs.auto_scroll')" @update:model-value="toggleAutoScroll" />
+      </label>
     </div>
 
     <Modal v-model="showFilterPanel" content-class="max-w-md" :title="$t('logs.filter')">
@@ -142,7 +118,8 @@
         style="height: calc(100vh - 18rem);"
         @scroll.passive="onScroll"
       >
-        <div v-if="visibleLogs.length === 0" class="flex justify-center items-center h-full">
+        <div v-if="visibleLogs.length === 0" class="flex h-full flex-col items-center justify-center gap-2">
+          <component :is="searchQuery.trim() ? IconSearch : IconTerminal" class="h-10 w-10 text-theme-faint" aria-hidden="true" />
           <p class="text-theme-subtle">{{ searchQuery.trim() ? $t('logs.no_matches') : $t('logs.no_logs') }}</p>
         </div>
         <div
@@ -188,11 +165,13 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSSE } from '@/composables/useSSE'
 import { getLogHistory, installPackages } from '@/api/logs'
+import ActionMenu from '@/components/common/ActionMenu.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import UiSearchInput from '@/components/ui/UiSearchInput.vue'
 import { notify } from '@/composables/useNotification'
-import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter } from '@/components/icons'
+import { IconTrash, IconRefresh, IconDownload, IconPackage, IconSpinner, IconFilter, IconSearch, IconTerminal } from '@/components/icons'
 import Modal from '@/components/common/Modal.vue'
 import UiTextarea from '@/components/ui/UiTextarea.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -229,6 +208,45 @@ const autoScroll = ref(true)
 const atBottom = ref(true)
 
 const { messages, connect, disconnect, clear: clearSSE } = useSSE()
+
+
+const toolbar = ref<HTMLElement | null>(null)
+const pauseControl = ref<HTMLElement | null>(null)
+const menuControl = ref<HTMLElement | null>(null)
+const visibleActionCount = ref(0)
+const quickActions = computed(() => [
+  { label: t('logs.refresh'), icon: IconRefresh, action: refreshLogs },
+  { label: t('logs.download'), icon: IconDownload, action: downloadLogs },
+])
+const menuActions = computed(() => [
+  ...quickActions.value.slice(visibleActionCount.value),
+  { label: t('logs.install_deps'), icon: IconPackage, action: () => { showInstallPanel.value = true } },
+  { label: t('logs.clear'), icon: IconTrash, danger: true, dividerBefore: true, action: () => clearConfirmRef.value?.open() },
+])
+
+function updateQuickActions(remaining: number, slotWidth: number) {
+  visibleActionCount.value = slotWidth > 0
+    ? Math.max(0, Math.min(quickActions.value.length, Math.floor(remaining / slotWidth)))
+    : 0
+}
+
+let toolbarObserver: ResizeObserver | undefined
+onMounted(() => {
+  const bar = toolbar.value!
+  const pause = pauseControl.value!
+  const menu = menuControl.value!
+  // Measure only permanent controls so moving actions cannot change their own budget.
+  function measureToolbar() {
+    const gap = parseFloat(getComputedStyle(bar).columnGap)
+    const iconWidth = menu.getBoundingClientRect().width
+    const minimum = pause.getBoundingClientRect().width + iconWidth + gap
+    bar.style.minWidth = minimum + 'px'
+    updateQuickActions(bar.getBoundingClientRect().width - minimum, iconWidth + gap)
+  }
+  toolbarObserver = new ResizeObserver(measureToolbar)
+  for (const element of [bar, pause, menu]) toolbarObserver.observe(element)
+})
+onUnmounted(() => toolbarObserver?.disconnect())
 
 const showInstallPanel = ref(false)
 const installPackagesInput = ref('')
@@ -579,3 +597,15 @@ onUnmounted(() => {
   disconnect()
 })
 </script>
+
+<style scoped>
+.log-icon-button {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+</style>

@@ -108,3 +108,20 @@ test('held logs stay buffered during searching and changing the display limit; c
     assert.equal(cleared(), 1)
   } finally { scope.stop() }
 })
+
+test('toolbar moves download then refresh into the menu as space shrinks', () => {
+  const { state, scope } = viewer()
+  try {
+    const actions = state.quickActions.value
+    assert.deepEqual(Array.from(actions, item => item.label), ['logs.refresh', 'logs.download'])
+    for (const [width, count] of [[120, 2], [80, 2], [79, 1], [40, 1], [39, 0], [0, 0], [80, 2]]) {
+      state.updateQuickActions(width, 40)
+      assert.equal(state.visibleActionCount.value, count)
+      const menu = state.menuActions.value
+      assert.deepEqual(menu.slice(0, -2), actions.slice(count))
+      assert.deepEqual(Array.from(menu.slice(-2), item => item.label), ['logs.install_deps', 'logs.clear'])
+    }
+  } finally {
+    scope.stop()
+  }
+})
